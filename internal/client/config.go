@@ -38,6 +38,7 @@ type Config struct {
 	ATrustCaptcha  string `json:"-" yaml:"-"`
 	probeSummary   bool
 	passwordUI     PasswordUI
+	captchaWeb     *captchaServer
 	profilePath    string
 	revision       [32]byte
 	session        *session

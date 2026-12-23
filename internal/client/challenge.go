@@ -40,7 +40,53 @@ func (cfg *Config) challenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		}
 		return answer, err
 	}
+	if answer, err, handled := cfg.promptCaptchaInBrowser(ctx, ch); handled {
+		if err != nil {
+			return "", &stopReconnectError{err}
+		}
+		return answer, nil
+	}
 	return authenticationChallenge(ctx, ch)
+}
+
+func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Challenge) (string, error, bool) {
+	if ch.Kind != "captcha" && ch.Kind != "click-captcha" {
+		return "", nil, false
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err, true
+	}
+	if !isInteractiveTerminal() || !hasGraphicalSession() {
+		return "", nil, false
+	}
+	if cfg.captchaWeb == nil {
+		cs, err := startCaptchaServer()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "启动本地验证码页面失败，改为终端输入：", err)
+			return "", nil, false
+		}
+		if err := openBrowserFunc(cs.URL()); err != nil {
+			cs.finish(false)
+			fmt.Fprintln(os.Stderr, "未能打开默认浏览器，改为终端输入：", err)
+			return "", nil, false
+		}
+		cfg.captchaWeb = cs
+		if s, ok := ctx.Value(sessionKey{}).(*session); ok {
+			fmt.Fprintf(os.Stderr, "[%s] ", s.label)
+		}
+		fmt.Fprintf(os.Stderr, "已在浏览器打开验证码页面：%s（如未自动打开请手动访问，按 Ctrl+C 取消）\n", cs.URL())
+	}
+	answer, err := cfg.captchaWeb.prompt(ctx, ch)
+	return answer, err, true
+}
+
+func (cfg *Config) closeCaptchaWeb(ok bool) {
+	if cfg.captchaWeb == nil {
+		return
+	}
+	cs := cfg.captchaWeb
+	cfg.captchaWeb = nil
+	cs.finish(ok)
 }
 
 func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (answer string, err error) {

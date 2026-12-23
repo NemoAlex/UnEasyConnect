@@ -209,6 +209,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		return err
 	}
 	opts.ChallengeHandler = cfg.challenge
+	defer cfg.closeCaptchaWeb(false)
 	if reconnecting {
 		opts.NonInteractive = true
 		opts.ChallengeHandler = func(context.Context, easyconnect.Challenge) (string, error) {
@@ -338,6 +339,7 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		loginErr = c.Login(ctx, *user, password)
 	}
 	diag.Printf(ctx, "login.end elapsed_ms=%d result=%s", time.Since(loginStart).Milliseconds(), diag.Result(loginErr))
+	cfg.closeCaptchaWeb(loginErr == nil)
 	if err := loginErr; err != nil {
 		if errors.Is(err, auth.ErrPasswordChange) || errors.Is(err, easyconnect.ErrLoginUnconfirmed) {
 			return &stopReconnectError{err}
