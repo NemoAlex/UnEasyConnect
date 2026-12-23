@@ -89,7 +89,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		return err
 	}
 	c.device = hex.EncodeToString(b)
-	result, err := c.session.Login(auth.PasswordLogin{Username: user, Password: password, Domain: domain}, auth.LoginOptions{DeviceID: c.device, MACAddresses: []string{"02:" + hex.EncodeToString(b[:1]) + ":" + hex.EncodeToString(b[1:2]) + ":" + hex.EncodeToString(b[2:3]) + ":" + hex.EncodeToString(b[3:4]) + ":" + hex.EncodeToString(b[4:5])}, ChallengeHandler: authchallenge.UnsupportedHandler{}})
+	result, err := c.session.Login(auth.PasswordLogin{Username: user, Password: password, Domain: domain}, auth.LoginOptions{DeviceID: c.device, MACAddresses: []string{"02:" + hex.EncodeToString(b[:1]) + ":" + hex.EncodeToString(b[1:2]) + ":" + hex.EncodeToString(b[2:3]) + ":" + hex.EncodeToString(b[3:4]) + ":" + hex.EncodeToString(b[4:5])}, ChallengeHandler: authchallenge.NewCLIHandler(authchallenge.CLIOptions{})})
 	if err != nil {
 		return err
 	}
