@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,6 +19,16 @@ import (
 
 	"uneasyconnect/internal/socks5"
 )
+
+func TestClientDevice(t *testing.T) {
+	want := map[string]string{"darwin": "mac", "windows": "win32"}[runtime.GOOS]
+	if want == "" {
+		want = "linux"
+	}
+	if got := clientDevice(); got != want {
+		t.Fatalf("clientDevice() = %q, want %q", got, want)
+	}
+}
 
 func TestProbeAndLoginThroughProxy(t *testing.T) {
 	// An unusable environment proxy must not override the configured SOCKS5
@@ -40,6 +51,9 @@ func TestProbeAndLoginThroughProxy(t *testing.T) {
 			fmt.Fprintf(w, "<Auth><TwfID>initial-session</TwfID><RSA_ENCRYPT_KEY>%x</RSA_ENCRYPT_KEY><RSA_ENCRYPT_EXP>65537</RSA_ENCRYPT_EXP><CSRF_RAND_CODE>nonce</CSRF_RAND_CODE><VPNVERSION>test-version</VPNVERSION><RndImg>0</RndImg></Auth>", key.N)
 		case "/por/login_psw.csp":
 			posts.Add(1)
+			if got := r.URL.Query().Get("dev"); got != clientDevice() {
+				t.Errorf("login dev = %q, want %q", got, clientDevice())
+			}
 			if err := r.ParseForm(); err != nil {
 				t.Error(err)
 			}

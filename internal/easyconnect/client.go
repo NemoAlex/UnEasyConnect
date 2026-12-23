@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,6 +221,18 @@ func validSession(s string) bool {
 	return true
 }
 
+// clientDevice mirrors the official client's gDev parameter (mac/linux/win32).
+func clientDevice() string {
+	switch runtime.GOOS {
+	case "darwin":
+		return "mac"
+	case "windows":
+		return "win32"
+	default:
+		return "linux"
+	}
+}
+
 // Authentication responses may rotate the session between requests.
 func (c *Client) updateAuthSession(fields map[string]string) error {
 	if sid := fields["TwfID"]; sid != "" {
@@ -292,7 +305,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return errors.New("cannot encrypt password using gateway key")
 	}
 	c.session = auth["TwfID"]
-	reply, err := c.request(ctx, "POST", "/por/login_psw.csp?anti_replay=1&encrypt=1&type=cs", url.Values{"svpn_name": {username}, "svpn_password": {hex.EncodeToString(encrypted)}, "svpn_rand_code": {captcha}, "svpn_req_randcode": {auth["CSRF_RAND_CODE"]}, "mitm": {""}})
+	reply, err := c.request(ctx, "POST", "/por/login_psw.csp?anti_replay=1&encrypt=1&type=cs&dev="+clientDevice(), url.Values{"svpn_name": {username}, "svpn_password": {hex.EncodeToString(encrypted)}, "svpn_rand_code": {captcha}, "svpn_req_randcode": {auth["CSRF_RAND_CODE"]}, "mitm": {""}})
 	if err != nil {
 		return err
 	}
