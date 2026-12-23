@@ -41,9 +41,10 @@ func (t *L3Tunnel) processIPV4(packet zctcpip.IPv4Packet) error {
 }
 
 func matchL3IPResource(index *ipresource.Index, destination net.IP, protocol string, port int) (client.IPResource, bool) {
-	return index.MatchWhere(destination, protocol, port, func(resource client.IPResource) bool {
-		return protocol != "tcp" || resource.EnableTCPPrefL3
-	})
+	// TCP resources flagged tcpPrefL3=false are still carried by the L3 tunnel
+	// when the local TUN has no TCP-tunnel fallback; match them too instead of
+	// failing the whole packet with "resource not found".
+	return index.MatchWhere(destination, protocol, port, nil)
 }
 
 func (t *L3Tunnel) writePacket(packet zctcpip.IPv4Packet, appID, nodeGroupID string) error {

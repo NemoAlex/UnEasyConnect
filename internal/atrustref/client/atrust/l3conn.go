@@ -1,9 +1,15 @@
 package atrust
 
 import (
+	"errors"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"uneasyconnect/internal/atrustref/client"
+	"uneasyconnect/internal/atrustref/log"
 )
 
 type L3Conn struct {
@@ -47,7 +53,23 @@ func (c *L3Conn) Write(p []byte) (n int, err error) {
 	} else {
 		err = c.l3Tunnel.processIPV4(p)
 	}
+	// A packet for a destination outside the granted resources must only fail
+	// that connection. Dropping it keeps the tunnel and the VPN session alive.
+	if errors.Is(err, client.ErrResourceNotFound) {
+		logResourceDrop(err)
+		return n, nil
+	}
 	return n, err
+}
+
+var lastResourceDrop atomic.Int64
+
+func logResourceDrop(err error) {
+	now := time.Now().Unix()
+	last := lastResourceDrop.Load()
+	if now-last >= 2 && lastResourceDrop.CompareAndSwap(last, now) {
+		log.Printf("Drop packet for unauthorized resource: %v", err)
+	}
 }
 
 func (c *L3Conn) Close() error {
