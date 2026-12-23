@@ -56,7 +56,7 @@ func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Ch
 	if err := ctx.Err(); err != nil {
 		return "", err, true
 	}
-	if !isInteractiveTerminal() || !hasGraphicalSession() {
+	if !isInteractiveTerminal() {
 		return "", nil, false
 	}
 	if cfg.captchaWeb == nil {
@@ -65,16 +65,20 @@ func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Ch
 			fmt.Fprintln(os.Stderr, "启动本地验证码页面失败，改为终端输入：", err)
 			return "", nil, false
 		}
-		if err := openBrowserFunc(cs.URL()); err != nil {
-			cs.finish(false)
-			fmt.Fprintln(os.Stderr, "未能打开默认浏览器，改为终端输入：", err)
-			return "", nil, false
-		}
 		cfg.captchaWeb = cs
+		prefix := ""
 		if s, ok := ctx.Value(sessionKey{}).(*session); ok {
-			fmt.Fprintf(os.Stderr, "[%s] ", s.label)
+			prefix = "[" + s.label + "] "
 		}
-		fmt.Fprintf(os.Stderr, "已在浏览器打开验证码页面：%s（如未自动打开请手动访问，按 Ctrl+C 取消）\n", cs.URL())
+		fmt.Fprintf(os.Stderr, "%s验证码页面已启动，请在浏览器中打开以下任意地址完成验证（按 Ctrl+C 取消）：\n", prefix)
+		for _, u := range cs.URLs() {
+			fmt.Fprintf(os.Stderr, "  %s\n", u)
+		}
+		if hasGraphicalSession() {
+			if err := openBrowserFunc(cs.URL()); err != nil {
+				fmt.Fprintf(os.Stderr, "%s未能自动打开默认浏览器（%v），请手动访问上述地址完成验证。\n", prefix, err)
+			}
+		}
 	}
 	answer, err := cfg.captchaWeb.prompt(ctx, ch)
 	return answer, err, true

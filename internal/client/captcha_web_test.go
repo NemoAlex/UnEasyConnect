@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -8,7 +9,10 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -357,37 +361,180 @@ func TestCaptchaServerCancelAndContextCancel(t *testing.T) {
 	}
 }
 
-func TestCaptchaWebFallback(t *testing.T) {
-	origGUI, origOpen, origTerm := hasGraphicalSession, openBrowserFunc, isInteractiveTerminal
+func TestCaptchaWebHeadlessAndBrowserOpenFailure(t *testing.T) {
+	origGUI, origOpen, origTerm, origIPs := hasGraphicalSession, openBrowserFunc, isInteractiveTerminal, listPrivateIPv4s
+	origStderr := os.Stderr
 	defer func() {
-		hasGraphicalSession, openBrowserFunc, isInteractiveTerminal = origGUI, origOpen, origTerm
+		hasGraphicalSession, openBrowserFunc, isInteractiveTerminal, listPrivateIPv4s = origGUI, origOpen, origTerm, origIPs
+		os.Stderr = origStderr
 	}()
 
 	img := makeTestCaptchaPNG(t, 80, 40)
-	var cfg Config
-
-	// Headless / no GUI -> not handled (falls back to terminal).
-	hasGraphicalSession = func() bool { return false }
 	isInteractiveTerminal = func() bool { return true }
-	if _, _, handled := cfg.promptCaptchaInBrowser(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img}); handled {
-		t.Fatal("expected fallback when no GUI")
-	}
+	listPrivateIPv4s = func() []netip.Addr { return nil }
 
-	// Browser launch failure -> closes server and falls back.
+	// Headless / no GUI -> still starts web server, prints URL, does NOT open browser.
+	rPipe, wPipe, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = wPipe
+
+	var cfg Config
+	defer cfg.closeCaptchaWeb(false)
+	var browserCalled atomic.Bool
+	hasGraphicalSession = func() bool { return false }
+	openBrowserFunc = func(string) error {
+		browserCalled.Store(true)
+		return nil
+	}
+	resCh := make(chan captchaOutcome, 1)
+	go func() {
+		a, e, handled := cfg.promptCaptchaInBrowser(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img})
+		if !handled {
+			e = errors.New("expected handled")
+		}
+		resCh <- captchaOutcome{a, e}
+	}()
+	printedURL := readPrintedURL(t, rPipe)
+	os.Stderr = origStderr
+	wPipe.Close()
+	rPipe.Close()
+	if browserCalled.Load() {
+		t.Fatal("expected no browser open attempt without GUI")
+	}
+	if !strings.HasPrefix(printedURL, "http://127.0.0.1:") {
+		t.Fatalf("unexpected printed URL: %q", printedURL)
+	}
+	st := waitReady(t, printedURL)
+	r := postAction(t, printedURL+"action", captchaActionRequest{Seq: st.Seq, Action: "submit", Code: "ok"}, nil)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("submit status=%d", r.StatusCode)
+	}
+	if out := <-resCh; out.err != nil || out.answer != "ok" {
+		t.Fatalf("unexpected headless result: %+v", out)
+	}
+	cfg.closeCaptchaWeb(true)
+
+	// Browser launch failure -> keeps web server running so printed URLs remain usable.
+	openedURLCh := make(chan string, 1)
 	hasGraphicalSession = func() bool { return true }
-	openBrowserFunc = func(string) error { return errors.New("no browser") }
-	if _, _, handled := cfg.promptCaptchaInBrowser(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img}); handled {
-		t.Fatal("expected fallback when browser open fails")
+	openBrowserFunc = func(u string) error {
+		openedURLCh <- u
+		return errors.New("no browser")
 	}
-	if cfg.captchaWeb != nil {
-		t.Fatal("expected server cleared after failed browser open")
+	go func() {
+		a, e, handled := cfg.promptCaptchaInBrowser(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img})
+		if !handled {
+			e = errors.New("expected handled")
+		}
+		resCh <- captchaOutcome{a, e}
+	}()
+	manualURL := <-openedURLCh
+	st = waitReady(t, manualURL)
+	r = postAction(t, manualURL+"action", captchaActionRequest{Seq: st.Seq, Action: "submit", Code: "manual"}, nil)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("submit status=%d", r.StatusCode)
+	}
+	if out := <-resCh; out.err != nil || out.answer != "manual" {
+		t.Fatalf("unexpected manual result: %+v", out)
+	}
+	cfg.closeCaptchaWeb(true)
+
+	// Non-interactive stdin -> not handled.
+	isInteractiveTerminal = func() bool { return false }
+	if _, _, handled := cfg.promptCaptchaInBrowser(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img}); handled {
+		t.Fatal("expected not handled when stdin is not a terminal")
 	}
 
-	// SSH env disables graphical detection.
+	// SSH env disables graphical auto-open detection.
 	t.Setenv("SSH_TTY", "/dev/pts/0")
 	if detectGraphicalSession() {
 		t.Fatal("expected detectGraphicalSession false under SSH")
 	}
+}
+
+func TestCaptchaServerAllowedHostsAndLAN(t *testing.T) {
+	cs, err := startCaptchaServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.finish(false)
+
+	// Private IPv4 enumeration only returns private IPv4 addresses.
+	for _, ip := range detectPrivateIPv4s() {
+		if !ip.Is4() || !ip.IsPrivate() || ip.IsLoopback() {
+			t.Fatalf("unexpected IP from detectPrivateIPv4s: %s", ip)
+		}
+	}
+
+	// Every listed URL must actually serve the captcha page.
+	for _, u := range cs.URLs() {
+		resp, err := http.Get(u + "state")
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", u, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d", u, resp.StatusCode)
+		}
+	}
+
+	// localhost:<port> is allowed (useful for SSH port forwarding); mismatched Origin rejected.
+	img := makeTestCaptchaPNG(t, 80, 40)
+	done := make(chan captchaOutcome, 1)
+	go func() {
+		a, e := cs.prompt(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img})
+		done <- captchaOutcome{a, e}
+	}()
+	st := waitReady(t, cs.URL())
+	_, port, _ := net.SplitHostPort(strings.TrimPrefix(cs.origin, "http://"))
+	localhostHost := net.JoinHostPort("localhost", port)
+
+	body, _ := json.Marshal(captchaActionRequest{Seq: st.Seq, Action: "submit", Code: "lan"})
+	badOriginReq, _ := http.NewRequest(http.MethodPost, cs.URL()+"action", bytes.NewReader(body))
+	badOriginReq.Host = localhostHost
+	badOriginReq.Header.Set("Content-Type", "application/json")
+	badOriginReq.Header.Set("Origin", cs.origin)
+	badOriginResp, err := http.DefaultClient.Do(badOriginReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badOriginResp.Body.Close()
+	if badOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for mismatched Origin, got %d", badOriginResp.StatusCode)
+	}
+
+	okReq, _ := http.NewRequest(http.MethodPost, cs.URL()+"action", bytes.NewReader(body))
+	okReq.Host = localhostHost
+	okReq.Header.Set("Content-Type", "application/json")
+	okReq.Header.Set("Origin", "http://"+localhostHost)
+	okResp, err := http.DefaultClient.Do(okReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for localhost Host+Origin, got %d", okResp.StatusCode)
+	}
+	if out := <-done; out.err != nil || out.answer != "lan" {
+		t.Fatalf("unexpected result: %+v", out)
+	}
+}
+
+func readPrintedURL(t *testing.T, r io.Reader) string {
+	t.Helper()
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if strings.HasPrefix(line, "http://") {
+			return line
+		}
+	}
+	t.Fatal("did not find printed captcha URL on stderr")
+	return ""
 }
 
 func waitReady(t *testing.T, baseURL string) captchaStateResponse {

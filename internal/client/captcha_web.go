@@ -16,9 +16,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +44,7 @@ var (
 	hasGraphicalSession   = detectGraphicalSession
 	openBrowserFunc       = openDefaultBrowser
 	isInteractiveTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+	listPrivateIPv4s      = detectPrivateIPv4s
 )
 
 type captchaStateResponse struct {
@@ -66,13 +70,14 @@ type captchaOutcome struct {
 }
 
 type captchaServer struct {
-	srv      *http.Server
-	listener net.Listener
-	host     string
-	origin   string
-	prefix   string
-	url      string
-	token    []byte
+	srv          *http.Server
+	listeners    []net.Listener
+	allowedHosts map[string]struct{}
+	prefix       string
+	url          string
+	urls         []string
+	origin       string
+	token        []byte
 
 	mu       sync.Mutex
 	seq      uint64
@@ -96,21 +101,39 @@ func startCaptchaServer() (*captchaServer, error) {
 		return nil, err
 	}
 	token := hex.EncodeToString(raw[:])
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
 	host := ln.Addr().String()
 	prefix := "/c/" + token + "/"
+	allowedHosts := map[string]struct{}{
+		host:                                {},
+		net.JoinHostPort("localhost", port): {},
+	}
+	listeners := []net.Listener{ln}
+	urls := []string{"http://" + host + prefix}
+	for _, ip := range listPrivateIPv4s() {
+		addr := net.JoinHostPort(ip.String(), port)
+		lanLn, err := net.Listen("tcp4", addr)
+		if err != nil {
+			continue
+		}
+		listeners = append(listeners, lanLn)
+		allowedHosts[addr] = struct{}{}
+		urls = append(urls, "http://"+addr+prefix)
+	}
 	cs := &captchaServer{
-		listener: ln,
-		host:     host,
-		origin:   "http://" + host,
-		prefix:   prefix,
-		url:      "http://" + host + prefix,
-		token:    []byte(token),
-		status:   captchaStatusWaiting,
-		changed:  make(chan struct{}),
+		listeners:    listeners,
+		allowedHosts: allowedHosts,
+		prefix:       prefix,
+		url:          urls[0],
+		urls:         urls,
+		origin:       "http://" + host,
+		token:        []byte(token),
+		status:       captchaStatusWaiting,
+		changed:      make(chan struct{}),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(prefix, cs.handleRequest)
@@ -118,14 +141,65 @@ func startCaptchaServer() (*captchaServer, error) {
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	go func() {
-		_ = cs.srv.Serve(ln)
-	}()
+	for _, l := range listeners {
+		go func(ln net.Listener) {
+			_ = cs.srv.Serve(ln)
+		}(l)
+	}
 	return cs, nil
 }
 
 func (cs *captchaServer) URL() string {
 	return cs.url
+}
+
+func (cs *captchaServer) URLs() []string {
+	return slices.Clone(cs.urls)
+}
+
+func detectPrivateIPv4s() []netip.Addr {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	seen := make(map[netip.Addr]struct{})
+	var ips []netip.Addr
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, raw := range addrs {
+			ipNet, ok := raw.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ipNet.IP)
+			if !ok {
+				continue
+			}
+			addr = addr.Unmap()
+			if !addr.Is4() || !addr.IsPrivate() {
+				continue
+			}
+			// Skip IPv4 network addresses (e.g. .0 on a /24 virtual bridge on macOS).
+			if ones, bits := ipNet.Mask.Size(); bits == 32 && ones <= 30 {
+				if addr == netip.PrefixFrom(addr, ones).Masked().Addr() {
+					continue
+				}
+			}
+			if _, dup := seen[addr]; dup {
+				continue
+			}
+			seen[addr] = struct{}{}
+			ips = append(ips, addr)
+		}
+	}
+	slices.SortFunc(ips, netip.Addr.Compare)
+	return ips
 }
 
 func (cs *captchaServer) prompt(ctx context.Context, ch easyconnect.Challenge) (string, error) {
@@ -215,7 +289,7 @@ func (cs *captchaServer) notifyLocked() {
 }
 
 func (cs *captchaServer) validRequest(r *http.Request) bool {
-	if r.Host != cs.host {
+	if _, ok := cs.allowedHosts[r.Host]; !ok {
 		return false
 	}
 	if !strings.HasPrefix(r.URL.Path, "/c/") {
@@ -352,7 +426,7 @@ func (cs *captchaServer) handleAction(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if origin := r.Header.Get("Origin"); origin != "" && origin != cs.origin {
+	if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
 		http.Error(w, "forbidden origin", http.StatusForbidden)
 		return
 	}
