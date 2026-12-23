@@ -17,6 +17,15 @@ type Plan struct {
 	Exclude  []netip.Addr
 }
 
+// reservedPrefixes are never routed into the VPN TUN interface. Gateway route
+// ranges may span these networks, so they are carved out instead of rejected.
+var reservedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("224.0.0.0/3"),
+}
+
 func ParsePrefixes(s string) ([]netip.Prefix, error) {
 	var result []netip.Prefix
 	for _, v := range strings.Split(s, ",") {
@@ -74,12 +83,17 @@ func Normalize(p Plan) (Plan, error) {
 			return p, errors.New("TUN supports IPv4 split routes only; default routes are not accepted")
 		}
 		r = r.Masked()
-		for _, reserved := range []string{"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"} {
-			if r.Overlaps(netip.MustParsePrefix(reserved)) {
-				return p, fmt.Errorf("route %s overlaps a reserved network", r)
-			}
-		}
 		pieces := []netip.Prefix{r}
+		for _, reserved := range reservedPrefixes {
+			var next []netip.Prefix
+			for _, piece := range pieces {
+				next = append(next, subtractPrefix(piece, reserved)...)
+			}
+			pieces = next
+		}
+		if len(pieces) == 0 {
+			continue
+		}
 		for _, ip := range p.Exclude {
 			var next []netip.Prefix
 			for _, piece := range pieces {

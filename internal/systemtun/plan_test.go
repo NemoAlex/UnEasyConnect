@@ -43,6 +43,49 @@ func TestDNSRoutesAndDedup(t *testing.T) {
 	}
 }
 
+func TestReservedNetworksAreCarvedOut(t *testing.T) {
+	p, err := Normalize(Plan{Routes: []netip.Prefix{netip.MustParsePrefix("124.0.0.0/6")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		ip   string
+		want bool
+	}{
+		{"124.0.0.1", true},
+		{"125.255.255.254", true},
+		{"126.0.0.1", true},
+		{"127.0.0.1", false},
+		{"127.255.255.254", false},
+	} {
+		ip := netip.MustParseAddr(tc.ip)
+		got := false
+		for _, r := range p.Routes {
+			got = got || r.Contains(ip)
+		}
+		if got != tc.want {
+			t.Fatalf("coverage for %s = %v, want %v (routes %v)", ip, got, tc.want, p.Routes)
+		}
+	}
+	for _, r := range p.Routes {
+		for _, reserved := range reservedPrefixes {
+			if r.Overlaps(reserved) {
+				t.Fatalf("route %s overlaps reserved %s", r, reserved)
+			}
+		}
+	}
+}
+
+func TestFullyReservedRouteIsSkipped(t *testing.T) {
+	p, err := Normalize(Plan{Routes: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("10.0.0.0/8")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Routes) != 1 || p.Routes[0].String() != "10.0.0.0/8" {
+		t.Fatalf("bad routes %v", p.Routes)
+	}
+}
+
 func TestBypassNetworkSubtraction(t *testing.T) {
 	p, err := Normalize(Plan{Routes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")}, Bypass: []netip.Prefix{netip.MustParsePrefix("10.0.0.64/26"), netip.MustParsePrefix("10.0.0.80/28")}})
 	if err != nil {
