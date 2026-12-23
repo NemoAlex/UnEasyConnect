@@ -2,7 +2,10 @@ package atrust
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
+	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -87,25 +90,75 @@ func getBestReachableNodes(ctx context.Context, nodeGroups map[string][]string, 
 				<-ch
 			}
 
-			bestScore := time.Duration(0)
-			bestNode := ""
+			type candidate struct {
+				address string
+				score   time.Duration
+			}
+			var candidates []candidate
 			for i, tcping := range pingList {
 				result := tcping.Result()
 				score, reachable := nodeProbeScore(result)
-				if reachable && (bestScore == 0 || score < bestScore) {
-					bestNode = nodes[i]
-					bestScore = score
+				if reachable {
+					candidates = append(candidates, candidate{nodes[i], score})
 				}
 			}
+			sort.SliceStable(candidates, func(i, j int) bool { return candidates[i].score < candidates[j].score })
 
-			if bestNode != "" {
-				bestNodes[group] = bestNode
-				log.Printf("Best node in group %s: %s with quality score %d ms", group, bestNode, bestScore.Milliseconds())
+			// A node group can contain both the HTTPS portal port and the tunnel
+			// port of the gateway. Both accept TLS, so latency probing alone can
+			// pick the portal. Keep the fastest node that answers the tunnel
+			// protocol.
+			for _, c := range candidates {
+				if !isTunnelEndpoint(ctx, dialContext, c.address, keyLogWriter) {
+					log.Printf("Skip node in group %s: %s does not speak the tunnel protocol", group, c.address)
+					continue
+				}
+				bestNodes[group] = c.address
+				log.Printf("Best node in group %s: %s with quality score %d ms", group, c.address, c.score.Milliseconds())
+				break
 			}
 		}
 	}
 
 	return bestNodes
+}
+
+// isTunnelEndpoint reports whether addr answers the tunnel authentication
+// method request (0x05 0xD0). The HTTPS portal responds with an HTTP error
+// instead.
+func isTunnelEndpoint(ctx context.Context, dialContext client.DialContextFunc, addr string, keyLogWriter io.Writer) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	rawConn, err := dialContext(probeCtx, "tcp", addr)
+	if err != nil {
+		return false
+	}
+	defer rawConn.Close()
+	config := tunnelTLSConfig(keyLogWriter)
+	config.ServerName = host
+	conn := tls.Client(rawConn, config)
+	defer conn.Close()
+	if err := conn.HandshakeContext(probeCtx); err != nil {
+		return false
+	}
+	deadline, ok := probeCtx.Deadline()
+	if !ok {
+		deadline = time.Now().Add(3 * time.Second)
+	}
+	_ = conn.SetDeadline(deadline)
+	packet := wrapAuthReqData([]byte(`{"sid":"00000000000000000000000000000000"}`), 1)
+	if _, err := conn.Write(packet); err != nil {
+		return false
+	}
+	method := make([]byte, 2)
+	if _, err := io.ReadFull(conn, method); err != nil {
+		return false
+	}
+	return method[0] == l3Version && method[1] == 0xD0
 }
 
 func nodeProbeScore(result *ping.Result) (time.Duration, bool) {

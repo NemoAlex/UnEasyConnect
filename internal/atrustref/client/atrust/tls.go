@@ -43,9 +43,6 @@ func dialTLSContext(ctx context.Context, dialer client.UnderlayDialer, network, 
 	} else {
 		config = config.Clone()
 	}
-	if provider, ok := dialer.(interface{ TLSConfig() *tls.Config }); ok {
-		config = provider.TLSConfig().Clone()
-	}
 	if config.ServerName == "" {
 		host, _, splitErr := net.SplitHostPort(address)
 		if splitErr == nil {
