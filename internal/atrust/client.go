@@ -28,15 +28,16 @@ func (d *transport) ExcludeIP(net.IP)       {}
 func (d *transport) TLSConfig() *tls.Config { return d.config }
 
 type Client struct {
-	opts    easyconnect.Options
-	domain  string
-	host    string
-	port    int
-	d       *transport
-	session *auth.Session
-	core    *ref.Client
-	device  string
-	login   auth.LoginResult
+	opts      easyconnect.Options
+	domain    string
+	host      string
+	port      int
+	d         *transport
+	session   *auth.Session
+	core      *ref.Client
+	device    string
+	login     auth.LoginResult
+	challenge authchallenge.Handler
 }
 
 func New(o easyconnect.Options, domain string) (*Client, error) {
@@ -50,7 +51,22 @@ func New(o easyconnect.Options, domain string) (*Client, error) {
 	if u.Port() != "" {
 		port, _ = strconv.Atoi(u.Port())
 	}
-	return &Client{opts: o, domain: domain, host: u.Hostname(), port: port, d: &transport{Dialer: o.Dialer, config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs, InsecureSkipVerify: o.Insecure}}}, nil
+	handler := authchallenge.Handler(authchallenge.NewCLIHandler(authchallenge.CLIOptions{}))
+	if o.NonInteractive {
+		handler = authchallenge.UnsupportedHandler{}
+	}
+	return &Client{opts: o, domain: domain, host: u.Hostname(), port: port, d: &transport{Dialer: o.Dialer, config: &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: o.RootCAs, InsecureSkipVerify: o.Insecure}}, challenge: handler}, nil
+}
+
+// SetChallengeHandler overrides how interactive authentication challenges
+// (graphical click captcha, SMS/TOTP codes) are answered. A nil handler
+// restores the non-interactive behavior.
+func (c *Client) SetChallengeHandler(h authchallenge.Handler) {
+	if h == nil {
+		c.challenge = authchallenge.UnsupportedHandler{}
+		return
+	}
+	c.challenge = h
 }
 func (c *Client) newSession(ctx context.Context) *auth.Session {
 	s := auth.NewSessionContext(ctx, net.JoinHostPort(c.host, strconv.Itoa(c.port)), nil, c.d.DialContext)
@@ -89,7 +105,11 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		return err
 	}
 	c.device = hex.EncodeToString(b)
-	result, err := c.session.Login(auth.PasswordLogin{Username: user, Password: password, Domain: domain}, auth.LoginOptions{DeviceID: c.device, MACAddresses: []string{"02:" + hex.EncodeToString(b[:1]) + ":" + hex.EncodeToString(b[1:2]) + ":" + hex.EncodeToString(b[2:3]) + ":" + hex.EncodeToString(b[3:4]) + ":" + hex.EncodeToString(b[4:5])}, ChallengeHandler: authchallenge.UnsupportedHandler{}})
+	handler := c.challenge
+	if handler == nil {
+		handler = authchallenge.UnsupportedHandler{}
+	}
+	result, err := c.session.Login(auth.PasswordLogin{Username: user, Password: password, Domain: domain}, auth.LoginOptions{DeviceID: c.device, MACAddresses: []string{"02:" + hex.EncodeToString(b[:1]) + ":" + hex.EncodeToString(b[1:2]) + ":" + hex.EncodeToString(b[2:3]) + ":" + hex.EncodeToString(b[3:4]) + ":" + hex.EncodeToString(b[4:5])}, ChallengeHandler: handler})
 	if err != nil {
 		return err
 	}
@@ -154,6 +174,7 @@ func (c *Client) Resources() (easyconnect.Resources, error) {
 	}
 	return r, nil
 }
+
 func (c *Client) KeepAlive(ctx context.Context) error {
 	if c.session == nil {
 		return errors.New("not authenticated")

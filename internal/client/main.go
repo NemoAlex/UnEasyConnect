@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/atrust"
+	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/socks5"
 	"uneasyconnect/internal/systemtun"
@@ -204,7 +205,16 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		}
 		c = &topsecCLI{Client: tc, caPEM: caPEM, cfg: cfg}
 	} else if cfg.Protocol == "atrust" {
-		c, err = atrust.New(opts, cfg.ATrustDomain)
+		var ac *atrust.Client
+		ac, err = atrust.New(opts, cfg.ATrustDomain)
+		if err == nil {
+			if reconnecting {
+				ac.SetChallengeHandler(authchallenge.UnsupportedHandler{})
+			} else {
+				ac.SetChallengeHandler(cfg.atrustChallenge(ctx))
+			}
+			c = ac
+		}
 	} else {
 		c, err = easyconnect.New(opts)
 	}
