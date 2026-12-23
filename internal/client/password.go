@@ -79,6 +79,9 @@ func (cfg *Config) requestCredentials(ctx context.Context, req PasswordRequest) 
 	var answer PasswordAnswer
 	var err error
 	if cfg.passwordUI == nil {
+		if cfg.captchaWeb != nil {
+			cfg.captchaWeb.notifyTerminalStep("password")
+		}
 		answer, err = promptTerminalPassword(ctx, req)
 	} else {
 		answer, err = cfg.passwordUI.PromptPassword(ctx, cfg.profilePath, req)

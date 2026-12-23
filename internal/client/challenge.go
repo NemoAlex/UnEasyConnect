@@ -46,11 +46,17 @@ func (cfg *Config) challenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		}
 		return answer, nil
 	}
+	if cfg.captchaWeb != nil {
+		cfg.captchaWeb.notifyTerminalStep(ch.Kind)
+	}
 	return authenticationChallenge(ctx, ch)
 }
 
 func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Challenge) (string, error, bool) {
 	if ch.Kind != "captcha" && ch.Kind != "click-captcha" {
+		return "", nil, false
+	}
+	if useTerminalCaptcha(ctx) {
 		return "", nil, false
 	}
 	if err := ctx.Err(); err != nil {
@@ -74,6 +80,7 @@ func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Ch
 		for _, u := range cs.URLs() {
 			fmt.Fprintf(os.Stderr, "  %s\n", u)
 		}
+		fmt.Fprintf(os.Stderr, "%s若无法访问网页，可在启动时添加 -captcha terminal 改用终端输入。\n", prefix)
 		if hasGraphicalSession() {
 			if err := openBrowserFunc(cs.URL()); err != nil {
 				fmt.Fprintf(os.Stderr, "%s未能自动打开默认浏览器（%v），请手动访问上述地址完成验证。\n", prefix, err)

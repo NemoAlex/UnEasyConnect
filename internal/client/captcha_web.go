@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -30,6 +31,9 @@ import (
 	"uneasyconnect/internal/easyconnect"
 )
 
+//go:embed captcha_web.html
+var captchaPageTemplate string
+
 const (
 	captchaStatusReady   = "ready"
 	captchaStatusWaiting = "waiting"
@@ -38,6 +42,7 @@ const (
 
 	maxCaptchaBodyBytes = 4 << 10
 	captchaPollTimeout  = 20 * time.Second
+	captchaDoneGrace    = 1500 * time.Millisecond
 )
 
 var (
@@ -46,6 +51,17 @@ var (
 	isInteractiveTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
 	listPrivateIPv4s      = detectPrivateIPv4s
 )
+
+type captchaModeKey struct{}
+
+func withCaptchaTerminal(ctx context.Context) context.Context {
+	return context.WithValue(ctx, captchaModeKey{}, true)
+}
+
+func useTerminalCaptcha(ctx context.Context) bool {
+	v, _ := ctx.Value(captchaModeKey{}).(bool)
+	return v
+}
 
 type captchaStateResponse struct {
 	Seq       uint64 `json:"seq"`
@@ -57,11 +73,68 @@ type captchaStateResponse struct {
 	Message   string `json:"message,omitempty"`
 }
 
+// captchaPoints strictly requires each element to be a JSON array of exactly two JSON integers.
+type captchaPoints [][2]int
+
+func (p *captchaPoints) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if bytes.Equal(trimmed, []byte("null")) {
+		*p = nil
+		return nil
+	}
+	var rawPairs []json.RawMessage
+	if err := json.Unmarshal(trimmed, &rawPairs); err != nil {
+		return errors.New("points must be an array of coordinate pairs")
+	}
+	pts := make(captchaPoints, len(rawPairs))
+	for i, rawPair := range rawPairs {
+		pairBytes := bytes.TrimSpace(rawPair)
+		if len(pairBytes) == 0 || pairBytes[0] != '[' {
+			return fmt.Errorf("point %d must be an array of two integers", i)
+		}
+		var rawCoords []json.RawMessage
+		if err := json.Unmarshal(pairBytes, &rawCoords); err != nil || len(rawCoords) != 2 {
+			return fmt.Errorf("point %d must contain exactly two integers", i)
+		}
+		x, err := parseStrictJSONInt(rawCoords[0])
+		if err != nil {
+			return fmt.Errorf("point %d x coordinate must be an integer", i)
+		}
+		y, err := parseStrictJSONInt(rawCoords[1])
+		if err != nil {
+			return fmt.Errorf("point %d y coordinate must be an integer", i)
+		}
+		pts[i] = [2]int{x, y}
+	}
+	*p = pts
+	return nil
+}
+
+func parseStrictJSONInt(raw []byte) (int, error) {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 {
+		return 0, errors.New("empty integer")
+	}
+	start := 0
+	if b[0] == '-' {
+		if len(b) == 1 {
+			return 0, errors.New("invalid integer")
+		}
+		start = 1
+	}
+	for _, c := range b[start:] {
+		if c < '0' || c > '9' {
+			return 0, errors.New("non-integer token")
+		}
+	}
+	return strconv.Atoi(string(b))
+}
+
 type captchaActionRequest struct {
-	Seq    uint64   `json:"seq"`
-	Action string   `json:"action"`
-	Code   string   `json:"code,omitempty"`
-	Points [][2]int `json:"points,omitempty"`
+	Seq    uint64        `json:"seq"`
+	Action string        `json:"action"`
+	Code   string        `json:"code,omitempty"`
+	Points captchaPoints `json:"points,omitempty"`
 }
 
 type captchaOutcome struct {
@@ -79,20 +152,22 @@ type captchaServer struct {
 	origin       string
 	token        []byte
 
-	mu       sync.Mutex
-	seq      uint64
-	status   string
-	message  string
-	kind     string
-	width    int
-	height   int
-	canSw    bool
-	image    []byte
-	mimeType string
-	resultCh chan captchaOutcome
-	changed  chan struct{}
-	pollers  sync.WaitGroup
-	closed   bool
+	mu             sync.Mutex
+	seq            uint64
+	status         string
+	message        string
+	kind           string
+	width          int
+	height         int
+	canSw          bool
+	image          []byte
+	mimeType       string
+	resultCh       chan captchaOutcome
+	changed        chan struct{}
+	browserSeen    bool
+	closed         bool
+	finalOnce      sync.Once
+	finalDelivered chan struct{}
 }
 
 func startCaptchaServer() (*captchaServer, error) {
@@ -125,15 +200,16 @@ func startCaptchaServer() (*captchaServer, error) {
 		urls = append(urls, "http://"+addr+prefix)
 	}
 	cs := &captchaServer{
-		listeners:    listeners,
-		allowedHosts: allowedHosts,
-		prefix:       prefix,
-		url:          urls[0],
-		urls:         urls,
-		origin:       "http://" + host,
-		token:        []byte(token),
-		status:       captchaStatusWaiting,
-		changed:      make(chan struct{}),
+		listeners:      listeners,
+		allowedHosts:   allowedHosts,
+		prefix:         prefix,
+		url:            urls[0],
+		urls:           urls,
+		origin:         "http://" + host,
+		token:          []byte(token),
+		status:         captchaStatusWaiting,
+		changed:        make(chan struct{}),
+		finalDelivered: make(chan struct{}),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc(prefix, cs.handleRequest)
@@ -238,6 +314,40 @@ func (cs *captchaServer) prompt(ctx context.Context, ch easyconnect.Challenge) (
 	}
 }
 
+func (cs *captchaServer) notifyTerminalStep(kind string) {
+	msg := terminalStepMessage(kind)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.closed || cs.status == captchaStatusDone || cs.status == captchaStatusFailed {
+		return
+	}
+	cs.seq++
+	cs.status = captchaStatusWaiting
+	cs.message = msg
+	cs.image = nil
+	cs.resultCh = nil
+	cs.notifyLocked()
+}
+
+func terminalStepMessage(kind string) string {
+	switch kind {
+	case "sms":
+		return "请返回终端继续完成短信验证码验证。"
+	case "totp", "bind-totp", "custom-token":
+		return "请返回终端继续完成动态口令验证。"
+	case "secondary":
+		return "请返回终端选择二次认证方式。"
+	case "device", "device-apply", "test-device":
+		return "请返回终端继续完成设备验证。"
+	case "alert":
+		return "请返回终端确认网关策略告警。"
+	case "password":
+		return "请返回终端继续完成密码修改。"
+	default:
+		return "请返回终端继续完成后续验证。"
+	}
+}
+
 func (cs *captchaServer) finish(ok bool) {
 	if ok {
 		cs.setFinalStatus(captchaStatusDone, "验证通过，可以关闭此页面。")
@@ -250,23 +360,29 @@ func (cs *captchaServer) finish(ok bool) {
 		return
 	}
 	cs.closed = true
+	waitForBrowser := ok && cs.browserSeen
 	cs.notifyLocked()
 	cs.mu.Unlock()
 
-	if ok {
-		done := make(chan struct{})
-		go func() {
-			cs.pollers.Wait()
-			close(done)
-		}()
+	if waitForBrowser {
+		// Wait briefly for the browser's next GET /state to receive the final status
+		// before shutting down the HTTP server (even if it is between two polls).
+		timer := time.NewTimer(captchaDoneGrace)
+		defer timer.Stop()
 		select {
-		case <-done:
-		case <-time.After(1200 * time.Millisecond):
+		case <-cs.finalDelivered:
+		case <-timer.C:
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = cs.srv.Shutdown(ctx)
+}
+
+func (cs *captchaServer) markFinalDelivered() {
+	cs.finalOnce.Do(func() {
+		close(cs.finalDelivered)
+	})
 }
 
 func (cs *captchaServer) setFinalStatus(status, message string) {
@@ -373,16 +489,14 @@ func (cs *captchaServer) handleState(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	cs.pollers.Add(1)
-	defer cs.pollers.Done()
-
 	var seen uint64
 	if raw := r.URL.Query().Get("v"); raw != "" {
-		_, _ = fmt.Sscanf(raw, "%d", &seen)
+		seen, _ = strconv.ParseUint(raw, 10, 64)
 	}
 	hasSeen := r.URL.Query().Has("v")
 
 	cs.mu.Lock()
+	cs.browserSeen = true
 	if hasSeen && cs.seq == seen && cs.status != captchaStatusDone && cs.status != captchaStatusFailed && !cs.closed {
 		ch := cs.changed
 		cs.mu.Unlock()
@@ -401,6 +515,9 @@ func (cs *captchaServer) handleState(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = json.NewEncoder(w).Encode(resp)
+	if resp.Status == captchaStatusDone || resp.Status == captchaStatusFailed {
+		cs.markFinalDelivered()
+	}
 }
 
 func (cs *captchaServer) handleImage(w http.ResponseWriter, r *http.Request) {
@@ -555,526 +672,9 @@ func openDefaultBrowser(targetURL string) error {
 	default:
 		cmd = exec.Command("xdg-open", targetURL)
 	}
-	return cmd.Start()
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
-
-const captchaPageTemplate = `<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="color-scheme" content="light dark">
-<title>UnEasyConnect 验证码</title>
-<style nonce="{{NONCE}}">
-  :root {
-    --bg-light: #f3f4f6;
-    --bg-dark: #111827;
-    --card-light: #ffffff;
-    --card-dark: #1f2937;
-    --text-light: #111827;
-    --text-dark: #f9fafb;
-    --muted-light: #6b7280;
-    --muted-dark: #9ca3af;
-    --border-light: #d1d5db;
-    --border-dark: #374151;
-    --brand-light: #2563eb;
-    --brand-dark: #3b82f6;
-    --brand-hover-light: #1d4ed8;
-    --brand-hover-dark: #60a5fa;
-    --ok-light: #15803d;
-    --ok-dark: #4ade80;
-    --err-light: #b91c1c;
-    --err-dark: #f87171;
-    --shadow-light: 0 4px 20px rgba(0, 0, 0, 0.08);
-    --shadow-dark: 0 4px 24px rgba(0, 0, 0, 0.45);
-
-    --bg: var(--bg-light);
-    --card: var(--card-light);
-    --text: var(--text-light);
-    --muted: var(--muted-light);
-    --border: var(--border-light);
-    --brand: var(--brand-light);
-    --brand-hover: var(--brand-hover-light);
-    --ok: var(--ok-light);
-    --err: var(--err-light);
-    --shadow: var(--shadow-light);
-
-    color-scheme: light dark;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: var(--bg-dark);
-      --card: var(--card-dark);
-      --text: var(--text-dark);
-      --muted: var(--muted-dark);
-      --border: var(--border-dark);
-      --brand: var(--brand-dark);
-      --brand-hover: var(--brand-hover-dark);
-      --ok: var(--ok-dark);
-      --err: var(--err-dark);
-      --shadow: var(--shadow-dark);
-    }
-  }
-  @supports (color: light-dark(white, black)) {
-    :root {
-      --bg: light-dark(var(--bg-light), var(--bg-dark));
-      --card: light-dark(var(--card-light), var(--card-dark));
-      --text: light-dark(var(--text-light), var(--text-dark));
-      --muted: light-dark(var(--muted-light), var(--muted-dark));
-      --border: light-dark(var(--border-light), var(--border-dark));
-      --brand: light-dark(var(--brand-light), var(--brand-dark));
-      --brand-hover: light-dark(var(--brand-hover-light), var(--brand-hover-dark));
-      --ok: light-dark(var(--ok-light), var(--ok-dark));
-      --err: light-dark(var(--err-light), var(--err-dark));
-      --shadow: light-dark(var(--shadow-light), var(--shadow-dark));
-    }
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 24px;
-    background: var(--bg);
-    color: var(--text);
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  }
-  .card {
-    width: 100%;
-    max-width: 520px;
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: var(--shadow);
-    padding: 24px;
-  }
-  .header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 12px;
-  }
-  h1 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-  }
-  .badge {
-    font-size: 12px;
-    color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: 999px;
-    padding: 2px 10px;
-    white-space: nowrap;
-  }
-  .hint {
-    margin: 0 0 16px;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .stage {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 14px;
-  }
-  .img-wrap {
-    position: relative;
-    display: inline-block;
-    max-width: 100%;
-    line-height: 0;
-    background: #fff;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    overflow: hidden;
-    user-select: none;
-  }
-  .img-wrap.clickable { cursor: crosshair; }
-  .img-wrap img {
-    display: block;
-    max-width: 100%;
-    height: auto;
-  }
-  .marker {
-    position: absolute;
-    width: 24px;
-    height: 24px;
-    border-radius: 50%;
-    background: var(--brand);
-    color: #fff;
-    border: 2px solid #fff;
-    font-size: 12px;
-    font-weight: 700;
-    line-height: 20px;
-    text-align: center;
-    transform: translate(-50%, -50%);
-    pointer-events: none;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-  }
-  .click-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 13px;
-    color: var(--muted);
-    margin-bottom: 14px;
-  }
-  .click-meta-actions { display: flex; gap: 8px; }
-  .field {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 14px;
-  }
-  .field label {
-    font-size: 13px;
-    color: var(--muted);
-  }
-  .field input {
-    width: 100%;
-    padding: 10px 12px;
-    font-size: 16px;
-    color: var(--text);
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    outline: none;
-  }
-  .field input:focus {
-    border-color: var(--brand);
-    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 8px;
-  }
-  button {
-    padding: 8px 14px;
-    font-size: 14px;
-    font-weight: 500;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--text);
-    cursor: pointer;
-  }
-  button:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
-  button:disabled { opacity: 0.45; cursor: not-allowed; }
-  button.primary {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: #fff;
-  }
-  button.primary:hover:not(:disabled) {
-    background: var(--brand-hover);
-    border-color: var(--brand-hover);
-    color: #fff;
-  }
-  button.small { padding: 4px 10px; font-size: 12px; }
-  .notice {
-    padding: 14px;
-    border-radius: 8px;
-    border: 1px solid var(--border);
-    font-size: 14px;
-    line-height: 1.5;
-    text-align: center;
-  }
-  .notice.ok { color: var(--ok); border-color: var(--ok); }
-  .notice.err { color: var(--err); border-color: var(--err); }
-  .hidden { display: none !important; }
-  .error-line {
-    margin: 10px 0 0;
-    font-size: 13px;
-    color: var(--err);
-    min-height: 18px;
-  }
-</style>
-</head>
-<body>
-<main class="card">
-  <div class="header">
-    <h1>UnEasyConnect 验证码</h1>
-    <span id="modeBadge" class="badge hidden"></span>
-  </div>
-  <p id="hint" class="hint">正在加载验证码…</p>
-
-  <section id="captchaArea" class="hidden">
-    <div class="stage">
-      <div id="imgWrap" class="img-wrap">
-        <img id="captchaImg" alt="验证码" draggable="false">
-      </div>
-    </div>
-
-    <div id="clickControls" class="click-meta hidden">
-      <span id="clickCount">已选择 0 个点</span>
-      <div class="click-meta-actions">
-        <button id="undoBtn" type="button" class="small">撤销</button>
-        <button id="clearBtn" type="button" class="small">清空</button>
-      </div>
-    </div>
-
-    <form id="textForm" class="hidden">
-      <div class="field">
-        <label for="codeInput">验证码字符</label>
-        <input id="codeInput" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="请输入图中字符">
-      </div>
-    </form>
-
-    <div class="actions">
-      <button id="switchBtn" type="button" class="hidden"></button>
-      <button id="refreshBtn" type="button">换一张</button>
-      <button id="cancelBtn" type="button">取消</button>
-      <button id="submitBtn" type="button" class="primary" disabled>提交</button>
-    </div>
-  </section>
-
-  <div id="statusBox" class="notice hidden"></div>
-  <p id="errorLine" class="error-line" role="alert"></p>
-</main>
-<script nonce="{{NONCE}}">
-(() => {
-  const els = {
-    modeBadge: document.getElementById('modeBadge'),
-    hint: document.getElementById('hint'),
-    captchaArea: document.getElementById('captchaArea'),
-    imgWrap: document.getElementById('imgWrap'),
-    captchaImg: document.getElementById('captchaImg'),
-    clickControls: document.getElementById('clickControls'),
-    clickCount: document.getElementById('clickCount'),
-    undoBtn: document.getElementById('undoBtn'),
-    clearBtn: document.getElementById('clearBtn'),
-    textForm: document.getElementById('textForm'),
-    codeInput: document.getElementById('codeInput'),
-    switchBtn: document.getElementById('switchBtn'),
-    refreshBtn: document.getElementById('refreshBtn'),
-    cancelBtn: document.getElementById('cancelBtn'),
-    submitBtn: document.getElementById('submitBtn'),
-    statusBox: document.getElementById('statusBox'),
-    errorLine: document.getElementById('errorLine'),
-  };
-
-  let state = { seq: 0, status: '', kind: '', width: 0, height: 0, canSwitch: false };
-  let points = [];
-  let busy = false;
-  let stopped = false;
-
-  function setError(msg) {
-    els.errorLine.textContent = msg || '';
-  }
-
-  function renderMarkers() {
-    for (const node of els.imgWrap.querySelectorAll('.marker')) {
-      node.remove();
-    }
-    const nw = state.width || els.captchaImg.naturalWidth || 1;
-    const nh = state.height || els.captchaImg.naturalHeight || 1;
-    points.forEach((pt, idx) => {
-      const m = document.createElement('div');
-      m.className = 'marker';
-      m.textContent = String(idx + 1);
-      m.style.left = (((pt[0] + 0.5) / nw) * 100) + '%';
-      m.style.top = (((pt[1] + 0.5) / nh) * 100) + '%';
-      els.imgWrap.appendChild(m);
-    });
-    els.clickCount.textContent = '已选择 ' + points.length + ' 个点';
-    els.undoBtn.disabled = busy || points.length === 0;
-    els.clearBtn.disabled = busy || points.length === 0;
-    syncSubmitDisabled();
-  }
-
-  function syncSubmitDisabled() {
-    if (busy || state.status !== 'ready') {
-      els.submitBtn.disabled = true;
-      return;
-    }
-    if (state.kind === 'click-captcha') {
-      els.submitBtn.disabled = points.length === 0;
-    } else {
-      els.submitBtn.disabled = els.codeInput.value.trim() === '';
-    }
-  }
-
-  function setBusy(v) {
-    busy = v;
-    els.switchBtn.disabled = v;
-    els.refreshBtn.disabled = v;
-    els.cancelBtn.disabled = v;
-    els.codeInput.disabled = v;
-    els.undoBtn.disabled = v || points.length === 0;
-    els.clearBtn.disabled = v || points.length === 0;
-    syncSubmitDisabled();
-  }
-
-  function applyState(next) {
-    if (next.seq < state.seq) return;
-    const seqChanged = next.seq !== state.seq;
-    state = next;
-
-    if (next.status === 'done' || next.status === 'failed') {
-      stopped = true;
-      els.captchaArea.classList.add('hidden');
-      els.modeBadge.classList.add('hidden');
-      els.hint.classList.add('hidden');
-      els.statusBox.classList.remove('hidden', 'ok', 'err');
-      els.statusBox.classList.add(next.status === 'done' ? 'ok' : 'err');
-      els.statusBox.textContent = next.message || (next.status === 'done' ? '验证通过，可以关闭此页面。' : '验证未通过或已取消，请返回终端查看。');
-      setError('');
-      return;
-    }
-
-    if (next.status !== 'ready') {
-      els.captchaArea.classList.add('hidden');
-      els.modeBadge.classList.add('hidden');
-      els.hint.classList.add('hidden');
-      els.statusBox.classList.remove('hidden', 'ok', 'err');
-      els.statusBox.textContent = next.message || '正在等待验证码…';
-      return;
-    }
-
-    els.statusBox.classList.add('hidden');
-    els.hint.classList.remove('hidden');
-    els.modeBadge.classList.remove('hidden');
-    els.captchaArea.classList.remove('hidden');
-    setBusy(false);
-
-    const isClick = next.kind === 'click-captcha';
-    els.modeBadge.textContent = isClick ? '点选验证码' : '字符验证码';
-    els.hint.textContent = isClick
-      ? '请按图片提示依次点选，完成后点击「提交」。'
-      : '请输入图中的字符，完成后点击「提交」。';
-    els.imgWrap.classList.toggle('clickable', isClick);
-    els.clickControls.classList.toggle('hidden', !isClick);
-    els.textForm.classList.toggle('hidden', isClick);
-
-    if (next.canSwitch) {
-      els.switchBtn.classList.remove('hidden');
-      els.switchBtn.textContent = isClick ? '改为字符' : '改为点选';
-    } else {
-      els.switchBtn.classList.add('hidden');
-    }
-
-    if (seqChanged) {
-      points = [];
-      els.codeInput.value = '';
-      setError('');
-      els.captchaImg.src = 'image?v=' + encodeURIComponent(String(next.seq));
-      renderMarkers();
-      if (!isClick) {
-        els.codeInput.focus();
-      }
-    }
-  }
-
-  async function sendAction(payload) {
-    if (busy || state.status !== 'ready') return;
-    setError('');
-    setBusy(true);
-    try {
-      const res = await fetch('action', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(Object.assign({ seq: state.seq }, payload)),
-      });
-      if (!res.ok) {
-        if (res.status === 409) {
-          setBusy(false);
-          return;
-        }
-        const msg = (await res.text()).trim();
-        setError('操作失败：' + (msg || res.statusText));
-        setBusy(false);
-        return;
-      }
-      const next = await res.json();
-      applyState(next);
-    } catch (_) {
-      setError('无法连接到本地验证服务，请返回终端查看。');
-      setBusy(false);
-    }
-  }
-
-  els.captchaImg.addEventListener('click', (e) => {
-    if (busy || state.status !== 'ready' || state.kind !== 'click-captcha') return;
-    const rect = els.captchaImg.getBoundingClientRect();
-    const nw = state.width || els.captchaImg.naturalWidth;
-    const nh = state.height || els.captchaImg.naturalHeight;
-    if (!rect.width || !rect.height || !nw || !nh) return;
-    const x = Math.max(0, Math.min(nw - 1, Math.floor(((e.clientX - rect.left) * nw) / rect.width)));
-    const y = Math.max(0, Math.min(nh - 1, Math.floor(((e.clientY - rect.top) * nh) / rect.height)));
-    points.push([x, y]);
-    renderMarkers();
-  });
-
-  els.undoBtn.addEventListener('click', () => {
-    if (busy || points.length === 0) return;
-    points.pop();
-    renderMarkers();
-  });
-
-  els.clearBtn.addEventListener('click', () => {
-    if (busy || points.length === 0) return;
-    points = [];
-    renderMarkers();
-  });
-
-  els.codeInput.addEventListener('input', syncSubmitDisabled);
-
-  els.textForm.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const code = els.codeInput.value.trim();
-    if (!code) return;
-    sendAction({ action: 'submit', code });
-  });
-
-  els.submitBtn.addEventListener('click', () => {
-    if (state.kind === 'click-captcha') {
-      if (points.length === 0) return;
-      sendAction({ action: 'submit', points });
-    } else {
-      const code = els.codeInput.value.trim();
-      if (!code) return;
-      sendAction({ action: 'submit', code });
-    }
-  });
-
-  els.refreshBtn.addEventListener('click', () => sendAction({ action: 'refresh' }));
-  els.switchBtn.addEventListener('click', () => sendAction({ action: 'switch' }));
-  els.cancelBtn.addEventListener('click', () => sendAction({ action: 'cancel' }));
-
-  async function poll() {
-    let first = true;
-    let failures = 0;
-    while (!stopped) {
-      try {
-        const url = first ? 'state' : 'state?v=' + encodeURIComponent(String(state.seq));
-        first = false;
-        const res = await fetch(url, { cache: 'no-store' });
-        if (!res.ok) {
-          throw new Error('http ' + res.status);
-        }
-        failures = 0;
-        const next = await res.json();
-        applyState(next);
-      } catch (_) {
-        if (stopped) return;
-        failures += 1;
-        if (failures >= 5) {
-          applyState({ seq: state.seq + 1, status: 'failed', message: '本地验证服务已关闭，请返回终端查看。' });
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 800));
-      }
-    }
-  }
-
-  poll();
-})();
-</script>
-</body>
-</html>
-`

@@ -152,12 +152,35 @@ func TestCaptchaServerClickAndSecurity(t *testing.T) {
 		t.Fatalf("expected 403 for cross-site POST, got %d", siteResp.StatusCode)
 	}
 
-	// Invalid click submissions rejected.
-	for _, pts := range [][][2]int{nil, {{120, 10}}, {{-1, 5}}} {
+	// Invalid click submissions rejected (including strict JSON pair/integer checks).
+	for _, pts := range []captchaPoints{nil, {{120, 10}}, {{-1, 5}}} {
 		r := postAction(t, cs.URL()+"action", captchaActionRequest{Seq: st.Seq, Action: "submit", Points: pts}, nil)
 		r.Body.Close()
 		if r.StatusCode != http.StatusBadRequest {
 			t.Fatalf("expected 400 for invalid points %v, got %d", pts, r.StatusCode)
+		}
+	}
+	for _, rawPts := range []string{
+		`[[12]]`,
+		`[[12,34,56]]`,
+		`[[12.5,34]]`,
+		`[["12",34]]`,
+		`[[null,34]]`,
+		`[[12,34],null]`,
+		`[[1e2,3]]`,
+		`[{}]`,
+		`null`,
+	} {
+		payload := `{"seq":` + jsonNumber(st.Seq) + `,"action":"submit","points":` + rawPts + `}`
+		req, _ := http.NewRequest(http.MethodPost, cs.URL()+"action", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for malformed points %s, got %d", rawPts, resp.StatusCode)
 		}
 	}
 
@@ -396,10 +419,21 @@ func TestCaptchaWebHeadlessAndBrowserOpenFailure(t *testing.T) {
 		}
 		resCh <- captchaOutcome{a, e}
 	}()
-	printedURL := readPrintedURL(t, rPipe)
-	os.Stderr = origStderr
-	wPipe.Close()
-	rPipe.Close()
+	urlCh := make(chan string, 1)
+	drainDone := make(chan struct{})
+	go func() {
+		defer close(drainDone)
+		scanner := bufio.NewScanner(rPipe)
+		sent := false
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if !sent && strings.HasPrefix(line, "http://") {
+				urlCh <- line
+				sent = true
+			}
+		}
+	}()
+	printedURL := <-urlCh
 	if browserCalled.Load() {
 		t.Fatal("expected no browser open attempt without GUI")
 	}
@@ -415,6 +449,10 @@ func TestCaptchaWebHeadlessAndBrowserOpenFailure(t *testing.T) {
 	if out := <-resCh; out.err != nil || out.answer != "ok" {
 		t.Fatalf("unexpected headless result: %+v", out)
 	}
+	os.Stderr = origStderr
+	wPipe.Close()
+	<-drainDone
+	rPipe.Close()
 	cfg.closeCaptchaWeb(true)
 
 	// Browser launch failure -> keeps web server running so printed URLs remain usable.
@@ -449,10 +487,120 @@ func TestCaptchaWebHeadlessAndBrowserOpenFailure(t *testing.T) {
 		t.Fatal("expected not handled when stdin is not a terminal")
 	}
 
+	// Explicit terminal captcha mode -> not handled even on interactive terminal.
+	isInteractiveTerminal = func() bool { return true }
+	if _, _, handled := cfg.promptCaptchaInBrowser(withCaptchaTerminal(t.Context()), easyconnect.Challenge{Kind: "captcha", Image: img}); handled {
+		t.Fatal("expected not handled when -captcha terminal is active")
+	}
+
+	// Invalid -captcha flag rejected by Run.
+	if err := Run(t.Context(), []string{"-captcha", "invalid", "-config", "missing.yaml"}, io.Discard); err == nil || !strings.Contains(err.Error(), "-captcha") {
+		t.Fatalf("expected -captcha validation error, got %v", err)
+	}
+
 	// SSH env disables graphical auto-open detection.
 	t.Setenv("SSH_TTY", "/dev/pts/0")
 	if detectGraphicalSession() {
 		t.Fatal("expected detectGraphicalSession false under SSH")
+	}
+}
+
+func TestCaptchaServerConcurrentFinishAndMFAHandoff(t *testing.T) {
+	cs, err := startCaptchaServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := makeTestCaptchaPNG(t, 80, 40)
+	resCh := make(chan captchaOutcome, 1)
+	go func() {
+		a, e := cs.prompt(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img})
+		resCh <- captchaOutcome{a, e}
+	}()
+	st := waitReady(t, cs.URL())
+
+	// Submit captcha, then transition to SMS step before finishing login.
+	r := postAction(t, cs.URL()+"action", captchaActionRequest{Seq: st.Seq, Action: "submit", Code: "ab12"}, nil)
+	r.Body.Close()
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("submit status=%d", r.StatusCode)
+	}
+	if out := <-resCh; out.err != nil || out.answer != "ab12" {
+		t.Fatalf("unexpected submit outcome: %+v", out)
+	}
+
+	pollCh := make(chan captchaStateResponse, 1)
+	go func() {
+		pollCh <- getState(t, cs.URL()+"state?v="+jsonNumber(st.Seq+1))
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cs.notifyTerminalStep("sms")
+	mfaState := <-pollCh
+	if mfaState.Status != captchaStatusWaiting || !strings.Contains(mfaState.Message, "终端") || !strings.Contains(mfaState.Message, "短信") {
+		t.Fatalf("unexpected MFA handoff state: %+v", mfaState)
+	}
+
+	// Delayed poll after finish(true) still receives done status (between-polls window).
+	finished := make(chan struct{})
+	go func() {
+		cs.finish(true)
+		close(finished)
+	}()
+	time.Sleep(40 * time.Millisecond)
+	final := getState(t, cs.URL()+"state?v="+jsonNumber(mfaState.Seq))
+	if final.Status != captchaStatusDone {
+		t.Fatalf("expected done status for delayed poll, got %+v", final)
+	}
+	select {
+	case <-finished:
+	case <-time.After(time.Second):
+		t.Fatal("finish(true) did not return promptly after delivering done state")
+	}
+}
+
+func TestCaptchaServerConcurrentPollAndFinishRace(t *testing.T) {
+	for range 20 {
+		cs, err := startCaptchaServer()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop := make(chan struct{})
+		done := make(chan struct{})
+		// Hammer /state concurrently with finish(true) to catch any Add/Wait or shutdown race.
+		for range 4 {
+			go func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+						resp, err := http.Get(cs.URL() + "state")
+						if err == nil {
+							_, _ = io.Copy(io.Discard, resp.Body)
+							resp.Body.Close()
+						}
+					}
+				}
+			}()
+		}
+		go func() {
+			time.Sleep(5 * time.Millisecond)
+			cs.finish(true)
+			close(done)
+		}()
+		<-done
+		close(stop)
+	}
+}
+
+func TestCaptchaServerFinishWithoutBrowserIsImmediate(t *testing.T) {
+	cs, err := startCaptchaServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	cs.finish(true)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("finish(true) without browser took too long: %v", elapsed)
 	}
 }
 
@@ -522,19 +670,6 @@ func TestCaptchaServerAllowedHostsAndLAN(t *testing.T) {
 	if out := <-done; out.err != nil || out.answer != "lan" {
 		t.Fatalf("unexpected result: %+v", out)
 	}
-}
-
-func readPrintedURL(t *testing.T, r io.Reader) string {
-	t.Helper()
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if strings.HasPrefix(line, "http://") {
-			return line
-		}
-	}
-	t.Fatal("did not find printed captcha URL on stderr")
-	return ""
 }
 
 func waitReady(t *testing.T, baseURL string) captchaStateResponse {
