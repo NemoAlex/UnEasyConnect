@@ -127,9 +127,14 @@ func (c *Client) token(ctx context.Context) ([48]byte, error) {
 	return token, nil
 }
 
+// ErrStreamUnhandled means StreamDial does not carry this TCP target.
+// Callers send it through the packet tunnel instead.
+var ErrStreamUnhandled = errors.New("stream dialer declined")
+
 type Tunnel struct {
 	Policy          *ResourcePolicy
 	PacketConn      io.ReadWriteCloser // Packet-oriented transport supplied by other VPN protocols.
+	StreamDial      func(context.Context, string, string) (net.Conn, error)
 	IP              netip.Addr
 	control, tx, rx net.Conn
 	once            sync.Once

@@ -335,7 +335,8 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &easyconnect.Tunnel{IP: addr, PacketConn: conn}, nil
+	tunnel := &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: c.dialStream}
+	return tunnel, nil
 }
 func (c *Client) Resources() (easyconnect.Resources, error) {
 	var r easyconnect.Resources

@@ -26,7 +26,9 @@ func (t *L3Tunnel) processIPV4(packet zctcpip.IPv4Packet) error {
 	case zctcpip.ICMP:
 		protocol = "icmp"
 	default:
-		return fmt.Errorf("protocol %d: %w", packet.Protocol(), client.ErrResourceNotFound)
+		// An unsupported protocol is not a dead tunnel. Drop it.
+		log.DebugPrintf("Drop packet with unsupported L3 protocol %d", packet.Protocol())
+		return nil
 	}
 
 	resource, ok := matchL3IPResource(t.resourceIndex, packet.DestinationIP(), protocol, port)
@@ -34,10 +36,14 @@ func (t *L3Tunnel) processIPV4(packet zctcpip.IPv4Packet) error {
 		return t.writePacket(packet, resource.AppID, resource.NodeGroupID)
 	}
 
+	// Missing L3 resource is a policy miss, same as a closed conn during
+	// reconnect: the packet cannot be sent, the session stays up.
 	if port != -1 {
-		return fmt.Errorf("%s:%d, [%s]: %w", packet.DestinationIP(), port, protocol, client.ErrResourceNotFound)
+		log.DebugPrintf("Drop packet with no L3 resource: %s %s:%d", protocol, packet.DestinationIP(), port)
+	} else {
+		log.DebugPrintf("Drop packet with no L3 resource: %s %s", protocol, packet.DestinationIP())
 	}
-	return fmt.Errorf("%s, [%s]: %w", packet.DestinationIP(), protocol, client.ErrResourceNotFound)
+	return nil
 }
 
 func matchL3IPResource(index *ipresource.Index, destination net.IP, protocol string, port int) (client.IPResource, bool) {

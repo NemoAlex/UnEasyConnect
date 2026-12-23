@@ -2,6 +2,7 @@ package socks5
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"testing"
@@ -54,6 +55,49 @@ func TestServerRelayAndShutdown(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("server did not close active sessions")
+	}
+}
+
+type blockingDialer struct {
+	delay time.Duration
+}
+
+func (d blockingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	time.Sleep(d.delay)
+	return nil, errors.New("upstream unavailable")
+}
+
+func TestSlowDialStillReplies(t *testing.T) {
+	old := socksHandshakeTimeout
+	socksHandshakeTimeout = 30 * time.Millisecond
+	t.Cleanup(func() { socksHandshakeTimeout = old })
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go Serve(ctx, listener, blockingDialer{delay: 80 * time.Millisecond})
+	c, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	if _, err := c.Write([]byte{5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 80}); err != nil {
+		t.Fatal(err)
+	}
+	greet := make([]byte, 2)
+	if _, err := io.ReadFull(c, greet); err != nil {
+		t.Fatal(err)
+	}
+	reply := make([]byte, 10)
+	if _, err := io.ReadFull(c, reply); err != nil {
+		t.Fatal(err)
+	}
+	if reply[1] != 5 {
+		t.Fatalf("reply code %d", reply[1])
 	}
 }
 

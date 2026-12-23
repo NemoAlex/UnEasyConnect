@@ -92,6 +92,15 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 	if err != nil {
 		return nil, err
 	}
+	if (network == "tcp" || network == "tcp4") && n.tunnel.StreamDial != nil {
+		conn, err := n.tunnel.StreamDial(ctx, network, address)
+		if err == nil {
+			return conn, nil
+		}
+		if !errors.Is(err, easyconnect.ErrStreamUnhandled) {
+			return nil, err
+		}
+	}
 	if _, err := netip.ParseAddr(host); err != nil {
 		ip, err := n.resolver.Lookup(ctx, host)
 		if err != nil {
