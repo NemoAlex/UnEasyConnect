@@ -73,14 +73,20 @@ func TestDelayWithLoadOnlyShufflesNearbyHealthyLines(t *testing.T) {
 }
 
 func TestPingChecksMethodAndFullBody(t *testing.T) {
-	const good = "\x05\x85This is the packet return data used by TCP test \n"
-	for _, reply := range []string{good, "HTTP/1.1 400 Bad Request", "\x05\xd0", "\x05\x85", good[:len(good)-1], good[:len(good)-1] + "!"} {
+	const body = "This is the packet return data used by TCP test \n"
+	const framed = "\x05\x85" + body
+	for _, reply := range []string{
+		framed, body,
+		"HTTP/1.1 400 Bad Request", "\x05\xd0", "\x05\x85", "Th",
+		framed[:len(framed)-1], framed[:len(framed)-1] + "!",
+		body[:len(body)-1], body[:len(body)-1] + "!",
+	} {
 		var out bytes.Buffer
 		rw := struct {
 			io.Reader
 			io.Writer
 		}{io.MultiReader(bytes.NewBufferString(reply[:1]), bytes.NewBufferString(reply[1:])), &out}
-		if err := tunnelPing(rw); (err == nil) != (reply == good) || out.String() != "\x05\x01\x85" {
+		if err := tunnelPing(rw); (err == nil) != (reply == framed || reply == body) || out.String() != "\x05\x01\x85" {
 			t.Fatal(reply, err, out.Bytes())
 		}
 	}
