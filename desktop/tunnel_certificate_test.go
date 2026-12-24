@@ -25,6 +25,14 @@ import (
 )
 
 func TestATrustTunnelCertificate(t *testing.T) {
+	testATrustTunnelCertificate(t, "\x05\x85")
+}
+
+func TestATrustTunnelCertificateDirectReply(t *testing.T) {
+	testATrustTunnelCertificate(t, "")
+}
+
+func testATrustTunnelCertificate(t *testing.T, prefix string) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +59,7 @@ func TestATrustTunnelCertificate(t *testing.T) {
 			if _, err := io.ReadFull(conn, hello[:]); err == nil {
 				switch hello {
 				case [3]byte{5, 1, 0x85}:
-					io.WriteString(conn, "\x05\x85This is the packet return data used by TCP test \n")
+					io.WriteString(conn, prefix+"This is the packet return data used by TCP test \n")
 				case [3]byte{5, 1, 0xd0}:
 					requests.Add(1)
 					conn.Write([]byte{5, 0xd0, 0x53, 0, 0, 2, '{', '}', 5, 0, 0, 1, 10, 20, 0, 9, 0, 0})
