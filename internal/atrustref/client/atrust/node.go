@@ -231,11 +231,18 @@ func tunnelPing(rw io.ReadWriter) error {
 	if _, err := io.ReadFull(rw, method[:]); err != nil {
 		return err
 	}
-	if method != [2]byte{5, 0x85} {
+	// Some nodes may send the test payload without the method prefix.
+	// In either format require the entire known payload before accepting the node.
+	var reply [len(pingReply)]byte
+	offset := 0
+	switch method {
+	case [2]byte{5, 0x85}:
+	case [2]byte{pingReply[0], pingReply[1]}:
+		offset = copy(reply[:], method[:])
+	default:
 		return fmt.Errorf("unexpected aTrust ping method %x", method)
 	}
-	var reply [len(pingReply)]byte
-	if _, err := io.ReadFull(rw, reply[:]); err != nil {
+	if _, err := io.ReadFull(rw, reply[offset:]); err != nil {
 		return err
 	}
 	if string(reply[:]) != pingReply {
