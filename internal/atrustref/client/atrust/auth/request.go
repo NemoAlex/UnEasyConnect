@@ -158,6 +158,10 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	s.pubKeyExp = re.Data.PubKeyExp
 	s.antiReplayRand = re.Data.AntiReplayRand
 	s.signKey = sangforSignatureKey(re.Data.AntiMITM)
+	// The anti-MITM ticket authorizes the endpoint strategy request.
+	if re.Data.AntiMITM.Ticket != "" {
+		s.envTicket = re.Data.AntiMITM.Ticket
+	}
 
 	isLogin := 0
 	if re.Data.IsLogin != nil {
@@ -267,7 +271,8 @@ func (s *Session) performAntiMITMRequestContext(ctx context.Context, data antiMI
 	return nil
 }
 
-func (s *Session) reportEnv(ticket string) error {
+// reportBrowserEnv is the original nested browser layout, kept as a fallback.
+func (s *Session) reportBrowserEnv(ticket string) error {
 	log.Println("Perform POST /controller/v1/public/reportEnv")
 
 	u := s.baseURL + "/controller/v1/public/reportEnv"

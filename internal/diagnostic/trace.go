@@ -127,7 +127,7 @@ func Endpoint(path string) string {
 	switch path {
 	case "auth/psw", "auth/authCheck", "auth/accessCheck", "auth/sms", "auth/sendSms", "auth/smsCheckCode", "auth/customSms", "auth/token", "auth/totp", "auth/https", "auth/radius", "auth/challenge", "auth/bindAuthDevice", "auth/alert", "auth/testDevice", "auth/modifyPwd", "auth/qrcode", "auth/cert", "auth/secondaryCert", "auth/httpsOauth2", "auth/cas", "auth/oauth2", "auth/feishu", "auth/govDingtalk", "auth/dingtalk", "auth/qywechat", "auth/one_key",
 		"public/authConfig", "public/sendSms", "public/checkCode", "public/qrcode", "public/phoneNumber", "public/preCertAuth", "public/sessionIdExchange", "user/logout", "user/onlineInfo", "user/totpInfo", "user/qrcodeAuthStatus", "user/preEnhancedAuth", "security/queryDevice", "security/trustDevice", "security/untrustDevice",
-		"/public/manifest", "/v1/service/init", "/controller/v1/public/antiMITMRequest", "/controller/v1/public/reportEnv", "/controller/v1/public/policyInfo", "/controller/v1/user/clientResource",
+		"/public/manifest", "/v1/service/init", "/controller/v1/public/antiMITMRequest", "/controller/v1/public/reportEnv", "/controller/v1/public/endpointStrategy", "/controller/v1/public/policyInfo", "/controller/v1/user/clientResource",
 		"/por/changepwd.csp", "/por/conf.csp", "/por/hardid.csp", "/por/login_auth.csp", "/por/login_cert.csp", "/por/login_hid.csp", "/por/login_psw.csp", "/por/login_sms.csp", "/por/login_sms1.csp", "/por/login_token.csp", "/por/perinfo.csp", "/por/post_sms.csp", "/por/rand_code.csp", "/por/rclist.csp", "/por/submithid.csp", "/por/timequery.csp",
 		"/vone/chg_pwd", "/vone/login/auth_param", "/vone/login/gid", "/vone/login/logout", "/vone/login/user_pswd", "/vone/portal/res_list":
 		return path

@@ -120,6 +120,7 @@ type Session struct {
 	pubKey         string
 	pubKeyExp      string
 	antiReplayRand string
+	envTicket      string
 
 	captchaType    string
 	nextStep       authStep
