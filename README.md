@@ -41,8 +41,6 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 
 ### aTrust
 
-登录时，桌面版和命令行版会向网关[上报终端信息](CONFIGURATION.md#终端信息上报)，包括系统和机型信息、主机名、连接所用的本机 IP 和对应接口的 MAC 地址。
-
 | 功能 | 客户端支持情况 | 使用说明 |
 |---|---|---|
 | 账号密码登录 | ✅ 支持 | 自动获取[认证域](CONFIGURATION.md#atrust)，有多个时可选择。网关要求改密时，可按提示同时修改账号名 |
