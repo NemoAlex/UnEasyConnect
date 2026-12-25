@@ -69,6 +69,17 @@ func TestChallengeWindow(t *testing.T) {
 			}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 			app.WaitUntil(time.Second, func() bool { return c.sessions["demo"].state == "等待验证" })
 			win := app.Surface("title:" + tc.label + " · demo")
+			switch tc.kind {
+			case "sms", "radius":
+				field := win.Find("id:" + tc.label).Input
+				if !field.Masked || field.AutoComplete != core.AutoCompleteOneTimeCode {
+					t.Fatal("expected a masked field with one-time code AutoFill")
+				}
+			case "captcha":
+				if win.Find("id:"+tc.label).Input.AutoComplete == core.AutoCompleteOneTimeCode {
+					t.Fatal("image CAPTCHA must not request one-time code AutoFill")
+				}
+			}
 			if tc.kind == "sms" {
 				win.Find("text:短信接收号码 ****5678")
 				win.Resize(380, 200)
