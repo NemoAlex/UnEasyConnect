@@ -7,33 +7,55 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-func TestClientEnvFingerprintHasNoLocalIdentity(t *testing.T) {
+func TestClientEnvFingerprint(t *testing.T) {
 	s := &Session{deviceID: "00112233445566778899aabbccddeeff", macAddresses: []string{"02:00:11:22:33:44"}}
-	env := s.clientEnvFingerprint(&endpointStrategyData{Env: []endpointStrategyItem{{Name: "endpoint.function.check", BindID: "b1"}, {Name: "endpoint.os.family"}}})
-	if env["endpoint.os.hostname"] != "ubuntu-00112233" || fmt.Sprint(env["endpoint.client_ips"]) != "[192.168.0.19]" {
-		t.Fatal(env["endpoint.os.hostname"], env["endpoint.client_ips"])
+	facts := endpointFacts{family: "Linux", version: "6.8.0", arch: "aarch64", subOS: "Ubuntu", brand: "Example", model: "M1", hostname: "test-machine", ip: "192.0.2.1", mac: "02:aa:bb:cc:dd:ee"}
+	want := map[string]any{
+		"endpoint.os.family": "Linux", "endpoint.os.version": "6.8.0", "endpoint.os.arch": "aarch64", "endpoint.os.sub_os": "Ubuntu",
+		"endpoint.device_brand": "Example", "endpoint.device_model": "M1", "endpoint.device.type": "M1",
+		"endpoint.os.hostname": "test-machine", "endpoint.client_ips": []string{"192.0.2.1"}, "endpoint.mac_addresses": []string{"02:aa:bb:cc:dd:ee"},
 	}
-	if env["endpoint.os.family"] != "Linux" || env["endpoint.os.sub_os"] != "Linux" || env["endpoint.os.arch"] != "amd64" {
-		t.Fatal("platform must match the Linux client identity", env)
+	strategy := &endpointStrategyData{Env: []endpointStrategyItem{{Name: "endpoint.function.check", BindID: "b1"}}}
+	for key := range want {
+		strategy.Env = append(strategy.Env, endpointStrategyItem{Name: key})
+	}
+	env := s.clientEnvFingerprint(strategy, facts)
+	missing := s.clientEnvFingerprint(strategy, endpointFacts{})
+	for key, value := range want {
+		if !reflect.DeepEqual(env[key], value) {
+			t.Errorf("incorrect value or type for %s", key)
+		}
+		if _, ok := missing[key]; ok {
+			t.Errorf("unexpected placeholder for %s", key)
+		}
 	}
 	if env["endpoint.function.check.b1"] != false {
-		t.Fatal("missing strategy check", env)
+		t.Error("missing strategy check")
 	}
-	raw, _ := json.Marshal(env)
-	if host, err := os.Hostname(); err == nil && host != "" && strings.Contains(string(raw), host) {
-		t.Fatal("real hostname reported")
+}
+
+func TestLocalEndpointFacts(t *testing.T) {
+	facts := collectEndpointFacts(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if facts.ip != "" || facts.mac != "" {
+		t.Error("loopback address reported")
 	}
-	if addrs, err := net.InterfaceAddrs(); err == nil {
-		for _, a := range addrs {
-			if n, ok := a.(*net.IPNet); ok && n.IP.To4() != nil && !n.IP.IsLoopback() && strings.Contains(string(raw), `"`+n.IP.String()+`"`) {
-				t.Fatal("real interface address reported", n.IP)
-			}
-		}
+	if host, err := os.Hostname(); err == nil && facts.hostname != host {
+		t.Error("hostname mismatch")
+	}
+	if facts.family == "" || facts.subOS == "" {
+		t.Error("missing OS family")
+	}
+	if hardwareValue(" To be filled by O.E.M.\n") != "" || hardwareValue("Example\n") != "Example" {
+		t.Error("invalid hardware normalization")
+	}
+	if interfaceMAC(make(net.HardwareAddr, 6)) != "" || interfaceMAC(net.HardwareAddr{2, 1, 2, 3, 4, 5}) != "02:01:02:03:04:05" {
+		t.Error("invalid MAC normalization")
 	}
 }
 
@@ -56,6 +78,10 @@ func TestReportEnvClientLayoutAndFallback(t *testing.T) {
 					}
 					if _, nested := body["env"]; nested && strings.Contains(string(body["env"]), `"endpoint.device_id"`) {
 						client.Add(1)
+						var fields map[string]json.RawMessage
+						if json.Unmarshal(body["env"], &fields) != nil || fields["endpoint.os.family"] == nil || fields["endpoint.client_ips"] != nil || fields["endpoint.mac_addresses"] != nil {
+							t.Error("invalid local endpoint report")
+						}
 						if !strings.Contains(string(body["env"]), `"endpoint.function.av.x":false`) || r.Header.Get("X-Request-Sig") == "" {
 							t.Error("client report missed strategy or signature")
 						}
@@ -76,6 +102,9 @@ func TestReportEnvClientLayoutAndFallback(t *testing.T) {
 			s.deviceID, s.envTicket = "00112233445566778899aabbccddeeff", "mitm"
 			if err := s.reportEnv("auth"); err != nil {
 				t.Fatal(err)
+			}
+			if addr := s.gatewayLocal.Load(); addr == nil || !addr.IP.IsLoopback() {
+				t.Error("gateway socket not recorded")
 			}
 			want := int32(0)
 			if reject {

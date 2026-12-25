@@ -2,12 +2,10 @@ package auth
 
 import (
 	"bytes"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 
 	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
@@ -18,16 +16,7 @@ import (
 // Gateways with endpoint-variable access policies reject tunnel requests
 // with 73700002 (EndpointVarsNotFound) when only the browser layout was
 // reported. See Mythologyli/zju-connect#174.
-//
-// Every value here is either a protocol constant or derived from the device
-// ID, which the gateway already receives. No hostname, interface address or
-// OS detail of this computer is read. The platform matches the Linux client
-// identity used by UserAgent and the shared query parameters.
-const (
-	clientVersion = "2.4.10.50"
-	clientOS      = "Linux"
-	clientArch    = "amd64"
-)
+const clientVersion = "2.4.10.50"
 
 type endpointStrategyItem struct {
 	Name   string `json:"name"`
@@ -72,38 +61,12 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 	return &re.Data, nil
 }
 
-// placeholderIdentity derives a stable, non-identifying hostname and private
-// IPv4 address from the device ID.
-func placeholderIdentity(deviceID string) (string, string) {
-	b, err := hex.DecodeString(deviceID)
-	if err != nil || len(b) < 4 {
-		return "ubuntu", "192.168.1.100"
-	}
-	return "ubuntu-" + hex.EncodeToString(b[:4]),
-		"192.168." + strconv.Itoa(int(b[0])) + "." + strconv.Itoa(2+int(b[1])%252)
-}
-
-func (s *Session) clientEnvFingerprint(strategy *endpointStrategyData) map[string]any {
-	hostname, address := placeholderIdentity(s.deviceID)
-	macs := s.macAddresses
-	if macs == nil {
-		macs = []string{}
-	}
+func (s *Session) clientEnvFingerprint(strategy *endpointStrategyData, facts endpointFacts) map[string]any {
 	env := map[string]any{
 		"endpoint.device_id":             s.deviceID,
-		"endpoint.mac_addresses":         macs,
 		"endpoint.atrust_client.version": clientVersion,
-		"endpoint.device.type":           "PC",
 		"endpoint.sandboxType":           "None",
-		"endpoint.os.hostname":           hostname,
-		"endpoint.device_model":          "PC",
-		"endpoint.client_ips":            []string{address},
 		"endpoint.domain_name":           "",
-		"endpoint.os.family":             clientOS,
-		"endpoint.os.version":            "",
-		"endpoint.os.arch":               clientArch,
-		"endpoint.os.sub_os":             clientOS,
-		"endpoint.device_brand":          "",
 		"endpoint.edr_agentid":           "",
 
 		"endpoint.security.is_firewall_enabled":  false,
@@ -131,6 +94,7 @@ func (s *Session) clientEnvFingerprint(strategy *endpointStrategyData) map[strin
 			}
 		}
 	}
+	facts.apply(env)
 	return env
 }
 
@@ -138,7 +102,7 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 	body, err := json.Marshal(map[string]any{
 		"deviceId": s.deviceID,
 		"accessIp": "",
-		"env":      s.clientEnvFingerprint(strategy),
+		"env":      s.clientEnvFingerprint(strategy, collectEndpointFacts(s.gatewayLocal.Load())),
 		"failure":  []string{},
 		"ticket":   ticket,
 		"timing":   "pre-login",
@@ -155,7 +119,10 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-Sig", sangforHMAC(s.signKey, append([]byte(pathAndQuery), body...)))
 	req.Header.Set("x-sdp-traceid", s.randSdpId())
-	resp, err := s.request(req)
+	// Never replay the terminal report to a redirect target.
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := s.requestWithClient(&client, req)
 	if err != nil {
 		return err
 	}

@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	mathrand "math/rand"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptrace"
 	"net/url"
+	"sync/atomic"
 	"time"
 
 	"uneasyconnect/internal/atrustref/client"
@@ -98,6 +101,7 @@ func (i ServerVersionInfo) TCPTunnelZeroRTT() bool {
 type Session struct {
 	ctx             context.Context
 	client          *http.Client
+	gatewayLocal    atomic.Pointer[net.TCPAddr]
 	deviceID        string
 	macAddresses    []string
 	signKey         []byte
@@ -161,6 +165,15 @@ func NewSessionContext(ctx context.Context, server string, tlsKeyLogWriter io.Wr
 }
 
 func (s *Session) request(req *http.Request) (*http.Response, error) {
+	// Remember the actual gateway socket, including reused connections and
+	// custom dialers. A separate route probe could choose a different interface.
+	if req.URL.Host == s.baseHost {
+		trace := &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) {
+			addr, _ := info.Conn.LocalAddr().(*net.TCPAddr)
+			s.gatewayLocal.Store(addr)
+		}}
+		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	}
 	return s.requestWithClient(s.client, req)
 }
 
