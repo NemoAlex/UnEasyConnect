@@ -105,6 +105,7 @@ type Options struct {
 type Client struct {
 	nonInteractive  bool
 	disableSMS      bool
+	allowBindSMS    bool
 	challenge       ChallengeHandler
 	totpSecret      string
 	totpProvider    func(context.Context) (string, error)
@@ -352,6 +353,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return errors.New("missing or invalid authentication session")
 	}
 	c.session = auth["TwfID"]
+	c.allowBindSMS = auth["AllowBindSms"] == "1"
 	if c.certLogin {
 		if verifyOnly {
 			return errors.New("EasyConnect 设备登记后请手动重新连接证书账号")

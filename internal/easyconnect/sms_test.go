@@ -30,7 +30,7 @@ func TestSMSResendEligibility(t *testing.T) {
 		{"no result code", "<Auth><USER_PHONE>****1234</USER_PHONE></Auth>", "****1234"},
 		{"unbound", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE></USER_PHONE></Auth>", ""},
 		{"no bound number", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE/></Auth>", ""},
-		{"multiple numbers", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE>****1234;****5678</USER_PHONE></Auth>", ""},
+		{"invalid list", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE>****1234;;****5678</USER_PHONE></Auth>", ""},
 		{"duplicate fields", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE>****1234</USER_PHONE><USER_PHONE>****5678</USER_PHONE></Auth>", ""},
 		{"two replies", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE>****1234</USER_PHONE></Auth><Auth><USER_PHONE>****5678</USER_PHONE></Auth>", ""},
 		{"other index", "<Auth><ErrorCode>1</ErrorCode><USER_PHONE>****1234</USER_PHONE><CURRENT_PHONE>1</CURRENT_PHONE></Auth>", "****1234"},
@@ -201,7 +201,7 @@ func TestSMSResendUntrustedReplies(t *testing.T) {
 		c.http = &http.Client{Transport: smsTransport(func(r *http.Request) (*http.Response, error) {
 			return smsResponse(tc.body), nil
 		})}
-		status, err := c.resendSMS(t.Context())
+		status, _, err := c.sendSMS(t.Context(), smsRecipient{})
 		if (err != nil) != tc.terminal || status.Disabled != tc.disabled || !strings.Contains(status.Message, tc.text) ||
 			strings.Contains(status.Message, "private") || c.session != "test" {
 			t.Errorf("unexpected status %+v err=%v", status, err)

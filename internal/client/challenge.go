@@ -161,7 +161,7 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		return "", err
 	}
 	defer term.Restore(fd, state)
-	if ch.Kind == "domain" || ch.Kind == "secondary" || ch.Kind == "device" {
+	if ch.Kind == "domain" || ch.Kind == "secondary" || ch.Kind == "sms-phone" || ch.Kind == "device" {
 		return promptSelection(ch, os.Stderr, func() (string, error) { return prompt.read(ctx, fd) })
 	}
 	if ch.Kind == "device-apply" {
@@ -216,6 +216,10 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		}
 		fmt.Fprintln(os.Stderr, "网关 RADIUS 挑战  "+policyText(ch.Message))
 		fmt.Fprint(os.Stderr, "请输入回答（输入隐藏）：")
+		return prompt.read(ctx, fd)
+	}
+	if ch.Kind == "bind-phone" {
+		fmt.Fprint(os.Stderr, "首次绑定手机。验证通过后网关会绑定此号码。请输入手机号（输入隐藏，留空取消）：")
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "cert-password" {
@@ -291,6 +295,12 @@ func promptSMS(ch easyconnect.Challenge, out io.Writer, read func() (string, err
 			fmt.Fprintln(out, status.Message)
 		}
 		switch wait := time.Until(status.RetryAt); {
+		case status.RequiresSend && (ch.ResendSMS == nil || status.Disabled):
+			return "", errors.New("无法向所选号码发送短信，请重新登录")
+		case status.RequiresSend && wait > 0:
+			fmt.Fprintf(out, "%d 秒后可输入 /resend 向该号码发送验证码：", (wait-1)/time.Second+1)
+		case status.RequiresSend:
+			fmt.Fprint(out, "输入 /resend 向该号码发送验证码，留空取消：")
 		case ch.ResendSMS == nil || status.Disabled:
 			fmt.Fprint(out, "请输入短信验证码：")
 		case wait > 0:
@@ -304,6 +314,12 @@ func promptSMS(ch easyconnect.Challenge, out io.Writer, read func() (string, err
 			return "", err
 		}
 		if strings.TrimSpace(code) != "/resend" {
+			if status.RequiresSend {
+				if strings.TrimSpace(code) == "" {
+					return "", context.Canceled
+				}
+				continue
+			}
 			return code, nil
 		}
 		if ch.ResendSMS == nil || status.Disabled {
@@ -426,6 +442,8 @@ func promptSelection(ch easyconnect.Challenge, out io.Writer, read func() (strin
 	}
 	if ch.Kind == "secondary" {
 		fmt.Fprintln(out, "请选择二次认证方式")
+	} else if ch.Kind == "sms-phone" {
+		fmt.Fprintln(out, "请选择短信接收号码。切换后需重新发送验证码。")
 	} else if ch.Kind == "domain" {
 		if ch.Message != "" {
 			fmt.Fprintln(out, ch.Message)
@@ -439,6 +457,9 @@ func promptSelection(ch easyconnect.Challenge, out io.Writer, read func() (strin
 		fmt.Fprintf(out, "%d) %s\n", i+1, label)
 	}
 	prompt := "输入编号（多个用英文逗号分隔，留空取消）："
+	if ch.Kind == "sms-phone" {
+		prompt = "输入编号（留空取消）："
+	}
 	if ch.RememberDomain != nil {
 		prompt = "输入编号并在登录成功后记住认证域（!编号仅本次使用，留空取消）："
 	}

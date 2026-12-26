@@ -58,10 +58,14 @@ func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge,
 		Style: core.Style{MinWidth: core.Pt(128)},
 		Busy:  sending.Get, BusyLabel: "发送中…",
 		TextFunc: func() string {
-			if n := seconds.Get(); n > 0 {
-				return fmt.Sprintf("重新发送 (%ds)", n)
+			label := "重新发送"
+			if status.Get().RequiresSend {
+				label = "发送验证码"
 			}
-			return "重新发送"
+			if n := seconds.Get(); n > 0 {
+				return fmt.Sprintf("%s (%ds)", label, n)
+			}
+			return label
 		},
 		OnPress: func() {
 			if ctx.Err() != nil || disabled() {
@@ -87,7 +91,7 @@ func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge,
 		},
 	}
 	submit := func(value string) {
-		if v := strings.TrimSpace(value); v != "" && !sending.GetUntracked() && ctx.Err() == nil {
+		if v := strings.TrimSpace(value); v != "" && !sending.GetUntracked() && !status.GetUntracked().RequiresSend && ctx.Err() == nil {
 			finish(v, nil)
 		}
 	}
@@ -103,7 +107,7 @@ func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge,
 		}
 		return "未收到短信时，可重新发送。"
 	}}
-	verify := button("验证", true, func() bool { return sending.Get() || strings.TrimSpace(code.Get()) == "" }, func() { submit(code.GetUntracked()) })
+	verify := button("验证", true, func() bool { return sending.Get() || status.Get().RequiresSend || strings.TrimSpace(code.Get()) == "" }, func() { submit(code.GetUntracked()) })
 	return box("flex-1 bg-background p-5 gap-3 justify-center",
 		text("短信接收号码 "+ch.Recipient, "text-sm"),
 		box("flex-row items-end gap-2", box("flex-1 min-w-0", input), resend),

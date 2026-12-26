@@ -17,18 +17,75 @@ import (
 // SMSResendStatus contains only local messages. Disabled applies to sending,
 // never to submitting a code that the user already has.
 type SMSResendStatus struct {
-	Message  string
-	RetryAt  time.Time
-	Disabled bool
+	Message      string
+	RetryAt      time.Time
+	Disabled     bool
+	RequiresSend bool // A different or newly bound recipient needs a confirmed send first.
 }
 
 // Share the limit across all additional authentication steps of one login.
 type smsResends struct {
-	attempts int
-	status   SMSResendStatus
+	recipient smsRecipient
+	attempts  int
+	status    SMSResendStatus
 }
 
 const maxSMSResends = 3
+
+// A bound number is always addressed by its original zero-based index.
+// Only a manually entered number may be sent to the first-binding endpoint.
+type smsRecipient struct {
+	index int
+	phone string
+}
+
+func (c *Client) smsDestination(ctx context.Context, cfg map[string]string) (smsRecipient, string, bool, error) {
+	raw, present := cfg["USER_PHONE"]
+	if c.allowBindSMS && raw == "" && (cfg["ErrorCode"] == "20016" || present && cfg["ErrorCode"] == "1") {
+		phone, err := c.answer(ctx, Challenge{Kind: "bind-phone"})
+		if err != nil {
+			return smsRecipient{}, "", false, err
+		}
+		digits := strings.TrimPrefix(phone, "+")
+		if len(digits) < 6 || len(digits) > 15 || strings.Trim(digits, "0123456789") != "" {
+			return smsRecipient{}, "", false, errors.New("请输入有效的手机号码")
+		}
+		return smsRecipient{phone: phone}, MaskPhone(phone), true, nil
+	}
+	if cfg["ErrorCode"] != "1" || raw == "" || strings.Count(raw, ";") >= 32 {
+		return smsRecipient{}, "", false, nil
+	}
+	phones := strings.Split(raw, ";")
+	current, err := strconv.Atoi(cmp.Or(cfg["CURRENT_PHONE"], "0"))
+	if err != nil || current < 0 || current >= len(phones) {
+		return smsRecipient{}, "", false, nil
+	}
+	for i, v := range phones {
+		phones[i] = MaskPhone(v)
+		if phones[i] == "" {
+			return smsRecipient{}, "", false, nil
+		}
+	}
+	if len(phones) == 1 {
+		return smsRecipient{}, phones[0], false, nil
+	}
+	if cfg["CURRENT_PHONE"] == "" {
+		current = -1
+	}
+	choices := append([]string(nil), phones...)
+	if current >= 0 {
+		choices[current] += "（当前）"
+	}
+	v, err := c.answer(ctx, Challenge{Kind: "sms-phone", Required: 1, Choices: choices})
+	if err != nil {
+		return smsRecipient{}, "", false, err
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 || n > len(phones) {
+		return smsRecipient{}, "", false, errors.New("无效的短信接收号码选项")
+	}
+	return smsRecipient{index: n - 1}, phones[n-1], n-1 != current, nil
+}
 
 // Only use an unambiguous Auth response for the optional send action. The
 // existing input-only path also accepts older, unstructured login pages.
@@ -85,11 +142,15 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 		return nil, err
 	}
 	cfg := smsAuthFields(body)
-	if cfg["ErrorCode"] != "" && cfg["ErrorCode"] != "1" {
+	unbound := cfg["ErrorCode"] == "20016" && cfg["USER_PHONE"] == ""
+	if unbound && !c.allowBindSMS {
+		return nil, errors.New("网关未绑定短信接收号码，请联系管理员")
+	}
+	if !unbound && cfg["ErrorCode"] != "" && cfg["ErrorCode"] != "1" {
 		return nil, errors.New("网关拒绝了 EasyConnect 短信验证请求，请检查网关设置")
 	}
 	text := string(body)
-	if _, hasPhone := cfg["USER_PHONE"]; !hasPhone && !strings.Contains(text, "验证码已发送到您的手机") && !strings.Contains(text, "请输入验证码：") && !strings.Contains(text, "<USER_PHONE>") {
+	if _, hasPhone := cfg["USER_PHONE"]; !hasPhone && !unbound && !strings.Contains(text, "验证码已发送到您的手机") && !strings.Contains(text, "请输入验证码：") && !strings.Contains(text, "<USER_PHONE>") {
 		return nil, errors.New("无法获取 EasyConnect 短信验证信息，请检查网关设置")
 	}
 	ch := Challenge{Kind: "sms", Recipient: MaskPhone(cfg["USER_PHONE"])}
@@ -104,7 +165,23 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 		ch.SMSStatus.Message = "可输入此前收到的有效验证码"
 	}
 	var code string
-	if cfg["ErrorCode"] == "1" && ch.Recipient != "" && (cfg["CURRENT_PHONE"] == "" || cfg["CURRENT_PHONE"] == "0") {
+	target, recipient, needSend, err := c.smsDestination(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if recipient != "" {
+		ch.Recipient = recipient
+		sends.recipient = target
+		sends.status.RequiresSend = needSend
+		if needSend {
+			if sends.status.Disabled {
+				return nil, errors.New("当前无法向该号码发送验证码，请重新登录")
+			}
+			ch.SMSStatus.Message = "请先向所选号码发送验证码。"
+			if target.phone != "" {
+				ch.SMSStatus.Message = "验证通过后，网关会绑定此手机号。请先发送验证码。"
+			}
+		}
 		wait := smsInterval(cmp.Or(cfg["SmsSendInterval"], previous["SmsSendInterval"]))
 		if wait > 0 && time.Until(sends.status.RetryAt) < wait {
 			sends.status.RetryAt = time.Now().Add(wait)
@@ -119,7 +196,11 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 	if err != nil {
 		return nil, err
 	}
-	return c.requestRaw(ctx, "POST", "/por/login_sms1.csp?apiversion=1", url.Values{"svpn_inputsms": {code}})
+	path := "/por/login_sms1.csp?apiversion=1"
+	if target.phone != "" {
+		path = "/por/login_sms2.csp?apiversion=1"
+	}
+	return c.requestRaw(ctx, "POST", path, url.Values{"svpn_inputsms": {code}})
 }
 
 func (c *Client) answerSMS(ctx context.Context, ch Challenge, sends *smsResends) (string, error) {
@@ -139,7 +220,9 @@ func (c *Client) answerSMS(ctx context.Context, ch Challenge, sends *smsResends)
 			return sends.status, terminal
 		}
 		sends.attempts++
-		sends.status, terminal = c.resendSMS(sendCtx)
+		status, confirmed, err := c.sendSMS(sendCtx, sends.recipient)
+		status.RequiresSend = sends.status.RequiresSend && !confirmed
+		sends.status, terminal = status, err
 		if sends.attempts >= maxSMSResends && !sends.status.Disabled && terminal == nil {
 			sends.status.Disabled = true
 			sends.status.Message += "。已达本次登录重发上限"
@@ -155,16 +238,24 @@ func (c *Client) answerSMS(ctx context.Context, ch Challenge, sends *smsResends)
 	if err != nil {
 		return "", err
 	}
+	if terminal == nil && sends.status.RequiresSend {
+		return "", errors.New("尚未向该号码发送验证码，请重新选择号码并发送")
+	}
 	return code, terminal
 }
 
 // Never replay this POST: a timeout or a lost reply can still mean delivery.
-func (c *Client) resendSMS(ctx context.Context) (SMSResendStatus, error) {
-	body, err := c.requestRaw(ctx, "POST", "/por/post_sms.csp?apiversion=1", url.Values{
-		"phone_number": {""}, "phone_index": {"0"},
+func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendStatus, bool, error) {
+	path := "/por/post_sms.csp?apiversion=1"
+	if target.phone != "" {
+		path = "/por/get_sms.csp?apiversion=1"
+	}
+	confirmed := false
+	body, err := c.requestRaw(ctx, "POST", path, url.Values{
+		"phone_number": {target.phone}, "phone_index": {strconv.Itoa(target.index)},
 	})
 	if ctx.Err() != nil {
-		return SMSResendStatus{}, ctx.Err()
+		return SMSResendStatus{}, false, ctx.Err()
 	}
 	const unknown = "无法确认发送结果，请先检查手机短信"
 	const failed = "短信发送失败，请稍后重试"
@@ -177,11 +268,11 @@ func (c *Client) resendSMS(ctx context.Context) (SMSResendStatus, error) {
 		wait = status.retryAfter
 		switch status.Status {
 		case http.StatusUnauthorized:
-			return SMSResendStatus{}, expired
+			return SMSResendStatus{}, false, expired
 		case http.StatusForbidden:
-			return SMSResendStatus{Message: "网关不允许重新发送短信", Disabled: true}, nil
+			return SMSResendStatus{Message: "网关不允许重新发送短信", Disabled: true}, false, nil
 		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
-			return unsupported, nil
+			return unsupported, false, nil
 		case http.StatusTooManyRequests:
 			message = "发送过于频繁，请稍后重试"
 		}
@@ -194,15 +285,18 @@ func (c *Client) resendSMS(ctx context.Context) (SMSResendStatus, error) {
 		switch fields["ErrorCode"] {
 		case "1":
 			if err := c.updateAuthSession(fields); err != nil {
-				return SMSResendStatus{}, expired
+				return SMSResendStatus{}, false, expired
 			}
+			confirmed = true
 			message = "已请求发送，请留意手机短信"
 		case "20014":
-			return SMSResendStatus{}, expired
+			return SMSResendStatus{}, false, expired
 		case "20017":
-			return unsupported, nil
+			return unsupported, false, nil
+		case "20054", "20055":
+			return SMSResendStatus{Message: "手机号无效或与网关记录不符，请重新连接", Disabled: true}, false, nil
 		case "20016":
-			return SMSResendStatus{Message: "未绑定接收号码，请联系管理员", Disabled: true}, nil
+			return SMSResendStatus{Message: "未绑定接收号码，请联系管理员", Disabled: true}, false, nil
 		case "": // Unknown reply, never infer success from HTTP 200 or gateway text.
 		default:
 			message = failed
@@ -211,5 +305,5 @@ func (c *Client) resendSMS(ctx context.Context) (SMSResendStatus, error) {
 	if wait <= 0 {
 		wait = time.Minute
 	}
-	return SMSResendStatus{Message: message, RetryAt: time.Now().Add(wait)}, nil
+	return SMSResendStatus{Message: message, RetryAt: time.Now().Add(wait)}, confirmed, nil
 }

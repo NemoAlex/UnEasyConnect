@@ -59,6 +59,12 @@ func (c *controller) PromptChallenge(ctx context.Context, path string, ch easyco
 
 func (c *controller) promptChallenge(ctx context.Context, path string, ch easyconnect.Challenge, page *browserlogin.Page) (string, error) {
 	label := map[string]string{"spa": "SPA 安全码", "spa-probe": "SPA 安全码", "one_key": "一键登录", "portal": "浏览器会话交接", "alert": "网关策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
+	if ch.Kind == "sms-phone" {
+		label = "选择短信接收号码"
+	}
+	if ch.Kind == "bind-phone" {
+		label = "首次绑定手机号"
+	}
 	if ch.Kind == "cert-password" {
 		label = "P12/PFX 证书密码"
 	}
@@ -84,7 +90,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 	if label == "" {
 		return "", errors.New("不支持的认证方式")
 	}
-	selection := ch.Kind == "domain" || ch.Kind == "secondary" || ch.Kind == "device"
+	selection := ch.Kind == "domain" || ch.Kind == "secondary" || ch.Kind == "sms-phone" || ch.Kind == "device"
 	if selection && (ch.Required < 1 || ch.Required > len(ch.Choices)) {
 		return "", errors.New("无效的选项数量")
 	}
@@ -256,6 +262,10 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				body.Children = append(body.Children, codeCountdown(cx, ch.CodeExpiresAt))
 			}
 			field := label
+			if ch.Kind == "bind-phone" {
+				field = "手机号码"
+				body.Children = append(body.Children, text("网关允许首次绑定手机。下一步需发送短信并完成验证，手机号不会保存到本地配置。", "text-sm"))
+			}
 			if ch.Kind == "cert-password" {
 				body.Children = append(body.Children, text("仅在本机解锁客户端证书，密码不会保存。", "text-sm"))
 			}
@@ -362,7 +372,11 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				}
 				actions.Children = append(actions.Children, button("换一张", false, nil, refresh))
 			}
-			actions.Children = append(actions.Children, button("取消", false, nil, cancel), button("验证", true, func() bool {
+			submitLabel := "验证"
+			if ch.Kind == "bind-phone" {
+				submitLabel = "下一步"
+			}
+			actions.Children = append(actions.Children, button("取消", false, nil, cancel), button(submitLabel, true, func() bool {
 				if ch.Kind == "cert-password" {
 					return input.Get() == ""
 				}
@@ -444,6 +458,10 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 	if ch.Kind == "secondary" {
 		title = "请选择二次认证方式"
 	}
+	if ch.Kind == "sms-phone" {
+		title = "请选择短信接收号码。切换后需重新发送验证码。"
+		action = "下一步"
+	}
 	if ch.Kind == "device" {
 		title = fmt.Sprintf("可信设备已达上限。请选择 %d 台旧设备，确认后将解除绑定。", ch.Required)
 		action = "确认解绑"
@@ -462,7 +480,7 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 	for i, label := range ch.Choices {
 		id := "option-" + strconv.Itoa(i+1)
 		checked := func() bool { return slices.Contains(selected.Get(), i) }
-		if ch.Kind == "domain" || ch.Kind == "secondary" {
+		if ch.Kind == "domain" || ch.Kind == "secondary" || ch.Kind == "sms-phone" {
 			rows.Children = append(rows.Children, ui.Radio{TestID: id, Text: label, Checked: checked, OnChange: func(on bool) {
 				if on {
 					selected.Set([]int{i})
