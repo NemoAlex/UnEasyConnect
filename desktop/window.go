@@ -536,11 +536,19 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 	return form.Children
 }
 
+func accessModes(protocol string) []string {
+	modes := []string{"socks", "独立 SOCKS5"}
+	if protocol != "topsec" {
+		modes = append(modes, "unified_socks", "统一 SOCKS5 网关")
+	}
+	return append(modes, "tun", "系统 TUN")
+}
+
 func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 	n := &c.file.Network
 	switch c.tab.Get() {
 	case "本机接入":
-		modes := []string{"socks", "SOCKS5", "tun", "系统 TUN"}
+		modes := accessModes(c.file.VPN.Protocol)
 		if c.file.VPN.Protocol == "atrust" {
 			modes = append(modes, "web", "网页应用")
 		}
@@ -558,6 +566,16 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 			}
 			form.Children = append(form.Children, c.yamlField(cx, "network.socks_listen", "本地监听地址", &n.SocksListen, "127.0.0.1:1081"))
 			form.Footer = "端口填 0 可自动分配，例如 127.0.0.1:0。"
+		} else if n.Mode == "unified_socks" {
+			g, err := client.LoadGatewaySettings(c.manager.GatewaySettingsPath)
+			address := g.Listen
+			if err != nil {
+				address = err.Error()
+			}
+			form.Children = append(form.Children,
+				ui.FormRow{Title: "全局监听地址", Detail: address, Control: button("全局设置", false, nil, func() { c.dialog.Set(gatewayDialog) })},
+				c.yamlField(cx, "network.unified_id", "连接标识", &n.UnifiedID, "可选，默认使用网关地址"))
+			form.Footer = "按网关下发的资源自动匹配，不启动独立端口。同一网关使用多个账号时，请分别填写不同的连接标识。"
 		} else {
 			form.Footer = "连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。"
 		}
@@ -580,7 +598,10 @@ func protocolName(protocol string) string {
 func (c *controller) flow(cx *core.Scope) core.Node {
 	colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
 	n := &c.file.Network
-	mode, rules, summary := "SOCKS5", "域名解析", "DNS 与映射"
+	mode, rules, summary := "独立 SOCKS5", "域名解析", "DNS 与映射"
+	if n.Mode == "unified_socks" {
+		mode = "统一 SOCKS5 网关"
+	}
 	if n.Mode == "web" {
 		mode = "网页应用"
 	}

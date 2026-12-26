@@ -305,6 +305,9 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 		}
 	}}
 	cancel := button("取消", false, nil, closeDialog)
+	if kind == gatewayDialog {
+		return c.gatewaySettingsDialog(cx, panel, cancel)
+	}
 	if strings.HasPrefix(kind, "字段来源 · ") {
 		return c.sourceDialog(cx, panel, cancel)
 	}
@@ -342,8 +345,15 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 		protocol, mode := core.NewSignal(cx, "easyconnect"), core.NewSignal(cx, "socks")
 		if kind == "新建配置" {
 			panel.Children = append(panel.Children, section(
-				choiceRow("VPN 类型", protocol.Get, protocol.Set, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
-				choiceRow("接入模式", mode.Get, mode.Set, nil, "socks", "SOCKS5", "tun", "系统 TUN")))
+				choiceRow("VPN 类型", protocol.Get, func(p string) {
+					protocol.Set(p)
+					if p == "topsec" && mode.Get() == "unified_socks" {
+						mode.Set("socks")
+					}
+				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
+				core.Dynamic(func(*core.Scope) core.Node {
+					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(protocol.Get())...)
+				})))
 		}
 		submit := func() {
 			name = strings.TrimSpace(name)
@@ -372,7 +382,9 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 				var f client.ProfileFile
 				f.VPN.Protocol = protocol.Get()
 				f.Network.Mode = mode.Get()
-				f.Network.SocksListen = "127.0.0.1:1081"
+				if mode.Get() == "socks" {
+					f.Network.SocksListen = "127.0.0.1:1081"
+				}
 				f.Connection.Timeout = "15s"
 				c.add(name, f)
 			}

@@ -81,6 +81,9 @@ func (c *controller) switchProtocol(next string) {
 			}
 		}
 	}
+	if next == "topsec" && c.file.Network.Mode == "unified_socks" {
+		c.file.Network.Mode = "socks"
+	}
 	dst.VPN.Server = v.Server
 	*v = dst.VPN
 	delete(d.protocols, next)

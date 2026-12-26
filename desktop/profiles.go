@@ -15,6 +15,7 @@ import (
 
 func (c *controller) initProfiles(dir string) {
 	c.dir = dir
+	c.manager.GatewaySettingsPath = filepath.Join(dir, "settings", "socks.yaml")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		c.notice.Set(err.Error())
 		return
@@ -272,6 +273,7 @@ func (c *controller) profileMenu(cx *core.Scope, path string, at core.Point) {
 func (c *controller) more(cx *core.Scope, at core.Point) {
 	desktop.PopupMenu(cx, []desktop.MenuItem{
 		{Label: "导入 YAML…", OnSelect: func() { c.pick(cx) }},
+		{Label: gatewayDialog, OnSelect: func() { c.dialog.Set(gatewayDialog) }},
 		{Separator: true},
 		{Label: "检查更新", OnSelect: c.checkAndShowUpdate},
 		{Label: aboutTitle, OnSelect: c.showAbout},

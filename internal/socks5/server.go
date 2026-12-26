@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+var ErrDenied = errors.New("SOCKS5 destination denied by policy")
+
+type tcpOnly struct{ ContextDialer }
+
+func ServeTCP(ctx context.Context, ln net.Listener, d ContextDialer) error {
+	return Serve(ctx, ln, tcpOnly{d})
+}
+
 type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
@@ -74,7 +82,7 @@ func serveConn(ctx context.Context, c net.Conn, d ContextDialer, socksHandshakeT
 		return
 	}
 	reply := func(code byte) { write(c, []byte{5, code, 0, 1, 0, 0, 0, 0, 0, 0}) }
-	if header[1] != 1 && header[1] != 3 {
+	if _, tcp := d.(tcpOnly); header[1] != 1 && (tcp || header[1] != 3) {
 		reply(7)
 		return
 	}
@@ -122,7 +130,11 @@ func serveConn(ctx context.Context, c net.Conn, d ContextDialer, socksHandshakeT
 	cancel()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
 	if err != nil {
-		reply(5)
+		if errors.Is(err, ErrDenied) {
+			reply(2)
+		} else {
+			reply(5)
+		}
 		return
 	}
 	defer upstream.Close()

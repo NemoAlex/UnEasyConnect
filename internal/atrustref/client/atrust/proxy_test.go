@@ -152,3 +152,24 @@ func TestStandaloneICMPPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestUnifiedTCPMatcher(t *testing.T) {
+	c := &Client{}
+	if err := c.parseResource([]byte(tunRules)); err != nil {
+		t.Fatal(err)
+	}
+	c.exclusions = map[string][]resourceAddress{"short": {{Host: "10.20.0.1", Port: "443"}}, "gateway": {{Host: "blocked.corp.test"}}}
+	match := c.TCPMatcher()
+	for _, tc := range []struct {
+		host string
+		port uint16
+		want bool
+	}{
+		{"10.20.0.1", 443, false}, {"10.20.0.1", 8443, true}, {"10.20.0.2", 60, true}, {"10.20.0.2", 61, false},
+		{"service.corp.test", 443, true}, {"blocked.corp.test", 443, false}, {"service.corp.test", 80, false}, {"other.test", 443, false},
+	} {
+		if match(tc.host, tc.port) != tc.want {
+			t.Error(tc)
+		}
+	}
+}

@@ -390,8 +390,8 @@ connection:
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
-| `network.mode` | 必填 | `tun` 使用系统虚拟网卡，需要管理员权限。使用 `socks` 时，由应用自行配置 SOCKS5 代理。aTrust 还可使用 `web` 仅显示网页应用。 |
-| `network.socks_listen` | `socks` 模式必填 | 本机回环 IP 和端口，例如 `127.0.0.1:1081`。端口为 0–65535，填 `0` 自动分配。不能用 `localhost` 或 `0.0.0.0`。 |
+| `network.mode` | 必填 | `tun` 使用系统虚拟网卡，需要管理员权限。使用 `socks`（独立 SOCKS5）或 `unified_socks`（统一 SOCKS5 网关）时，由应用自行配置 SOCKS5 代理。aTrust 还可使用 `web` 仅显示网页应用。 |
+| `network.socks_listen` | 独立 SOCKS5 必填 | 本机回环 IP 和端口，例如 `127.0.0.1:1081`。端口为 0–65535，填 `0` 自动分配。不能用 `localhost` 或 `0.0.0.0`。 |
 
 `connection.proxy_url` 是客户端访问网关时使用的**已有代理**，`network.socks_listen` 是客户端提供给本机应用的**新代理**。两者可以同时使用，监听地址不能冲突。例如，客户端通过本机 1080 端口访问网关，浏览器通过 1081 端口访问内网。
 
@@ -405,6 +405,49 @@ network:
 ```
 
 aTrust 在 SOCKS5 模式下根据网关授权为 TCP 连接选择 TCP 隧道或 L3 隧道。请在应用中启用通过代理解析域名，以便匹配域名授权。按域名访问时，SOCKS5 和系统 TUN 都会检查应用排除规则。同一域名和端口同时有短隧道和 L3 授权时，优先短隧道。仅有域名授权的 L3 资源仍需能解析出 IPv4 地址。部分 TCP 资源可由网关直接解析域名。需要客户端解析时，依次使用手动映射、网关映射和 VPN DNS，不会回退到系统 DNS。禁用 VPN DNS 后，只有静态映射、可直接使用的域名资源或已授权的 IP 地址可用。仅有网页应用授权的站点请通过 `web` 模式查看。
+
+### 统一 SOCKS5 网关
+
+在「本机接入」中选择一种模式。
+
+| 模式 | YAML | 监听与资源 |
+|---|---|---|
+| 独立 SOCKS5 | `mode: socks` | 沿用本配置的 `socks_listen`，只访问该 VPN 的资源，支持 TCP 和 UDP。 |
+| 统一 SOCKS5 网关 | `mode: unified_socks` | 使用全局监听地址，按资源自动选择 VPN，仅支持 TCP。不会额外启动独立端口。 |
+
+统一模式支持在同一进程中使用不同账号的 EasyConnect 和 aTrust 账号密码连接。每个连接保留自己的登录会话、授权和域名解析。回环端口不验证本机应用的身份，能访问端口的本机程序都可以使用这些连接。
+
+**桌面版**在侧栏「更多操作 → 统一 SOCKS5 网关设置」或「本机接入 → 全局设置」中设置回环监听地址和冲突规则。默认监听 `127.0.0.1:17890`。在需要参与的配置中选择「统一 SOCKS5 网关」，保存后连接。修改全局设置后，断开所有统一模式连接并重新连接即可生效。
+
+**命令行版**在每个参与配置的 `network` 下选择统一模式。不同网关无需额外填写连接标识。
+
+```yaml
+network:
+  mode: unified_socks
+  unified_id: office  # 可选，默认使用 vpn.server 原值
+```
+
+命令行版与桌面版默认读取同一用户配置目录下的 `UnEasyConnect/profiles/settings/socks.yaml`。没有该文件时采用默认地址和自动匹配。也可用 `-socks-settings` 指定全局设置文件。
+
+```sh
+uneasyconnect -config a.yaml -config b.yaml -socks-settings gateway.yaml
+curl --proxy socks5h://127.0.0.1:17890 https://git.example/
+```
+
+**自动匹配**使用原始域名或 IPv4、TCP 和端口匹配网关下发的有效资源，支持域名通配规则、IP 网段和端口范围。只有一个匹配时才会使用该连接。域名解析结果不会自动成为 IP 授权。统一入口跳过本地 `network.hosts` 覆盖的域名。用 `socks5h` 将原始域名传给入口。
+
+**冲突规则**只需要填写一次。同一网关登录多个账号时，请为各配置设置不同的 `network.unified_id`，例如 `office` 和 `lab`。同一入口存续期间，标识固定绑定协议、网关、账号和认证域。桌面版在「冲突规则」中每行填写一条，例如 `git.example:443 = office`。对应的全局设置文件如下。
+
+```yaml
+listen: "127.0.0.1:17890"
+routes:
+  "git.example:443": office
+  "10.2.0.7:22": lab
+```
+
+- `listen` 仅允许回环 IP 和非零端口。`routes` 可省略。键为小写完整域名或具体 IPv4 加端口，值为连接标识。指定后只检查该连接，未授权、离线或拨号失败均不转向其他连接或直连。
+- 断线时关闭该连接的流量，保留最近的资源范围用于识别冲突。重连后用新授权替换。最后一个成员退出时释放监听并清除记录。尚未上线过的配置不参与判断。
+- 诊断日志的 `unified.reject` 可区分未匹配（`unmatched`）、冲突（`conflict`）、离线（`offline`）、指定连接未授权（`policy`）和网关拨号失败或拒绝（`gateway`）。
 
 ### TUN 路由
 

@@ -60,6 +60,7 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 
 	captchaMode := f.String("captcha", "web", "CLI captcha mode: web or terminal")
 	debugPath := f.String("debug-log", "", "write only shareable DEBUG diagnostics to a new file (default stderr)")
+	gatewaySettings := f.String("socks-settings", "", "global unified SOCKS5 gateway YAML file")
 	var paths []string
 	f.Func("config", "YAML configuration file (repeat for multiple connections)", func(path string) error { paths = append(paths, path); return nil })
 	if err := f.Parse(args); err != nil {
@@ -100,11 +101,17 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 			fmt.Fprintln(os.Stderr, "无法继续写入报障日志，请检查可用空间。")
 		}
 	})
+	if *gatewaySettings != "" {
+		if _, err := os.Stat(*gatewaySettings); err != nil {
+			return err
+		}
+	}
+	m := &Manager{GatewaySettingsPath: *gatewaySettings}
 	if len(paths) > 1 {
-		return runMany(ctx, paths, out)
+		return m.runMany(ctx, paths, out)
 	}
 	if diagnostic == "" {
-		return Connect(ctx, paths[0], out, nil)
+		return m.Connect(ctx, paths[0], out, nil)
 	}
 	cfg, err := loadRuntime(ctx, paths[0], diagnostic, checkURL, checkInsecure, nil)
 	ctx = diag.Start(ctx, cfg.Protocol)
@@ -137,7 +144,7 @@ func connect(ctx context.Context, cfg Config, path string, out io.Writer, observ
 		diag.Printf(ctx, "config mode=%s outbound=%s verify=%t pinned=%t custom_ca=%t client_cert=%t reconnect=%t timeout=%s", cfg.Mode, cfg.Outbound, !cfg.Insecure, len(cfg.fingerprints) > 0, cfg.CA != "", cfg.ClientCert != "", cfg.Reconnect, cfg.Timeout)
 	}
 	attempt := 0
-	return superviseSessions(ctx, cfg.ATrustMethod == "" && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "web"), out,
+	return superviseSessions(ctx, cfg.ATrustMethod == "" && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
 		func(ctx context.Context, reconnecting bool, ready func()) (result error) {
 			defer func() { result = cfg.maskSourceError(result) }()
 			if reconnecting && cfg.session != nil {
@@ -374,6 +381,9 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	if ac, ok := c.(*atrust.Client); ok {
 		// Reuse the selected domain only for the lifetime of this connection.
 		cfg.ATrustDomain = ac.LoginDomain()
+		if cfg.unified != nil && ac.LoginUsername() != cfg.Username {
+			return &stopReconnectError{errors.New("统一入口账号与网关返回的账号不一致")}
+		}
 	}
 	if *mode == "apps" || *mode == "web" {
 		ac, ok := c.(*atrust.Client)
@@ -437,7 +447,7 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 			resultErr = errors.Join(resultErr, easyconnect.ErrSessionTerminated)
 		}
 	}()
-	if ec, ok := c.(*easyconnect.Client); ok && (*mode == "connect" || *mode == "socks") {
+	if ec, ok := c.(*easyconnect.Client); ok && (*mode == "connect" || *mode == "socks" || *mode == "unified_socks") {
 		ec.StartKeepAlive(tunnel)
 	}
 	if ac, ok := c.(*atrust.Client); ok {
@@ -511,32 +521,55 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		return &stopReconnectError{err}
 	}
 	defer network.Close()
-	if *mode == "socks" {
-		host, _, err := net.SplitHostPort(*listen)
-		if err != nil || !net.ParseIP(host).IsLoopback() {
-			return errors.New("-listen must use a loopback IP")
-		}
-		ln, err := net.Listen("tcp", *listen)
-		diag.Printf(ctx, "socks.listen result=%s", diag.Result(err))
-		if err != nil {
-			return &stopReconnectError{err}
-		}
-		defer ln.Close()
-		if err := cfg.session.reserveListener(ln.Addr().String()); err != nil {
-			return &stopReconnectError{err}
-		}
-		cfg.Listen = ln.Addr().String()
+	if *mode == "socks" || *mode == "unified_socks" {
+		var result chan error
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
-		result := make(chan error, 1)
-		go func() { result <- socks5.Serve(runCtx, ln, network) }()
+		var unifiedDone <-chan struct{}
+		if cfg.unified != nil {
+			if err := cfg.session.joinUnified(cfg); err != nil {
+				return &stopReconnectError{err}
+			}
+			unifiedDone = cfg.session.hub.done
+			var match func(string, uint16) bool
+			if ac, ok := c.(*atrust.Client); ok {
+				match = ac.TCPMatcher()
+			} else if tunnel.Policy != nil {
+				match = tunnel.Policy.TCPMatcher()
+			} else {
+				return &stopReconnectError{errors.New("统一入口缺少网关授权策略")}
+			}
+			hosts := cfg.Hosts
+			allowed := func(host string, port uint16) bool { return len(hosts[host]) == 0 && match(host, port) }
+			defer cfg.session.hub.publish(runCtx, cfg.unifiedOwner(), network, allowed)()
+			fmt.Fprintln(out, "VPN ready; 统一 SOCKS5 网关:", cfg.Listen)
+		} else {
+			host, _, err := net.SplitHostPort(*listen)
+			if err != nil || !net.ParseIP(host).IsLoopback() {
+				return errors.New("-listen must use a loopback IP")
+			}
+			ln, err := net.Listen("tcp", *listen)
+			diag.Printf(ctx, "socks.listen result=%s", diag.Result(err))
+			if err != nil {
+				return &stopReconnectError{err}
+			}
+			defer ln.Close()
+			if err := cfg.session.reserveListener(ln.Addr().String()); err != nil {
+				return &stopReconnectError{err}
+			}
+			cfg.Listen = ln.Addr().String()
+
+			result = make(chan error, 1)
+			go func() { defer close(result); result <- socks5.Serve(runCtx, ln, network) }()
+			defer func() { cancel(); <-result }()
+			if cfg.sources["network.socks_listen"].present() {
+				fmt.Fprintln(out, "VPN ready; 独立 SOCKS5 listening")
+			} else {
+				fmt.Fprintln(out, "VPN ready; 独立 SOCKS5:", ln.Addr())
+			}
+		}
 		if restricted {
 			fmt.Fprintln(out, restrictedNotice)
-		}
-		if cfg.sources["network.socks_listen"].present() {
-			fmt.Fprintln(out, "VPN ready; local SOCKS5 listening")
-		} else {
-			fmt.Fprintln(out, "VPN ready; local SOCKS5:", ln.Addr())
 		}
 		ready()
 		keepalive := newKeepaliveTimer(c)
@@ -544,23 +577,17 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		for {
 			select {
 			case <-ctx.Done():
-				cancel()
-				<-result
 				return nil
+			case <-unifiedDone:
+				return &stopReconnectError{fmt.Errorf("统一 SOCKS5 网关监听停止: %w", cfg.session.hub.serveErr)}
 			case err := <-network.Errors():
-				cancel()
-				<-result
 				return fmt.Errorf("VPN data channel closed: %w", err)
 			case err := <-tunnel.SessionErrors():
-				cancel()
-				<-result
 				return err
 			case err := <-result:
 				return err
 			case <-keepalive.ticks:
 				if err := keepalive.check(ctx, out); err != nil {
-					cancel()
-					<-result
 					return fmt.Errorf("VPN keepalive: %w", err)
 				}
 			}

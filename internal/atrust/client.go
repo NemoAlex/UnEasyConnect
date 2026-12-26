@@ -362,7 +362,8 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	return nil
 }
 
-func (c *Client) LoginDomain() string { return c.domain }
+func (c *Client) LoginUsername() string { return c.login.Username }
+func (c *Client) LoginDomain() string   { return c.domain }
 
 func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if c.session == nil || c.login.SID == "" {

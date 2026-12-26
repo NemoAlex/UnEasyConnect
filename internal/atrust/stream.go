@@ -81,3 +81,6 @@ func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
 		return nil, refclient.ErrResourceNotFound
 	}
 }
+
+// TCPMatcher returns only resource metadata, without retaining the session.
+func (c *Client) TCPMatcher() func(string, uint16) bool { return c.core.TCPMatcher() }

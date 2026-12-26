@@ -2,6 +2,7 @@ package easyconnect
 
 import (
 	"maps"
+	"net/netip"
 	"strings"
 	"testing"
 )
@@ -136,6 +137,37 @@ func TestValidResourceID(t *testing.T) {
 	for _, id := range []string{"", " a", "b ", "a\nb", "a\n", "a\x00", "中文", "a,b", "a/b", strings.Repeat("x", 129)} {
 		if validResourceID(id) {
 			t.Error("invalid ID accepted")
+		}
+	}
+}
+
+func TestUnifiedOriginalResource(t *testing.T) {
+	p, err := parsePolicy([]byte(`<Resource><Rcs>
+ <Rc id="a" type="2" host="*.inside.example" proto="0" port="443"/>
+ <Rc id="b" type="2" host="10.0.0.0/8" proto="0" port="80~81"/>
+ <Rc id="c" type="2" host="udp.example" proto="1" port="443"/>
+ <Rc id="d" type="2" host="disabled.example" proto="0" port="443"/>
+ </Rcs><SD><Global enable="1"/><rclist rclist="d"/></SD></Resource>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := netip.MustParseAddr("192.0.2.22")
+	if err = p.Learn("a.inside.example", ip, 300); err != nil {
+		t.Fatal(err)
+	}
+	p.SetDNS([]netip.Addr{ip})
+	p.limits = map[netip.Addr]map[uint16]bool{netip.MustParseAddr("10.1.1.1"): {80: true}}
+	for _, tc := range []struct {
+		host string
+		port uint16
+		want bool
+	}{
+		{"a.inside.example", 443, true}, {"a.inside.example", 80, false}, {"otherinside.example", 443, false},
+		{"10.2.1.1", 81, true}, {"10.1.1.1", 81, false}, {"10.1.1.1", 80, true},
+		{"udp.example", 443, false}, {"disabled.example", 443, false}, {ip.String(), 443, false}, {ip.String(), 53, false},
+	} {
+		if p.TCPMatcher()(tc.host, tc.port) != tc.want {
+			t.Error(tc)
 		}
 	}
 }

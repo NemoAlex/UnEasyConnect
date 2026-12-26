@@ -39,7 +39,7 @@ func (c *controller) showRules() {
 	switch c.file.Network.Mode {
 	case "tun":
 		c.tab.Set("分流规则")
-	case "socks":
+	case "socks", "unified_socks":
 		c.tab.Set("域名解析")
 	}
 }

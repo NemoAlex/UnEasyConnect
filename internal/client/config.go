@@ -44,6 +44,8 @@ type Config struct {
 	captchaWeb     *captchaServer
 	profilePath    string
 	revision       [32]byte
+	unified        *GatewaySettings
+	unifiedID      string
 	session        *session
 	sshFirstHop    []netip.Addr
 	SSH            SSHOptions
@@ -108,7 +110,8 @@ type Profile struct {
 	Network struct {
 		Hosts       map[string]string `yaml:"hosts"`
 		Mode        string            `yaml:"mode"`
-		SocksListen string            `yaml:"socks_listen"`
+		UnifiedID   string            `yaml:"unified_id,omitempty"`
+		SocksListen string            `yaml:"socks_listen,omitempty"`
 		Routes      struct {
 			Mode    string   `yaml:"mode"`
 			Include []string `yaml:"include"`
@@ -405,10 +408,19 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 		c.Mode = "web"
 	case "tun":
 		c.Mode = "connect"
-	case "socks":
-		c.Mode = "socks"
+	case "socks", "unified_socks":
+		c.Mode = raw.Network.Mode
+		if c.Mode == "unified_socks" {
+			if c.Protocol == "topsec" || c.ATrustMethod != "" {
+				return c, errors.New("统一 SOCKS5 网关仅支持 EasyConnect 或 aTrust 账号密码登录")
+			}
+			c.unifiedID = raw.Network.UnifiedID
+			if c.unifiedID != strings.TrimSpace(c.unifiedID) {
+				return c, errors.New("连接标识首尾不能有空白")
+			}
+		}
 	default:
-		return c, errors.New("network.mode must be tun or socks; diagnostics use debug subcommands")
+		return c, errors.New("network.mode must be tun, socks or unified_socks; diagnostics use debug subcommands")
 	}
 	c.Listen = raw.Network.SocksListen
 	if err := c.applyNetworkRules(raw, diagnostic); err != nil {

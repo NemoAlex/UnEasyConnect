@@ -61,7 +61,7 @@ func TestRoutingEditor(t *testing.T) {
 	w.Find("text:包含网段「10.0.0.0/33」格式错误，请填写 IPv4 网段，例如 10.0.0.0/8")
 	shot("invalid")
 	w.Press("本机接入")
-	w.Press("SOCKS5")
+	w.Press("独立 SOCKS5")
 	if save().Network.Mode != "socks" {
 		t.Fatal("hidden routes blocked save")
 	}

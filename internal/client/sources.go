@@ -320,6 +320,9 @@ func (refs Sources) authorize(ctx context.Context, path string, confirm ConfirmS
 func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic string, confirm ConfirmSource, resolved map[string]string) error {
 	active := Sources{}
 	for k, s := range refs {
+		if p.Network.Mode == "unified_socks" && k == "network.socks_listen" || p.Network.Mode != "" && p.Network.Mode != "unified_socks" && k == "network.unified_id" {
+			continue
+		}
 		if diagnostic == "probe" && (isCredential(k) || strings.HasPrefix(k, "network.") || strings.HasSuffix(k, ".device_id") || strings.HasPrefix(k, "vpn.easyconnect.hid.")) {
 			continue
 		}

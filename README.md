@@ -21,6 +21,8 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 | macOS / Linux | `sudo ./uneasyconnect -config ./vpn.local.yaml` |
 | Windows（管理员 PowerShell） | `.\uneasyconnect.exe -config .\vpn.local.yaml` |
 
+在「本机接入」中选择「独立 SOCKS5」可为单个连接提供专用端口。选择「[统一 SOCKS5 网关](CONFIGURATION.md#统一-socks5-网关)」可让多个 EasyConnect、aTrust 账号共用全局端口，按网关下发的资源自动选择连接。
+
 网关检测、验证码和其他登录方式详见[配置参考](CONFIGURATION.md)。
 
 ## 各协议支持情况

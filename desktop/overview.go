@@ -232,7 +232,7 @@ func summarizeProfile(f client.ProfileFile) profileSummary {
 	}
 	return profileSummary{
 		protocol: protocolName(f.VPN.Protocol),
-		mode:     map[string]string{"socks": "SOCKS5", "tun": "TUN", "web": "网页应用"}[f.Network.Mode],
+		mode:     map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5 网关", "tun": "TUN", "web": "网页应用"}[f.Network.Mode],
 		gateway:  host,
 	}
 }
@@ -243,7 +243,9 @@ func (p profileSummary) label(s *connection) string {
 			p.protocol = s.protocol
 		}
 		if s.listen != "" {
-			p.mode = "SOCKS5"
+			if p.mode != "统一 SOCKS5 网关" {
+				p.mode = "独立 SOCKS5"
+			}
 		} else if s.tunnel.IP.IsValid() {
 			p.mode = "TUN"
 		}

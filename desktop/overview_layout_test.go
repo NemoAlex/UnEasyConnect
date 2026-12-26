@@ -122,5 +122,5 @@ func TestWindowsConnectionLayout(t *testing.T) {
 			t.Fatalf("misaligned editor actions at width %v: %v %v", width, disconnect, divider)
 		}
 	}
-	w.Find("id:content-header >> text:EasyConnect · SOCKS5")
+	w.Find("id:content-header >> text:EasyConnect · 独立 SOCKS5")
 }

@@ -32,8 +32,9 @@ type WebApplication struct{ Name, Address string }
 // Manager owns reservations for the full lifetime of each Connect call,
 // including intervals between attempts. Its zero value is ready to use.
 type Manager struct {
-	ConfirmSource ConfirmSource
-	OnWebApps     func(string, []WebApplication)
+	GatewaySettingsPath string
+	ConfirmSource       ConfirmSource
+	OnWebApps           func(string, []WebApplication)
 	// PasswordUI handles interactive changes for desktop sessions. Set before use.
 	PasswordUI    PasswordUI
 	ChallengeUI   ChallengeUI
@@ -46,10 +47,12 @@ type Manager struct {
 	// It must enqueue the update without blocking or calling back into Manager.
 	OnTunnel func(path string, info TunnelInfo)
 	mu       sync.Mutex
+	unified  *unifiedHub
 	sessions map[string]*session
 }
 
 type session struct {
+	hub       *unifiedHub
 	manager   *Manager
 	openTUN   systemtun.Backend
 	file      os.FileInfo
@@ -140,9 +143,25 @@ func (m *Manager) acquireNamed(path, name string) (*session, error) {
 }
 func (s *session) release() {
 	s.manager.mu.Lock()
-	defer s.manager.mu.Unlock()
+	var done chan struct{}
+	if h := s.hub; h != nil {
+		for server, peer := range h.members {
+			if peer == s {
+				delete(h.members, server)
+			}
+		}
+		if len(h.members) == 0 {
+			h.cancel()
+			done = h.done
+			s.manager.unified = nil
+		}
+	}
 	if s.manager.sessions[s.label] == s {
 		delete(s.manager.sessions, s.label)
+	}
+	s.manager.mu.Unlock()
+	if done != nil {
+		<-done
 	}
 }
 
@@ -182,7 +201,14 @@ func (m *Manager) Connect(ctx context.Context, path string, out io.Writer, obser
 		defer release()
 		s.openTUN = open
 	}
-	if cfg.Mode == "socks" {
+	if cfg.Mode == "unified_socks" {
+		settings, err := LoadGatewaySettings(m.GatewaySettingsPath)
+		if err != nil {
+			return err
+		}
+		cfg.unified = &settings
+		cfg.Listen = settings.Listen
+	} else if cfg.Mode == "socks" {
 		addr, err := netip.ParseAddrPort(cfg.Listen)
 		if err != nil {
 			return err
@@ -195,7 +221,11 @@ func (m *Manager) Connect(ctx context.Context, path string, out io.Writer, obser
 	}
 	return connect(context.WithValue(ctx, sessionKey{}, s), cfg, path, out, func(ready bool) {
 		if observe != nil {
-			observe(ready, s.listen)
+			if cfg.unified != nil {
+				observe(ready, cfg.unified.Listen)
+			} else {
+				observe(ready, s.listen)
+			}
 		}
 	})
 }
@@ -380,8 +410,7 @@ func (w taggedWriter) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
-func runMany(ctx context.Context, paths []string, out io.Writer) error {
-	var m Manager
+func (m *Manager) runMany(ctx context.Context, paths []string, out io.Writer) error {
 	var mu sync.Mutex
 	results := make(chan error, len(paths))
 	for _, path := range paths {

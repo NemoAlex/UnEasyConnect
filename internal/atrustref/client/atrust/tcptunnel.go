@@ -668,3 +668,25 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 		return tunnelConn, nil
 	})
 }
+
+// TCPMatcher mirrors the short-tunnel and L3 selection order without opening
+// either channel, resolving a name or advancing a round-robin mapping.
+func (c *Client) TCPMatcher() func(string, uint16) bool {
+	policy := &Client{resourceIndex: c.resourceIndex, domainResources: c.domainResources, exclusions: c.exclusions}
+	return func(host string, port uint16) bool {
+		n := int(port)
+		if ip, err := netip.ParseAddr(host); err == nil {
+			if !ip.Is4() {
+				return false
+			}
+			addr := &net.TCPAddr{IP: ip.AsSlice(), Port: n}
+			rule, ok := matchTCPIPResource(policy.resourceIndex, addr, false)
+			if ok && rule.AppID != "" {
+				return !policy.Excluded(rule.AppID, "", ip, "tcp", n)
+			}
+			return policy.HasL3TCP(addr.IP, n)
+		}
+		rule, known := policy.domainResources.Select(host, "tcp", n)
+		return known && rule.AppID != "" && !policy.Excluded(rule.AppID, host, netip.Addr{}, "tcp", n)
+	}
+}

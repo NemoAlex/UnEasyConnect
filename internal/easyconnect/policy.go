@@ -420,3 +420,36 @@ func (p *ResourcePolicy) SetDNS(servers []netip.Addr) {
 	defer p.mu.Unlock()
 	p.dns = append([]netip.Addr{}, servers...)
 }
+
+// AllowsTCPResource checks the original SOCKS target. DNS exceptions and
+// learned domain addresses are never independent IP grants.
+func (p *ResourcePolicy) AllowsTCPResource(host string, port uint16) bool {
+	if p == nil || port == 0 {
+		return false
+	}
+	ip, _ := netip.ParseAddr(host)
+	if ports, limited := p.limits[ip]; limited && !ports[port] {
+		return false
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	for _, r := range p.rules {
+		if r.Protocol != 0 && r.Protocol != 6 || port < r.MinPort || port > r.MaxPort {
+			continue
+		}
+		if !ip.IsValid() && r.Domain != "" && domainMatches(r.Domain, host) {
+			return true
+		}
+		for _, prefix := range r.Prefixes {
+			if prefix.Contains(ip) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Keep only the immutable, selected grants and endpoint vetoes when offline.
+func (p *ResourcePolicy) TCPMatcher() func(string, uint16) bool {
+	return (&ResourcePolicy{rules: p.rules, limits: p.limits}).AllowsTCPResource
+}
