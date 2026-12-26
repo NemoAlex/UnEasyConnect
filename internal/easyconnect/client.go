@@ -71,6 +71,7 @@ type Challenge struct {
 	WaitForQR        func(onScanned func()) error          // Wait for phone approval while displaying the QR code.
 	ResendSMS        func() (SMSResendStatus, error)       // Only for an explicit action during this challenge.
 	SMSStatus        SMSResendStatus
+	CodeExpiresAt    time.Time // Optional gateway deadline, independent of resend cooldown.
 	CanSwitchCaptcha bool
 	Message          string
 	CanRebindTOTP    bool

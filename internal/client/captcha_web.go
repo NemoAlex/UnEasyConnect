@@ -336,6 +336,8 @@ func terminalStepMessage(kind string) string {
 	switch kind {
 	case "sms":
 		return "请返回终端继续完成短信验证码验证。"
+	case "radius":
+		return "请返回终端输入 RADIUS 口令。"
 	case "totp", "bind-totp", "custom-token":
 		return "请返回终端继续完成动态口令验证。"
 	case "secondary":

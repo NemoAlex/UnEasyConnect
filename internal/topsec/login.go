@@ -62,7 +62,7 @@ var authErrorReasons = map[int]string{
 	-40034: "双因子认证需要提供密码",
 	-40037: "修改密码失败",
 	-40038: "用户数量已达上限",
-	-40039: "动态验证码错误",
+	-40039: "需要短信验证码或 RADIUS 口令，请手动连接",
 	-40042: "短信发送失败",
 	-40044: "动态验证码已过期",
 	-40045: "动态验证码校验失败",
@@ -96,8 +96,9 @@ var authErrorReasons = map[int]string{
 	-40204: "证书已过期",
 }
 
-// Login performs one NG password attempt. Unsupported policies stop before
-// sending credentials. HASH is empty for a fresh, unbound client; S_CODE
+// Login performs one NG password login and its requested continuations.
+// Unsupported policies stop before credentials are sent.
+// HASH is empty for a fresh, unbound client. S_CODE
 // identifies this client instance using 16 random bytes, encoded as Base64.
 // Session state remains private and is never included in diagnostic output.
 func (c *Client) Login(ctx context.Context, user, password string, caPEM []byte) error {
@@ -143,7 +144,6 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	if c.captchaRequired && answer == "" {
 		return &AuthError{Code: -40016}
 	}
-	form := passwordForm(user, password)
 	if c.deviceCode == "" {
 		var id [16]byte
 		if _, err := rand.Read(id[:]); err != nil {
@@ -151,37 +151,57 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 		}
 		c.deviceCode = base64.StdEncoding.EncodeToString(id[:])
 	}
-	form.Set("S_CODE", c.deviceCode)
+	form := passwordForm(user, password)
 	if answer != "" {
 		form.Set("Gid", answer)
 	}
 	c.attempted = true
 	c.captchaFetched = false
-	b, cookies, err := c.authRequest(ctx, c.authEndpoint, "/vone/login/user_pswd", form)
-	if err != nil {
-		return fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
-	}
-	session, err := parseLoginResponse(b, cookies)
-	if err != nil {
+	path := "/vone/login/user_pswd"
+	var submittedCode bool
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		form.Set("S_CODE", c.deviceCode)
+		b, cookies, err := c.authRequest(ctx, c.authEndpoint, path, form)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
+		}
+		session, err := parseLoginResponse(b, cookies)
+		if err == nil {
+			c.session = session
+			c.loginInfo = append([]byte(nil), b...)
+			return nil
+		}
 		var ae *AuthError
-		if errors.As(err, &ae) {
-			diag.Printf(ctx, "topsec.response code=%d", ae.Code)
+		if !errors.As(err, &ae) {
+			return err
 		}
-		if errors.As(err, &ae) && ae.RequiresPasswordChange() && !c.passwordChangeAttempted {
-			c.passwordChangePending = true
-			c.passwordChangeCredential = credentialDigest(user, password)
+		diag.Printf(ctx, "topsec.response code=%d", ae.Code)
+		// Each continuation is single-use. Never replay a code or captcha
+		// automatically, even when the gateway repeats the same status.
+		switch {
+		case ae.Code == -40039 && !submittedCode:
+			submittedCode = true
+			form, err = c.challengeForm(ctx, ae, user, b, cookies)
+		default:
+			if ae.RequiresPasswordChange() && !c.passwordChangeAttempted {
+				c.passwordChangePending = true
+				c.passwordChangeCredential = credentialDigest(user, password)
+			}
+			// Only the initial password submission may request a missing image.
+			if answer == "" && !submittedCode &&
+				(ae.Code == -40016 || (c.captchaAutomatic && ae.Code == -40026)) {
+				c.captchaRequired = true
+				c.attempted = false
+			}
+			return ae
 		}
-		// Permit exactly one explicit continuation after a missing-captcha response.
-		// An answer-bearing request is terminal even if the server asks again.
-		if answer == "" && errors.As(err, &ae) && (ae.Code == -40016 || (c.captchaAutomatic && ae.Code == -40026)) {
-			c.captchaRequired = true
-			c.attempted = false
+		if err != nil {
+			return err
 		}
-		return err
 	}
-	c.session = session
-	c.loginInfo = append([]byte(nil), b...)
-	return nil
 }
 
 func (c *Client) prepareAuth(ctx context.Context, caPEM []byte) error {

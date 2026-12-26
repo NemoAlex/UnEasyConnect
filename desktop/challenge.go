@@ -130,6 +130,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				opts.Height, opts.Constraints.MinHeight = 264, 252
 			}
 		}
+		if !ch.CodeExpiresAt.IsZero() {
+			opts.Height, opts.Constraints.MinHeight = 214, 210
+		}
 		if ch.LoginURL != "" {
 			opts.Width, opts.Height = 520, 340
 			opts.Constraints.MinHeight = 320
@@ -163,7 +166,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			cx.Cleanup(func() {
 				stop()
 				if !probe && c.sessions[path] == s && s.state == "等待验证" {
-					if answer == "" && action == nil {
+					if answer == "" && action == nil && ctx.Err() == nil {
 						c.log(path, "已取消"+label)
 						c.stop(path)
 					} else {
@@ -234,6 +237,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			}
 			if ch.Recipient != "" {
 				body.Children = append(body.Children, text("短信接收号码 "+ch.Recipient, "text-sm"))
+			}
+			if !ch.CodeExpiresAt.IsZero() {
+				body.Children = append(body.Children, codeCountdown(cx, ch.CodeExpiresAt))
 			}
 			field := label
 			if ch.Kind == "cert-password" {

@@ -262,6 +262,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 	headless := (cfg.session == nil || cfg.session.manager.ChallengeUI == nil) && !isInteractiveTerminal()
 	var c vpnClient
 	if cfg.Protocol == "topsec" {
+		opts.NonInteractive = reconnecting || headless
 		var tc *topsec.Client
 		var id string
 		tc, err = topsec.New(opts)
@@ -383,7 +384,7 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	diag.Printf(ctx, "login.end elapsed_ms=%d result=%s", time.Since(loginStart).Milliseconds(), diag.Result(loginErr))
 	cfg.closeCaptchaWeb(loginErr == nil)
 	if err := loginErr; err != nil {
-		if errors.Is(err, auth.ErrPasswordChange) || errors.Is(err, easyconnect.ErrLoginUnconfirmed) {
+		if errors.Is(err, auth.ErrPasswordChange) || errors.Is(err, easyconnect.ErrLoginUnconfirmed) || errors.Is(err, topsec.ErrLoginUnconfirmed) {
 			return &stopReconnectError{err}
 		}
 		// A lost response to an authentication POST may hide a successful submission.

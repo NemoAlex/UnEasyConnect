@@ -19,13 +19,13 @@ type topsecCLI struct {
 
 func (c *topsecCLI) Login(ctx context.Context, user, password string) error {
 	if c.reconnecting {
-		// A background login must never enter the captcha or password-change UI.
+		// NonInteractive permits configured TOTP, never prompts or session takeover.
 		err := c.Client.Login(ctx, user, password, c.caPEM)
 		var ae *topsec.AuthError
-		if errors.As(err, &ae) && (c.CaptchaPending() || ae.RequiresPasswordChange()) {
-			return &stopReconnectError{errors.New("TopSAP 需要验证密码、输入验证码或修改密码，请手动连接")}
-		}
-		if errors.Is(err, topsec.ErrLoginUnconfirmed) {
+		if errors.As(err, &ae) {
+			if c.CaptchaPending() || ae.RequiresPasswordChange() {
+				return &stopReconnectError{errors.New("TopSAP 需要验证密码、输入验证码或修改密码，请手动连接")}
+			}
 			return &stopReconnectError{err}
 		}
 		return err

@@ -11,6 +11,34 @@ import (
 	"uneasyconnect/internal/easyconnect"
 )
 
+// The timer only updates the label. The protocol enforces the deadline.
+func startCountdown(cx *core.Scope, expires time.Time, update func(int64)) {
+	deadline := cx.Now().Add(time.Until(expires))
+	var tick func()
+	tick = func() {
+		left := deadline.Sub(cx.Now())
+		if left <= 0 {
+			update(0)
+			return
+		}
+		update(1 + int64((left-1)/time.Second))
+		cx.AfterFunc(min(time.Second, left), tick)
+	}
+	tick()
+}
+
+func codeCountdown(cx *core.Scope, expires time.Time) core.Node {
+	hint := core.NewSignal(cx, "")
+	startCountdown(cx, expires, func(seconds int64) {
+		if seconds == 0 {
+			hint.Set("验证码已过期")
+		} else {
+			hint.Set(fmt.Sprintf("验证码将在 %d 秒后过期", seconds))
+		}
+	})
+	return core.Text{Class: "text-sm text-text-muted", ContentFunc: hint.Get}
+}
+
 func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge, cancel func(), finish func(string, error)) core.Node {
 	code := core.NewSignal(cx, "")
 	codeField := &core.Ref{}
@@ -18,23 +46,10 @@ func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge,
 	status := core.NewSignal(cx, ch.SMSStatus)
 	seconds := core.NewSignal(cx, int64(0))
 
-	// The timer only updates the label. The protocol enforces the deadline.
 	countdown := func(s easyconnect.SMSResendStatus) {
-		if s.Disabled || s.RetryAt.IsZero() {
-			return
+		if !s.Disabled && !s.RetryAt.IsZero() {
+			startCountdown(cx, s.RetryAt, seconds.Set)
 		}
-		deadline := cx.Now().Add(time.Until(s.RetryAt))
-		var tick func()
-		tick = func() {
-			left := deadline.Sub(cx.Now())
-			if left <= 0 {
-				seconds.Set(0)
-				return
-			}
-			seconds.Set(1 + int64((left-1)/time.Second))
-			cx.AfterFunc(min(time.Second, left), tick)
-		}
-		tick()
 	}
 	countdown(ch.SMSStatus)
 	disabled := func() bool { return sending.Get() || status.Get().Disabled || seconds.Get() > 0 }

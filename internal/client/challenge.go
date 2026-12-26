@@ -222,6 +222,13 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 	if ch.Recipient != "" {
 		fmt.Fprintln(os.Stderr, "短信接收号码", ch.Recipient)
 	}
+	if !ch.CodeExpiresAt.IsZero() {
+		remaining := time.Until(ch.CodeExpiresAt)
+		if remaining <= 0 {
+			return "", context.DeadlineExceeded
+		}
+		fmt.Fprintf(os.Stderr, "验证码将在 %d 秒后过期。\n", 1+(remaining-1)/time.Second)
+	}
 	if ch.Kind == "sms" {
 		return promptSMS(ch, os.Stderr, func() (string, error) { return prompt.read(ctx, fd) })
 	}
@@ -254,6 +261,8 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		fmt.Fprint(os.Stderr, "请输入 6 位动态口令：")
 	} else if ch.Kind == "custom-token" {
 		fmt.Fprint(os.Stderr, "请输入令牌设备上的动态口令：")
+	} else if ch.Kind == "radius" {
+		fmt.Fprint(os.Stderr, "请输入 RADIUS 口令：")
 	} else if ch.Kind == "click-captcha" {
 		fmt.Fprint(os.Stderr, "请按顺序输入原图坐标，例如 [[12,34],[56,78]]：")
 	} else if ch.Kind == "captcha" {
@@ -273,9 +282,7 @@ func promptSMS(ch easyconnect.Challenge, out io.Writer, read func() (string, err
 			fmt.Fprintln(out, status.Message)
 		}
 		switch wait := time.Until(status.RetryAt); {
-		case ch.ResendSMS == nil:
-			fmt.Fprint(out, "sms code: ")
-		case status.Disabled:
+		case ch.ResendSMS == nil || status.Disabled:
 			fmt.Fprint(out, "请输入短信验证码：")
 		case wait > 0:
 			seconds := (wait-1)/time.Second + 1

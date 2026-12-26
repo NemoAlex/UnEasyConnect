@@ -62,6 +62,9 @@ func TestChallengeWindow(t *testing.T) {
 					if tc.kind == "sms" {
 						ch.Recipient = "****5678"
 					}
+					if tc.kind == "radius" {
+						ch.CodeExpiresAt = time.Now().Add(60 * time.Second)
+					}
 					if tc.kind == "cas" || tc.kind == "oauth2" {
 						ch.LoginURL = "https://auth.example/entry"
 					}
@@ -87,6 +90,9 @@ func TestChallengeWindow(t *testing.T) {
 					t.Fatal("certificate password exposed")
 				}
 			case "sms", "radius":
+				if tc.kind == "radius" {
+					win.Find("text:验证码将在 60 秒后过期")
+				}
 				field := win.Find("id:" + tc.label).Input
 				if !field.Masked || field.AutoComplete != core.AutoCompleteOneTimeCode {
 					t.Fatal("expected a masked field with one-time code AutoFill")
