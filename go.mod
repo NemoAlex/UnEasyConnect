@@ -9,6 +9,7 @@ require (
 	github.com/emmansun/gmsm v0.29.2
 	github.com/pquerna/otp v1.5.0
 	github.com/refraction-networking/utls v1.8.2
+	golang.org/x/crypto v0.37.0
 	golang.org/x/net v0.39.0
 	golang.org/x/sys v0.38.0
 	golang.org/x/term v0.31.0
@@ -26,7 +27,6 @@ require (
 	github.com/klauspost/compress v1.17.4 // indirect
 	go4.org/intern v0.0.0-20211027215823-ae77deb06f29 // indirect
 	go4.org/unsafe/assume-no-moving-gc v0.0.0-20230525183740-e7c30c78aeb2 // indirect
-	golang.org/x/crypto v0.37.0 // indirect
 	golang.org/x/time v0.7.0 // indirect
 )
 

@@ -10,6 +10,7 @@ require (
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
 	gopkg.in/yaml.v3 v3.0.1
+	software.sslmate.com/src/go-pkcs12 v0.7.4
 	uneasyconnect v0.0.0
 )
 
@@ -44,7 +45,6 @@ require (
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446 // indirect
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c // indirect
 	inet.af/netaddr v0.0.0-20230525184311-b8eac61e914a // indirect
-	software.sslmate.com/src/go-pkcs12 v0.7.4 // indirect
 )
 
 replace uneasyconnect => ..
