@@ -12,14 +12,18 @@ import (
 // Logout explicitly invalidates this authenticated session at the gateway.
 // It never retries or logs the server body. Close alone only releases sockets.
 func (c *Client) Logout(ctx context.Context) error {
-	if c.closed || c.session == "" {
+	session := c.session
+	if session == "" {
+		session = c.pendingSession
+	}
+	if c.closed || session == "" {
 		return nil
 	}
 	if c.tunnel != nil {
 		_ = c.tunnel.send(Frame{Type: 13, Version: 1})
 		c.tunnel.Close()
 	}
-	c.authHTTP.Jar.SetCookies(c.authEndpoint, []*http.Cookie{{Name: "topafasfasfassession_id", Value: c.session, Path: "/", Secure: true}, {Name: "proxy_type", Value: "0", Path: "/", Secure: true}})
+	c.authHTTP.Jar.SetCookies(c.authEndpoint, []*http.Cookie{{Name: sessionCookie, Value: session, Path: "/", Secure: true}, {Name: "proxy_type", Value: "0", Path: "/", Secure: true}})
 	b, headers, err := c.authRequestWithHeaders(ctx, c.authEndpoint, "/vone/login/logout", url.Values{})
 	if err != nil {
 		return err
@@ -32,7 +36,7 @@ func (c *Client) Logout(ctx context.Context) error {
 		if code != 0 {
 			return &AuthError{Code: code}
 		}
-		c.session = ""
+		c.session, c.pendingSession = "", ""
 		c.loginInfo = nil
 		return nil
 	}
@@ -45,7 +49,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	if *result.Ret != 0 {
 		return &AuthError{Code: *result.Ret}
 	}
-	c.session = ""
+	c.session, c.pendingSession = "", ""
 	c.loginInfo = nil
 	return nil
 }

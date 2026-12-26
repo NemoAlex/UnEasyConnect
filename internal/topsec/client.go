@@ -15,6 +15,7 @@ import (
 )
 
 type Client struct {
+	method                   string
 	passwordChangePending    bool
 	passwordChangeAttempted  bool
 	passwordChangeCredential [32]byte
@@ -23,6 +24,7 @@ type Client struct {
 	opts                     easyconnect.Options
 	authHTTP                 *http.Client
 	session                  string
+	pendingSession           string
 	loginInfo                []byte
 	deviceCode               string
 	dataEndpoint             string
@@ -38,6 +40,7 @@ type Client struct {
 }
 type ProbeResult struct {
 	AuthConfig
+	LoginMethod    string `json:"login_method,omitempty"`
 	AuthEndpoint   string `json:"auth_endpoint"`
 	DataEndpoint   string `json:"data_endpoint"`
 	TLSVersion     string `json:"portal_tls_version"`
@@ -58,6 +61,17 @@ func gatewayTLSConfig(o easyconnect.Options) *tls.Config {
 }
 
 func New(o easyconnect.Options) (*Client, error) {
+	return NewWithMethod(o, "")
+}
+
+func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
+	switch method {
+	case "password":
+		method = ""
+	case "", "sms":
+	default:
+		return nil, errors.New("TopSAP 登录方式无效")
+	}
 	validator, err := easyconnect.New(o)
 	if err != nil {
 		return nil, err
@@ -67,7 +81,7 @@ func New(o easyconnect.Options) (*Client, error) {
 	cfg := gatewayTLSConfig(o)
 	tr := &http.Transport{DialContext: o.Dialer.DialContext, TLSClientConfig: cfg, TLSHandshakeTimeout: o.Timeout, ResponseHeaderTimeout: o.Timeout, MaxResponseHeaderBytes: 64 << 10}
 	jar, _ := cookiejar.New(nil)
-	return &Client{entry: u, opts: o, http: &http.Client{Transport: tr, Jar: jar, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("TopSAP redirects are not supported") }}}, nil
+	return &Client{method: method, entry: u, opts: o, http: &http.Client{Transport: tr, Jar: jar, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("TopSAP redirects are not supported") }}}, nil
 }
 func (c *Client) Close() {
 	if c.tunnel != nil {
@@ -78,6 +92,7 @@ func (c *Client) Close() {
 		c.authHTTP.CloseIdleConnections()
 	}
 	c.session = ""
+	c.pendingSession = ""
 	c.loginInfo = nil
 	c.closed = true
 	c.passwordChangePending = false
@@ -120,7 +135,8 @@ func (c *Client) Probe(ctx context.Context) (ProbeResult, error) {
 		result.TLSVersion = tls.VersionName(res.TLS.Version)
 		result.CipherSuite = tls.CipherSuiteName(res.TLS.CipherSuite)
 	}
+	result.LoginMethod = c.method
 	result.LoginSupported = result.LoginPolicyError() == nil
-	result.Limitation = "Experimental: NG password login with captcha, SMS, RADIUS or TOTP; TLS or TLCP data tunnel requires NG, SM4 and compression off. IPv4 split ACL routes only; full-tunnel modes are unsupported."
+	result.Limitation = "NG only. SMS requires interactive login. Data tunnel requires SM4 and compression off. IPv4 split ACL routes only."
 	return result, nil
 }

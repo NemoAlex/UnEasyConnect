@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"runtime"
+	"strconv"
 	"strings"
 
 	diag "uneasyconnect/internal/diagnostic"
@@ -98,7 +99,7 @@ var authErrorReasons = map[int]string{
 	-40204: "证书已过期",
 }
 
-// Login performs one NG password login and its requested continuations.
+// Login performs one NG login and its requested continuations.
 // Unsupported policies stop before credentials are sent.
 // HASH is empty for a fresh, unbound client. S_CODE
 // identifies this client instance using 16 random bytes, encoded as Base64.
@@ -137,8 +138,14 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	if c.attempted {
 		return errors.New("TopSAP client already used for login; automatic credential retries are disabled")
 	}
-	if user == "" || password == "" || strings.ContainsAny(user+password, "\x00\r\n") {
+	if c.method == "sms" && (c.opts.NonInteractive || c.opts.ChallengeHandler == nil) {
+		return errors.New("TopSAP 当前登录方式需要桌面版或交互式终端，请手动连接")
+	}
+	if c.method == "" && (user == "" || password == "" || strings.ContainsAny(user+password, "\x00\r\n")) {
 		return errors.New("invalid TopSAP credentials")
+	}
+	if c.method == "sms" && !validSMSValue(user) {
+		return errors.New("TopSAP 需要有效的用户名或手机号")
 	}
 	if err := c.prepareAuth(ctx, caPEM); err != nil {
 		return err
@@ -153,23 +160,25 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 		}
 		c.deviceCode = base64.StdEncoding.EncodeToString(id[:])
 	}
+	c.attempted = true
+	c.captchaFetched = false
+	switch c.method {
+	case "sms":
+		return c.loginSMS(ctx, user, answer)
+	}
 	form := passwordForm(user, password)
 	if answer != "" {
 		form.Set("Gid", answer)
 	}
-	c.attempted = true
-	c.captchaFetched = false
 	path := "/vone/login/user_pswd"
 	var submittedCode, submittedTOTP bool
 	for {
-		if err := ctx.Err(); err != nil {
+		form.Set("S_CODE", c.deviceCode)
+		b, headers, err := c.submitLogin(ctx, path, form)
+		if err != nil {
 			return err
 		}
-		form.Set("S_CODE", c.deviceCode)
-		b, cookies, err := c.authRequest(ctx, c.authEndpoint, path, form)
-		if err != nil {
-			return fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
-		}
+		cookies := (&http.Response{Header: headers}).Cookies()
 		session, err := parseLoginResponse(b, cookies)
 		if err == nil {
 			c.session = session
@@ -191,7 +200,7 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 			submittedTOTP = true
 			form, err = c.totpForm(ctx, ae, user, password, b)
 		case ae.Code == -40077 && path != reloginPath:
-			if err := c.confirmRelogin(ctx, ae); err != nil {
+			if err := c.confirmRelogin(ctx, ae, reloginPath); err != nil {
 				return err
 			}
 			path = reloginPath
@@ -245,7 +254,7 @@ func (c *Client) prepareAuth(ctx context.Context, caPEM []byte) error {
 		c.authHTTP = &http.Client{Transport: tr, Timeout: c.opts.Timeout, Jar: c.http.Jar, CheckRedirect: c.http.CheckRedirect}
 	}
 	endpoint := &url.URL{Scheme: "https", Host: p.AuthEndpoint}
-	// Initialize portal cookies on the same host before the password request.
+	// Initialize portal cookies on the same host before submitting the selected login.
 	if _, _, err = c.authRequest(ctx, endpoint, "/", nil); err != nil {
 		return err
 	}
@@ -253,7 +262,7 @@ func (c *Client) prepareAuth(ctx context.Context, caPEM []byte) error {
 	c.dataEndpoint = p.DataEndpoint
 	c.dataProtocol = p.DataProtocol
 	c.caPEM = append([]byte(nil), caPEM...)
-	c.captchaRequired = p.Captcha == "on"
+	c.captchaRequired = p.Captcha == "on" && (c.method == "" || c.method == "sms")
 	c.captchaAutomatic = p.Captcha == "auto"
 	return nil
 }
@@ -266,9 +275,16 @@ func (c *Client) authRequest(ctx context.Context, endpoint *url.URL, path string
 	return b, (&http.Response{Header: h}).Cookies(), nil
 }
 
+// Redirect parse errors can contain the full Location header. Keep the
+// underlying transport error for cancellation and certificate handling.
+type sensitiveLoginError struct{ cause error }
+
+func (e *sensitiveLoginError) Error() string { return "TopSAP 登录请求失败，未重试" }
+func (e *sensitiveLoginError) Unwrap() error { return e.cause }
+
 func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, path string, form url.Values) ([]byte, http.Header, error) {
 	u := *endpoint
-	u.Path = path
+	u.Path, u.RawQuery, _ = strings.Cut(path, "?")
 	method := http.MethodGet
 	var body io.Reader
 	if form != nil {
@@ -287,14 +303,23 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		origin := c.entry.Scheme + "://" + c.entry.Host
 		req.Header.Set("Origin", origin)
-		req.Header.Set("Referer", origin+"/vone/login/user_pswd/")
+		referer := "/vone/login/user_pswd/"
+		switch c.method {
+		case "sms":
+			referer = strings.TrimSuffix(u.Path, "_r") + "/"
+		}
+		req.Header.Set("Referer", origin+referer)
 		req.GetBody = nil
 	}
-	res, err := diag.Do(ctx, c.authHTTP, req)
+	client := c.authHTTP
+	res, err := diag.Do(ctx, client, req)
 	if err != nil {
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
+		}
+		if u.RawQuery != "" {
+			return nil, nil, &sensitiveLoginError{err}
 		}
 		return nil, nil, fmt.Errorf("TopSAP authentication transport failed (submission may have occurred; not retried): %w", err)
 	}
@@ -311,13 +336,54 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 	}
 	return b, res.Header.Clone(), nil
 }
+
+// Some non-password endpoints quote their status. Never treat an absent
+// status as success or pass through a gateway-supplied error message.
+func loginStatus(body []byte) (int, error) {
+	var r struct{ Ret json.Number }
+	if json.Unmarshal(body, &r) == nil {
+		if n, err := strconv.Atoi(r.Ret.String()); err == nil {
+			return n, nil
+		}
+	}
+	return 0, errors.New("TopSAP 无法识别登录状态，请手动重新连接")
+}
+
+func (c *Client) submitLogin(ctx context.Context, path string, form url.Values) ([]byte, http.Header, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	body, headers, err := c.authRequestWithHeaders(ctx, c.authEndpoint, path, form)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
+	}
+	return body, headers, nil
+}
+
+// Some native endpoints put the result only in X-sv-ret.
+func responseStatus(b []byte, h http.Header) (int, error) {
+	values := h.Values("X-sv-ret")
+	if len(values) == 0 {
+		return loginStatus(b)
+	}
+	invalid := errors.New("TopSAP 返回的登录状态无效或不一致")
+	code, err := strconv.Atoi(strings.TrimSpace(values[0]))
+	if len(values) != 1 || err != nil {
+		return 0, invalid
+	}
+	var result struct{ Ret json.RawMessage }
+	if json.Unmarshal(b, &result) == nil && result.Ret != nil {
+		if n, err := loginStatus(b); err != nil || n != code {
+			return 0, invalid
+		}
+	}
+	return code, nil
+}
+
 func parseLoginResponse(b []byte, cookies []*http.Cookie) (string, error) {
 	var r struct {
-		Ret       *int   `json:"Ret"`
-		Session   string `json:"topafasfasfassession_id"`
-		UserParam struct {
-			Session string `json:"topafasfasfassession_id"`
-		} `json:"user_param"`
+		Ret *int `json:"Ret"`
+		sessionReply
 	}
 	if json.Unmarshal(b, &r) != nil || r.Ret == nil {
 		return "", errors.New("unrecognized TopSAP authentication response; not retried")
@@ -325,26 +391,7 @@ func parseLoginResponse(b []byte, cookies []*http.Cookie) (string, error) {
 	if *r.Ret != 0 {
 		return "", &AuthError{Code: *r.Ret}
 	}
-	session := r.Session
-	candidates := []string{r.UserParam.Session}
-	for _, cookie := range cookies {
-		if cookie.Name == "topafasfasfassession_id" {
-			candidates = append(candidates, cookie.Value)
-		}
-	}
-	for _, s := range candidates {
-		if s == "" {
-			continue
-		}
-		if session != "" && session != s {
-			return "", errors.New("conflicting TopSAP session identifiers")
-		}
-		session = s
-	}
-	if session == "" || len(session) > 256 || strings.ContainsAny(session, "\x00\r\n; ") {
-		return "", errors.New("TopSAP did not return a valid authenticated session")
-	}
-	return session, nil
+	return resolveSession(cookies, r.Session, r.UserParam.Session)
 }
 
 // NG maps VERSION_NG (3) to GetServerVersion()==5. The portal and
@@ -357,12 +404,12 @@ func (p ProbeResult) LoginPolicyError() error {
 	switch {
 	case p.Version != "ngvone":
 		return errors.New("TopSAP 仅支持 NG 网关（ngvone）")
-	case p.Password != "on":
-		return errors.New("TopSAP 网关未开启账号密码登录")
 	case p.ClientCheck != "off":
 		return errors.New("TopSAP 网关要求登录前客户端检查，当前不支持，请使用官方客户端")
+	case p.LoginMethod == "" && p.Password != "on":
+		return errors.New("TopSAP 网关未开启账号密码登录")
 	}
-	if p.Captcha != "auto" && p.Captcha != "off" && p.Captcha != "on" {
+	if (p.LoginMethod == "" || p.LoginMethod == "sms") && p.Captcha != "auto" && p.Captcha != "off" && p.Captcha != "on" {
 		return errors.New("TopSAP 网关的图形验证码策略不受支持")
 	}
 	return nil

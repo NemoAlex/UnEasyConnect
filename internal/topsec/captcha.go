@@ -38,6 +38,9 @@ func (c *Client) FetchCaptcha(ctx context.Context, caPEM []byte) (Captcha, error
 	bound := false
 	loginURL := *c.authEndpoint
 	loginURL.Path = "/vone/login/user_pswd"
+	if c.method == "sms" {
+		loginURL.Path = "/vone/login/send_sms"
+	}
 	for _, cookie := range c.authHTTP.Jar.Cookies(&loginURL) {
 		if cookie.Name == "cgid" && cookie.Value != "" {
 			bound = true

@@ -41,6 +41,28 @@ func (c *Client) prompt(ctx context.Context, ae *AuthError, ch easyconnect.Chall
 // SMS by the Challenge_state cookie of this response. Keep the remaining
 // gateway cookies in the original authentication jar.
 func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, body []byte, cookies []*http.Cookie) (url.Values, error) {
+	state, code, err := c.promptCode(ctx, ae, body, cookies)
+	if err != nil {
+		return nil, err
+	}
+	// Linux/macOS MakeHTTPPacketByCodeWord. NG already encodes the username
+	// in U/radius_U. Neither continuation includes the password or image code.
+	u := base64.StdEncoding.EncodeToString([]byte(user))
+	form := url.Values{"HASH": {""}, "AUTH_CODE": {""}}
+	if state != "" {
+		form.Set("radius_SMS", code)
+		form.Set("radius_challenge_state", state)
+		form.Set("radius_U", u)
+		form.Set("Base64_radius_U", "")
+	} else {
+		form.Set("U", u)
+		form.Set("SMS", code)
+		form.Set("SMS_TIME", "25")
+	}
+	return form, nil
+}
+
+func (c *Client) promptCode(ctx context.Context, ae *AuthError, body []byte, cookies []*http.Cookie) (string, string, error) {
 	ch := easyconnect.Challenge{Kind: "sms"}
 	var reply struct {
 		ValidTime json.Number `json:"sms_valid_time"`
@@ -56,6 +78,9 @@ func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, 
 		}
 		switch cookie.Name {
 		case "Challenge_state":
+			if c.method == "sms" {
+				return "", "", errors.New("TopSAP 短信登录收到意外的 RADIUS 挑战")
+			}
 			state = cookie.Value
 			ch.Kind = "radius"
 		case "topsecsveee":
@@ -64,7 +89,7 @@ func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, 
 			}
 		case "topsecsvfff":
 			if cookie.Value == "0" {
-				return nil, errors.New("TopSAP 验证码尝试次数已用完，请重新连接")
+				return "", "", errors.New("TopSAP 验证码尝试次数已用完，请重新连接")
 			}
 		}
 	}
@@ -77,32 +102,22 @@ func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, 
 	}
 	code, err := c.prompt(promptCtx, ae, ch)
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return "", "", ctx.Err()
 	}
 	if !ch.CodeExpiresAt.IsZero() && !time.Now().Before(ch.CodeExpiresAt) {
-		return nil, &AuthError{Code: -40044}
+		return "", "", &AuthError{Code: -40044}
 	}
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
-	if len(code) > 255 || strings.ContainsAny(code, ",&\"'%<>") || strings.IndexFunc(code, unicode.IsControl) >= 0 {
-		return nil, errors.New("TopSAP 短信验证码或 RADIUS 口令格式无效")
+	if !validSMSValue(code) {
+		return "", "", errors.New("TopSAP 短信验证码或 RADIUS 口令格式无效")
 	}
-	// Linux/macOS MakeHTTPPacketByCodeWord. NG already encodes the username
-	// in U/radius_U. Neither continuation includes the password or image code.
-	u := base64.StdEncoding.EncodeToString([]byte(user))
-	form := url.Values{"HASH": {""}, "AUTH_CODE": {""}}
-	if ch.Kind == "radius" {
-		form.Set("radius_SMS", code)
-		form.Set("radius_challenge_state", state)
-		form.Set("radius_U", u)
-		form.Set("Base64_radius_U", "")
-	} else {
-		form.Set("U", u)
-		form.Set("SMS", code)
-		form.Set("SMS_TIME", "25")
-	}
-	return form, nil
+	return state, code, nil
+}
+
+func validSMSValue(s string) bool {
+	return strings.TrimSpace(s) != "" && len(s) <= 255 && !strings.ContainsAny(s, ",&\"'%<>") && strings.IndexFunc(s, unicode.IsControl) < 0
 }
 
 func (c *Client) totpForm(ctx context.Context, ae *AuthError, user, password string, body []byte) (url.Values, error) {
@@ -166,6 +181,11 @@ func bindingQR(body []byte) ([]byte, error) {
 		return nil, invalid
 	}
 	uri := "otpauth://totp/" + url.PathEscape(label) + "?secret=" + strings.TrimRight(key, "=") + "&issuer=ngvone"
+	return encodeQR(uri)
+}
+
+func encodeQR(uri string) ([]byte, error) {
+	invalid := errors.New("TopSAP 无法生成登录二维码")
 	img, err := qr.Encode(uri, qr.M, qr.Auto)
 	if err != nil {
 		return nil, invalid
@@ -177,27 +197,23 @@ func bindingQR(body []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (c *Client) confirmRelogin(ctx context.Context, ae *AuthError) error {
+func (c *Client) confirmRelogin(ctx context.Context, ae *AuthError, path string) error {
 	if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
 		return ae
 	}
 	// KickTheCurrentUserOffImmediately requires the pending login identity.
 	// Only proceed if a cookie will actually be sent to the relogin endpoint.
-	u := *c.authEndpoint
-	u.Path = reloginPath
-	for _, cookie := range c.authHTTP.Jar.Cookies(&u) {
-		if (cookie.Name == "sv_un" || cookie.Name == "topsecsvkkk") && cookie.Value != "" {
-			answer, err := c.prompt(ctx, ae, easyconnect.Challenge{
-				Kind: "topsec-kick", Message: "此账号已在其他设备登录。继续登录会断开旧会话，正在使用的连接也会中断。",
-			})
-			if err != nil {
-				return err
-			}
-			if answer != "确认" {
-				return context.Canceled
-			}
-			return nil
-		}
+	if !c.hasLoginCookie(path, "sv_un", "topsecsvkkk") {
+		return errors.New("TopSAP 缺少登录冲突凭据，未结束旧会话，请重新连接")
 	}
-	return errors.New("TopSAP 缺少登录冲突凭据，未结束旧会话，请重新连接")
+	answer, err := c.prompt(ctx, ae, easyconnect.Challenge{
+		Kind: "topsec-kick", Message: "此账号已在其他设备登录。继续登录会断开旧会话，正在使用的连接也会中断。",
+	})
+	if err != nil {
+		return err
+	}
+	if answer != "确认" {
+		return context.Canceled
+	}
+	return nil
 }
