@@ -3,10 +3,16 @@ package easyconnect
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image/png"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const bindingFields = "<NextAuth>7</NextAuth><NextServiceSubType>totp</NextServiceSubType><TotpStatus>Unbind</TotpStatus><TokenInfo><User>a/b</User><Secret>JBSWY3DPEHPK3PXP</Secret><Period>30</Period><Digits>6</Digits><Algorithm>SHA1</Algorithm><issuer>ACME</issuer></TokenInfo>"
@@ -105,6 +111,36 @@ func TestTokenPortal(t *testing.T) {
 			_, err := c.additionalAuth(t.Context(), f, false)
 			if posts != want || (err == nil) != (mode == "verify" || mode == "rebind") || (err != nil && strings.Contains(err.Error(), "private")) {
 				t.Fatal(posts, err)
+			}
+		})
+	}
+}
+
+func TestTokenNoAutomaticReplay(t *testing.T) {
+	for _, mode := range []string{"repeat", "lost reply", "unavailable"} {
+		t.Run(mode, func(t *testing.T) {
+			var posts atomic.Int32
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				posts.Add(1)
+				switch mode {
+				case "repeat":
+					fmt.Fprint(w, "<Auth><ErrorCode>2</ErrorCode><NextAuth>7</NextAuth></Auth>")
+				case "lost reply":
+					panic(http.ErrAbortHandler)
+				case "unavailable":
+					w.WriteHeader(503)
+				}
+			}))
+			defer s.Close()
+			c, err := New(Options{Server: s.URL, Dialer: &net.Dialer{}, Timeout: time.Second, Insecure: true, TOTPProvider: func(context.Context) (string, error) { return "012345", nil }})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			c.session = "start"
+			_, err = c.additionalAuth(t.Context(), map[string]string{"NextAuth": "7"}, false)
+			if posts.Load() != 1 || err == nil || mode != "repeat" && !errors.Is(err, ErrLoginUnconfirmed) {
+				t.Fatal(posts.Load(), err)
 			}
 		})
 	}

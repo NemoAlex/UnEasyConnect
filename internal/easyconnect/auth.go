@@ -4,9 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -126,21 +131,23 @@ func (c *Client) answer(ctx context.Context, ch Challenge) (string, error) {
 }
 
 func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, verifyOnly bool) (map[string]string, error) {
-	var hidSubmitted, certSubmitted bool
+	var hidSubmitted, certSubmitted, tokenSubmitted bool
 	var sms smsResends
 	for step := 0; step < 4; step++ {
 		next, service := fields["NextAuth"], fields["NextService"]
 		if verifyOnly && (step != 0 || (next != "" && next != "4" && next != "-1") || (service != "" && service != "auth/hid")) {
 			return nil, errors.New("EasyConnect 重新登录需要额外验证，请手动连接")
 		}
+		var submitted atomic.Bool
+		stepCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{WroteHeaders: func() { submitted.Store(true) }})
 		var body []byte
 		var stage hidStage
 		var err error
 		switch {
 		case radiusChallenge(fields):
-			body, err = c.authenticateRadius(ctx, fields)
+			body, err = c.authenticateRadius(stepCtx, fields)
 		case next == "2" || service == "auth/sms":
-			body, err = c.authenticateSMS(ctx, fields, &sms)
+			body, err = c.authenticateSMS(stepCtx, fields, &sms)
 		case next == "4" || service == "auth/hid":
 			if hidSubmitted {
 				return nil, errors.New("EasyConnect 设备登记后网关仍要求硬件特征码认证")
@@ -148,17 +155,28 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			body, stage, err = c.authenticateHID(ctx, !verifyOnly && !c.nonInteractive)
 			hidSubmitted = stage == hidEnrollment
 		case next == "7" || service == "auth/token":
-			body, err = c.authenticateToken(ctx, fields)
+			if tokenSubmitted {
+				return nil, errors.New("EasyConnect 网关再次要求动态口令，请手动重新连接")
+			}
+			tokenSubmitted = true
+			body, err = c.authenticateToken(stepCtx, fields)
 		case next == "0" || service == "auth/logincert":
 			if certSubmitted {
 				return nil, errors.New("EasyConnect 网关重复要求证书认证，请检查证书及登录方式")
 			}
 			certSubmitted = true
-			body, err = c.authenticateCertificate(ctx)
+			body, err = c.authenticateCertificate(stepCtx)
 		default:
 			return nil, errors.New("EasyConnect 网关要求当前客户端尚未支持的追加认证")
 		}
 		if err != nil {
+			// A dropped reply can hide a consumed code or a completed rebind.
+			// Never let unattended reconnect replay this authentication.
+			var transportErr net.Error
+			var statusErr *HTTPStatusError
+			if submitted.Load() && (errors.As(err, &transportErr) || errors.As(err, &statusErr) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)) {
+				return nil, fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
+			}
 			return nil, err
 		}
 		parsed, parseErr := parseXML(body)

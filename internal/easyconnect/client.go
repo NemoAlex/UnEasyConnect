@@ -35,7 +35,7 @@ var ErrSessionExpired = errors.New("VPN session expired")
 // ErrSessionTerminated is an explicit server logout, not a transport failure.
 var ErrSessionTerminated = errors.New("EasyConnect 网关已主动结束此会话")
 
-// ErrLoginUnconfirmed prevents replay when the gateway may have received the password.
+// ErrLoginUnconfirmed prevents replay when the gateway may have received a credential.
 var ErrLoginUnconfirmed = errors.New("EasyConnect 登录结果未确认，请手动连接")
 
 // HTTPStatusError never includes the response body, raw headers or URL.
@@ -431,7 +431,13 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	if err := c.updateAuthSession(reply); err != nil {
 		return err
 	}
-	if hasNextAuth(reply) && reply["ErrorCode"] != "" && reply["ErrorCode"] != "1" && reply["ErrorCode"] != "2" && reply["ErrorCode"] != "20021" && reply["ErrorCode"] != "20029" {
+	switch reply["ErrorCode"] {
+	case "", "1", "20021", "20029":
+	case "2":
+		if !hasNextAuth(reply) {
+			return errors.New("EasyConnect 网关未返回下一步认证方式")
+		}
+	default:
 		return errors.New("VPN rejected username/password authentication")
 	}
 	if hasNextAuth(reply) {

@@ -126,7 +126,7 @@ func (c *Client) rebindToken(ctx context.Context) (string, error) {
 		return "", err
 	}
 	service := f["NextService"]
-	if (f["ErrorCode"] != "1" && f["ErrorCode"] != "2" && f["ErrorCode"] != "20021") ||
+	if (f["Result"] != "" && f["Result"] != "1" && f["Result"] != "2") || (f["ErrorCode"] != "1" && f["ErrorCode"] != "2" && f["ErrorCode"] != "20021") ||
 		(service != "" && service != "auth/token" && service != "totp/unbind") ||
 		(f["NextAuth"] != "" && f["NextAuth"] != "7" && f["NextAuth"] != "-1") ||
 		!strings.EqualFold(f["TotpStatus"], "unbind") || f["Secret"] == "" {
