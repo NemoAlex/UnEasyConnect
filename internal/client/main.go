@@ -393,6 +393,18 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		}
 		return err
 	}
+	if ec, ok := c.(*easyconnect.Client); ok && (*mode == "connect" || *mode == "socks" || *mode == "unified_socks") {
+		// Registered before the tunnel cleanup so all session-switch workers
+		// have stopped by the time we use the latest session cookie.
+		defer func() {
+			if ctx.Err() != context.Canceled || errors.Is(context.Cause(ctx), errSSHExited) || errors.Is(resultErr, easyconnect.ErrSessionTerminated) {
+				return
+			}
+			if err := ec.Logout(ctx); err != nil {
+				fmt.Fprintln(out, "EasyConnect 已断开，网关未确认注销。")
+			}
+		}()
+	}
 	if ac, ok := c.(*atrust.Client); ok {
 		// Reconnects reuse the selected domain even if saving was declined.
 		cfg.ATrustDomain = ac.LoginDomain()

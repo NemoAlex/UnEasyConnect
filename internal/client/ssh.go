@@ -264,11 +264,17 @@ func sshPortConflict(log, addr string) bool {
 	return false
 }
 
+var errSSHExited = errors.New("SSH forward exited")
+
 func sshForward(ctx, setup context.Context, opts SSHOptions, addr string, connected func(context.Context) error) error {
-	session, cancel := context.WithCancel(ctx)
-	defer cancel()
+	session, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	// Keep the forward available until the session has completed bounded
+	// cleanup (including a user-requested logout).
+	process, stopProcess := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopProcess()
 	// Own a foreground process, even when the user's config enables multiplexing.
-	cmd, err := opts.command(session, "-N", "-T", "-o", "LogLevel=DEBUG1",
+	cmd, err := opts.command(process, "-N", "-T", "-o", "LogLevel=DEBUG1",
 		"-o", "BatchMode=yes", "-o", "ControlPath=none",
 		"-o", "GatewayPorts=no", "-o", "ExitOnForwardFailure=yes",
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
@@ -283,8 +289,8 @@ func sshForward(ctx, setup context.Context, opts SSHOptions, addr string, connec
 		return fmt.Errorf("无法启动 OpenSSH，请检查客户端安装和执行权限: %w", err)
 	}
 	done := make(chan struct{})
-	go func() { cmd.Wait(); close(done); cancel() }()
-	defer func() { cancel(); <-done }()
+	go func() { cmd.Wait(); close(done); cancel(errSSHExited) }()
+	defer func() { stopProcess(); <-done }()
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	accepted := log.accepted

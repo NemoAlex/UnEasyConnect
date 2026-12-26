@@ -33,7 +33,7 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var submissions, passwords atomic.Int32
+	var submissions, passwords, logouts atomic.Int32
 	var opening atomic.Bool
 	release := make(chan struct{})
 	const session = "test-session-123"
@@ -74,6 +74,12 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 			case <-r.Context().Done():
 			case <-release:
 			}
+		case "/por/logout.csp":
+			if !autoEnroll || r.Method != "POST" || r.Header.Get("Cookie") != "TWFID="+session {
+				t.Error("unexpected logout")
+			}
+			logouts.Add(1)
+			fmt.Fprint(w, "<Auth><ErrorCode>1</ErrorCode></Auth>")
 		case "/por/rclist.csp":
 			fmt.Fprint(w, "<Resource><Rcs/></Resource>")
 		default:
@@ -108,6 +114,9 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 		}
 		w.Press("断开连接")
 		app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] == nil })
+		if logouts.Load() != 1 {
+			t.Fatal("expected one logout on disconnect")
+		}
 		return
 	}
 	app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] != nil && c.sessions[path].state == "等待验证" })
