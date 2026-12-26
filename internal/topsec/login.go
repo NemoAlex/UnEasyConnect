@@ -93,6 +93,9 @@ var authErrorReasons = map[int]string{
 	-40091: "账号已过期",
 	-40094: "无法连接认证服务器",
 	-40095: "与认证服务器通信失败",
+	-40144: "网关尚未收到扫码确认",
+	-40145: "登录二维码无效",
+	-40146: "登录二维码已过期，请重新连接",
 	-40190: "需要绑定 TOTP，请手动连接并用身份验证器扫码",
 	-40191: "动态验证码验证失败",
 	-40192: "需要 TOTP 动态口令，请手动连接或配置 vpn.totp_secret",
@@ -101,6 +104,7 @@ var authErrorReasons = map[int]string{
 	-40201: "动态口令认证失败",
 	-40203: "登录设备数量已达上限",
 	-40204: "证书已过期",
+	-40254: "浏览器登录已超时，请重新连接",
 }
 
 // Login performs one NG login and its requested continuations.
@@ -172,6 +176,8 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	switch c.method {
 	case "sms":
 		return c.loginSMS(ctx, user, answer)
+	case "qrcode", "oauth2":
+		return c.loginApproval(ctx)
 	case "cert", "twofactor":
 		return c.loginCertificate(ctx, user, password)
 	}
@@ -336,7 +342,7 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 		switch c.method {
 		case "sms":
 			referer = strings.TrimSuffix(u.Path, "_r") + "/"
-		case "cert", "twofactor":
+		case "qrcode", "oauth2", "cert", "twofactor":
 			referer = "/"
 		}
 		req.Header.Set("Referer", origin+referer)

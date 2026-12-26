@@ -68,7 +68,7 @@ func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
 	switch method {
 	case "password":
 		method = ""
-	case "", "sms":
+	case "", "sms", "qrcode", "oauth2":
 	case "cert", "twofactor":
 		if o.Insecure {
 			return nil, errors.New("TopSAP 证书登录需要开启网关证书验证")
@@ -143,6 +143,6 @@ func (c *Client) Probe(ctx context.Context) (ProbeResult, error) {
 	}
 	result.LoginMethod = c.method
 	result.LoginSupported = result.LoginPolicyError() == nil
-	result.Limitation = "NG only. SMS requires interactive login. Data tunnel requires SM4 and compression off. IPv4 split ACL routes only."
+	result.Limitation = "NG only. SMS, QR and browser SSO availability requires interactive login. Data tunnel requires SM4 and compression off. IPv4 split ACL routes only."
 	return result, nil
 }
