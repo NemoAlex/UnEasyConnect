@@ -195,7 +195,6 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 									Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 13, LineHeight: 18},
 									StyleFunc:   ui.Colored(colors.Text),
 								},
-								statusDot(itemScope, stateOf),
 								core.Dynamic(func(*core.Scope) core.Node {
 									if state := stateOf(); state != "" && state != "已连接" {
 										return ui.Text(state, 11, ui.Medium, colors.Warn)
@@ -224,11 +223,8 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 								},
 							},
 						}
-						return core.View{
-							Style: core.Style{
-								FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
-								Padding: core.Symmetric(4, 0),
-							},
+						details := core.View{
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 							Children: []core.Node{
 								title,
 								ui.Tooltip{
@@ -241,6 +237,20 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 										StyleFunc: ui.Colored(colors.Muted),
 									},
 								},
+							},
+						}
+						return core.View{
+							Style: core.Style{
+								FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
+								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
+								Padding: core.Symmetric(4, 0),
+							},
+							Children: []core.Node{
+								core.View{
+									Style:    core.Style{Width: core.Pt(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
+									Children: []core.Node{statusDot(itemScope, stateOf)},
+								},
+								details,
 							},
 						}
 					})
