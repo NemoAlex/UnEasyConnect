@@ -18,7 +18,7 @@ import (
 )
 
 // PrepareProbe snapshots an editable profile before network I/O starts.
-// Never require, save or send VPN credentials for this operation.
+// Discovery can require an SPA code, but never submits account credentials.
 func (p Profile) PrepareProbe(path string) (func(context.Context) (string, error), error) {
 	p.VPN.Username, p.VPN.Password = "", ""
 	data, err := yaml.Marshal(p)
@@ -33,7 +33,10 @@ func (p Profile) PrepareProbe(path string) (func(context.Context) (string, error
 }
 
 func (f ProfileFile) PrepareSourceProbe(path string, confirm ConfirmSource) (func(context.Context) (string, error), error) {
-	if len(f.Sources) == 0 {
+	return f.PrepareGatewayProbe(path, confirm, nil)
+}
+func (f ProfileFile) PrepareGatewayProbe(path string, confirm ConfirmSource, ui ChallengeUI) (func(context.Context) (string, error), error) {
+	if len(f.Sources) == 0 && ui == nil {
 		return f.Profile.PrepareProbe(path)
 	}
 	f.VPN.Username, f.VPN.Password = "", ""
@@ -44,6 +47,9 @@ func (f ProfileFile) PrepareSourceProbe(path string, confirm ConfirmSource) (fun
 	return func(ctx context.Context) (string, error) {
 		cfg, err := runtimeConfig(ctx, data, path, "probe", "", false, confirm)
 		if err != nil {
+			return "", err
+		}
+		if err := cfg.prepareSPA(ctx, ui); err != nil {
 			return "", err
 		}
 		return runProbe(ctx, cfg, f.Connection.TLS.Fingerprint)

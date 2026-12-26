@@ -1,6 +1,9 @@
 package client
 
 import (
+	"context"
+	"errors"
+	"io"
 	"testing"
 	"time"
 
@@ -22,10 +25,27 @@ func TestKeepaliveTimerByProtocol(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			timer := newKeepaliveTimer(tc.client)
 			defer timer.stop()
+			if timer.spaTicks != nil {
+				t.Fatal("armed a separate SPA timer without a verified policy")
+			}
 			if (timer.ticks != nil) != tc.enabled || (timer.request != nil) != tc.enabled || (timer.cancel != nil) != tc.enabled {
 				t.Fatalf("ticks=%t request=%t cancel=%t, want all %t", timer.ticks != nil, timer.request != nil, timer.cancel != nil, tc.enabled)
 			}
 		})
+	}
+}
+
+func TestSPAKeepaliveRevocationBeforeKnock(t *testing.T) {
+	due := make(chan time.Time, 1)
+	due <- time.Now()
+	k := keepaliveTimer{
+		ticks: due,
+		request: func(context.Context) error {
+			return easyconnect.ErrSessionExpired
+		},
+	}
+	if err := k.checkSPA(t.Context(), io.Discard); !errors.Is(err, easyconnect.ErrSessionExpired) {
+		t.Fatal("a simultaneous heartbeat must be processed first", err)
 	}
 }
 

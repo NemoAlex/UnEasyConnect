@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
+	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/client"
 )
@@ -62,11 +63,22 @@ func (c *Client) lineTLSConfig(line nodeLine) *tls.Config {
 	return config
 }
 
-func (c *Client) dialNode(ctx context.Context, line nodeLine) (*tls.Conn, error) {
+func (c *Client) nodeDialer(line nodeLine) client.DialContextFunc {
+	if d, ok := c.underlayDialer.(interface {
+		DialNodeContext(context.Context, string, string, string) (net.Conn, error)
+	}); ok {
+		return func(ctx context.Context, network, target string) (net.Conn, error) {
+			return d.DialNodeContext(ctx, network, line.address, target)
+		}
+	}
+	return c.underlayDialer.DialContext
+}
+
+func (c *Client) dialNode(ctx context.Context, line nodeLine) (atrustspa.Conn, error) {
 	if c.underlayDialer == nil {
 		return nil, errors.New("underlay dialer is required")
 	}
-	rawConn, err := c.underlayDialer.DialContext(ctx, "tcp", line.target)
+	rawConn, err := c.nodeDialer(line)(ctx, "tcp", line.target)
 	if err != nil {
 		return nil, lineFailure(err)
 	}
@@ -79,8 +91,8 @@ func (c *Client) dialNode(ctx context.Context, line nodeLine) (*tls.Conn, error)
 			return nil
 		}
 	}
-	tlsConn := tls.Client(rawConn, cfg)
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	tlsConn, err := atrustspa.Handshake(ctx, rawConn, cfg)
+	if err != nil {
 		_ = rawConn.Close()
 		var verification *tls.CertificateVerificationError
 		if errors.As(err, &verification) {

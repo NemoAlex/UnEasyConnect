@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	mathrand "math/rand"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"sync/atomic"
 	"time"
+	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
@@ -100,6 +102,8 @@ func (i ServerVersionInfo) TCPTunnelZeroRTT() bool {
 
 type Session struct {
 	reusedLogin     bool
+	spaEnabled      bool
+	spaPins         easyconnect.Fingerprints
 	ctx             context.Context
 	client          *http.Client
 	gatewayLocal    atomic.Pointer[net.TCPAddr]
@@ -182,7 +186,14 @@ func (s *Session) requestWithClient(client *http.Client, req *http.Request) (*ht
 	ctx, cancel := context.WithCancel(req.Context())
 	stop := context.AfterFunc(s.ctx, cancel)
 
+	var peer atomic.Pointer[tls.ConnectionState]
+	if tr, ok := client.Transport.(*http.Transport); ok && tr.DialTLSContext != nil {
+		ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { peer.Store(atrustspa.State(info.Conn)) }})
+	}
 	resp, err := diag.Do(s.ctx, client, req.WithContext(ctx))
+	if resp != nil && resp.TLS == nil {
+		resp.TLS = peer.Load()
+	}
 	if err != nil {
 		stop()
 		cancel()
@@ -605,5 +616,10 @@ func (s *Session) ConfigureTLS(config *tls.Config) {
 		s.client.Transport.(*http.Transport).TLSClientConfig = config.Clone()
 	}
 	s.client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+}
+func (s *Session) EnableSPA(host string, pins easyconnect.Fingerprints) {
+	s.spaEnabled = true
+	s.spaPins = maps.Clone(pins)
+	atrustspa.ConfigureHTTP(s.client.Transport.(*http.Transport), host)
 }
 func (s *Session) Close() { s.client.CloseIdleConnections() }

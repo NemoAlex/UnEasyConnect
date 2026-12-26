@@ -52,6 +52,7 @@ func TestLoginTOTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ name, secret, step string }{
+		{"spa", "", `"nextService":"auth/totp"`},
 		{"manual", "", `"nextService":"auth/totp"`},
 		{"top", "", `"nextService":"auth/token","subtype":"totp","taskId":"t","authId":"a"`},
 		{"listOnly", "", `"nextServiceList":[{"authType":"auth/token","subType":"totp"}]`},
@@ -61,6 +62,11 @@ func TestLoginTOTP(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
+				case "/public/manifest":
+					if tc.name != "spa" {
+						t.Error("unexpected manifest")
+					}
+					fmt.Fprint(w, `{"code":0,"data":{"server":"aTrust"}}`)
 				case "/passport/v1/public/authConfig":
 					fmt.Fprintf(w, `{"code":0,"data":{"pubKey":"%x","pubKeyExp":"65537","authServerInfoList":[{"authType":"auth/psw","loginDomain":"test"}]}}`, key.N)
 				case "/passport/v1/auth/psw":
@@ -109,6 +115,16 @@ func TestLoginTOTP(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer c.Close()
+			if tc.name == "spa" {
+				udp, err := net.ListenPacket("udp", server.Listener.Addr().String())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer udp.Close()
+				if err := c.EnableSPA(udp.LocalAddr().String(), "j7vU-uv2V-GrJu"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err = c.Login(t.Context(), "demo", "password"); err != nil {
 				t.Fatal(err)
 			}
@@ -225,5 +241,69 @@ func TestTunnelFingerprintScope(t *testing.T) {
 	}
 	if portal.VerifyConnection(state) == nil || d.TunnelTLSConfig(addr+"0").VerifyConnection(state) == nil {
 		t.Fatal("node trust leaked to portal or different port")
+	}
+}
+
+type spaRouteRecorder struct {
+	count   int
+	targets []string
+}
+
+func (r *spaRouteRecorder) KnockContext(_ context.Context, target string) error {
+	r.targets = append(r.targets, target)
+	return nil
+}
+
+func (r *spaRouteRecorder) DialContext(_ context.Context, _, target string) (net.Conn, error) {
+	r.count++
+	r.targets = append(r.targets, target)
+	return nil, context.Canceled
+}
+
+func TestSPAScopedToGateway(t *testing.T) {
+	plain, protected := new(spaRouteRecorder), new(spaRouteRecorder)
+	d := transport{Dialer: plain, spa: protected, spaGateway: "vpn.example:443"}
+	for _, addr := range []string{"VPN.example:443", "vpn.example:444", "node.example:443"} {
+		d.DialNodeContext(t.Context(), "tcp", addr, "192.0.2.1:443")
+	}
+	if protected.count != 1 || plain.count != 2 {
+		t.Fatalf("SPA=%d plain=%d", protected.count, plain.count)
+	}
+}
+
+func TestSPARejectOtherGatewayBeforeLogin(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != "GET" || r.URL.Path != "/public/manifest" {
+			t.Error("unexpected authentication request")
+		}
+		fmt.Fprint(w, `{"code":0,"data":{"server":"another product"}}`)
+	}))
+	defer srv.Close()
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	udp, err := net.ListenPacket("udp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	c, err := New(easyconnect.Options{Server: srv.URL, Dialer: &net.Dialer{}, RootCAs: pool, Timeout: time.Second}, "", "00112233445566778899aabbccddeeff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	const code = "AbC1-xyZ2-XpQr"
+	if err = c.EnableSPA("other.example:443", code); err == nil {
+		t.Fatal("allowed unrelated address")
+	}
+	if err = c.EnableSPA(udp.LocalAddr().String(), code); err != nil {
+		t.Fatal(err)
+	}
+	if err = c.Login(t.Context(), "demo", "password"); err == nil || requests.Load() != 1 {
+		t.Fatalf("login proceeded or retried, requests=%d", requests.Load())
+	}
+	if err = c.EnableSPA(udp.LocalAddr().String(), code); err == nil {
+		t.Fatal("changed the credential on an active session")
 	}
 }

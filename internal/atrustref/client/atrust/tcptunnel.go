@@ -6,7 +6,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -18,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
@@ -405,7 +405,7 @@ func (c *tcpTunnelConn) Close() error {
 		// A blocked Write or CloseWrite owns writeMu. Even tls.Conn.Close
 		// can wait for a concurrent TLS close_notify, so abort at the socket.
 		transport := c.tlsConn
-		if conn, ok := transport.(*tls.Conn); ok {
+		if conn, ok := transport.(atrustspa.Conn); ok {
 			transport = conn.NetConn()
 		}
 		if !c.writeMu.TryLock() {

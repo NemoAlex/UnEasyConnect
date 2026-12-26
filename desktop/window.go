@@ -304,13 +304,22 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	if c.external("vpn.protocol") {
 		protocol = yamlRow("VPN 类型")
 	}
-	gatewayGroup := ui.FormSection{
-		Title: "网关与协议",
-		Children: []core.Node{
-			protocol,
-			c.yamlField(cx, "vpn.server", "网关地址", &v.Server, "https://vpn.example.com"),
-		},
+	spaCode := core.NewSignal(cx, "")
+	var address core.Node
+	if v.Protocol == "atrust" && !c.external("vpn.server", "vpn.atrust.spa_code") {
+		in := base.Input{TestID: "网关地址", Label: "网关地址", DefaultValue: v.Server, Placeholder: "https://vpn.example.com",
+			OnChange: func(next string) {
+				c.drafts.switchSPAGateway(v.ATrust, v.Server, next)
+				v.Server = next
+				spaCode.Set(v.ATrust.SPACode)
+				c.changed()
+			},
+		}
+		address = ui.FormRow{Title: "网关地址", Control: inputControl(cx, in, core.Pt(fieldWidth), c.locked, nil)}
+	} else {
+		address = c.yamlField(cx, "vpn.server", "网关地址", &v.Server, "https://vpn.example.com")
 	}
+	gatewayGroup := ui.FormSection{Title: "网关与协议", Children: []core.Node{protocol, address}}
 
 	authGroup := ui.FormSection{Title: "身份认证"}
 	if v.Protocol == "atrust" {
@@ -382,6 +391,26 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		if !c.handoff() {
 			authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.atrust.auth_domain", "认证域", &v.ATrust.AuthDomain, "留空自动获取，多域时登录选择"))
 		}
+		at := v.ATrust
+		spaCode.Set(at.SPACode)
+		enabled := core.NewSignal(cx, at.SPAEnabled)
+		if c.external("vpn.atrust.spa_enabled") {
+			authGroup.Children = append(authGroup.Children, yamlRow("启用 SPA"))
+		} else {
+			authGroup.Children = append(authGroup.Children, ui.FormRow{Title: "启用 SPA", Detail: "使用当前网关地址进行安全激活。", Control: ui.Switch{
+				Label: "启用 SPA", TestID: "启用 SPA", Checked: enabled.Get, Disabled: c.locked,
+				OnChange: func(on bool) { at.SPAEnabled = on; enabled.Set(on); c.changed() },
+			}})
+		}
+		authGroup.Children = append(authGroup.Children, core.Show{When: func() bool { return enabled.Get() || c.external("vpn.atrust.spa_enabled") }, Then: func(cx *core.Scope) core.Node {
+			if c.external("vpn.atrust.spa_code") {
+				return yamlRow("SPA 安全码")
+			}
+			in := base.Input{TestID: "SPA 安全码", Label: "SPA 安全码", Value: spaCode.Get, Masked: true, Placeholder: "留空时在检测或连接时输入",
+				OnChange: func(code string) { at.SPACode = code; spaCode.Set(code); c.changed() },
+			}
+			return ui.FormRow{Title: "SPA 安全码", Control: inputControl(cx, in, core.Pt(fieldWidth), c.locked, nil)}
+		}})
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.atrust.device_id", "设备 ID", &v.ATrust.DeviceID, "留空自动生成并复用"))
 	case "topsec":
 		if v.Topsec == nil {

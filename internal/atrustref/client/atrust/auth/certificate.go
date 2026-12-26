@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"uneasyconnect/internal/atrustspa"
 )
 
 type CertificateLogin struct{ Domain string }
@@ -42,6 +43,9 @@ func (s *Session) authenticateCertificate(domain string, secondary bool) (authSt
 		return authStep{}, errors.New("客户端证书认证需要验证网关身份")
 	}
 	tr.TLSClientConfig.Certificates = []tls.Certificate{*s.certificate}
+	if tr.DialTLSContext != nil {
+		atrustspa.ConfigureHTTP(tr, origin.Hostname())
+	}
 	client := *s.client
 	client.Transport = tr
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
+	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/systemtun"
 )
@@ -30,6 +31,7 @@ type SSHOptions struct {
 
 type Config struct {
 	domainPinned         bool
+	spaAddress, spaCode  string
 	certificateConfirmed bool // At most one certificate approval per manual connection.
 
 	sources          Sources
@@ -304,6 +306,9 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 			return c, errors.New("请配置 vpn.atrust.client_certificate")
 		}
 		c.ATrustDomain = raw.VPN.ATrust.AuthDomain
+		if raw.VPN.ATrust.SPAEnabled {
+			c.spaCode = strings.TrimSpace(raw.VPN.ATrust.SPACode)
+		}
 		if (c.ATrustMethod == "portal" || c.ATrustMethod == "one_key") && c.ATrustDomain != "" {
 			return c, errors.New("官方会话交接沿用官方客户端的认证域，请清空 auth_domain")
 		}
@@ -368,6 +373,15 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	}
 	if c.Outbound != "socks5" && raw.Connection.UseProxy {
 		return c, errors.New("use_proxy conflicts with connection.transport")
+	}
+	if c.Protocol == "atrust" && raw.VPN.ATrust != nil && raw.VPN.ATrust.SPAEnabled {
+		if c.Outbound != "direct" {
+			return c, errors.New("aTrust SPA 需要直连，SSH 和 SOCKS5 上游不支持 UDP")
+		}
+		c.spaAddress = atrustspa.GatewayAuthority(c.Server)
+		if c.spaAddress == "" {
+			return c, errors.New("SPA 需要有效的 HTTPS 网关地址")
+		}
 	}
 	if c.Outbound == "ssh" {
 		c.SSH = raw.Connection.SSH
@@ -589,7 +603,7 @@ func validateConfigNodeValues(n *yaml.Node, hostValues bool) error {
 			v := n.Content[i+1]
 			if v.Kind == yaml.ScalarNode {
 				want := "!!str"
-				if !hostValues && (k.Value == "verify" || k.Value == "use_proxy" || k.Value == "reconnect") {
+				if !hostValues && (k.Value == "verify" || k.Value == "use_proxy" || k.Value == "reconnect" || k.Value == "spa_enabled") {
 					want = "!!bool"
 				}
 				if v.Tag != want {
@@ -663,6 +677,8 @@ type TopsecOptions struct {
 }
 
 type ATrustOptions struct {
+	SPAEnabled         bool              `yaml:"spa_enabled,omitempty"`
+	SPACode            string            `yaml:"spa_code,omitempty"`
 	TunnelFingerprints map[string]string `yaml:"tunnel_fingerprints,omitempty"`
 	CaptchaType        string            `yaml:"captcha_type,omitempty"`
 	Certificate        struct {

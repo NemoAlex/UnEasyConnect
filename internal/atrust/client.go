@@ -27,6 +27,14 @@ import (
 )
 
 type transport struct {
+	spa interface {
+		easyconnect.Dialer
+		KnockContext(context.Context, string) error
+	}
+	spaGateway string
+	spaMu      sync.RWMutex
+	spaRouted  func(netip.Addr) bool
+	spaNodes   map[string]bool // Immutable once published. Route probes read concurrently.
 	easyconnect.Dialer
 	config     *tls.Config
 	tunnelPins map[string]easyconnect.Fingerprints
@@ -60,6 +68,7 @@ type Client struct {
 	PasswordChange  *auth.PasswordChange
 	webApps         []Application
 	sessionMu       sync.Mutex
+	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
 	closed          bool
 	opts            easyconnect.Options
 	method          string
@@ -91,11 +100,19 @@ func New(o easyconnect.Options, domain, device string) (*Client, error) {
 func (c *Client) newSession(ctx context.Context) *auth.Session {
 	s := auth.NewSessionContext(ctx, net.JoinHostPort(c.host, strconv.Itoa(c.port)), nil, c.d.DialContext)
 	s.ConfigureTLS(c.d.config)
+	if c.d.SPAEnabled() {
+		s.EnableSPA(c.host, c.opts.Fingerprints)
+	}
 	return s
 }
 func (c *Client) Probe(ctx context.Context) ([]auth.AuthInfo, error) {
 	s := c.newSession(ctx)
 	defer s.Close()
+	if c.d.SPAEnabled() {
+		if err := s.CheckSPAAccess(ctx); err != nil {
+			return nil, err
+		}
+	}
 	return s.GetAuthInfoList()
 }
 func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
@@ -336,6 +353,11 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		return errors.New("未知的 aTrust 登录方式")
 	}
 	c.session = c.newSession(ctx)
+	if c.d.SPAEnabled() {
+		if err := c.session.CheckSPAAccess(ctx); err != nil {
+			return err
+		}
+	}
 	target := loginTarget{domain: c.domain}
 	var selectedID *string
 	browser := auth.BrowserLogin(AuthType(c.method))
@@ -426,6 +448,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	c.core = ref.NewClient(ref.ClientOptions{LookupNodeIPs: lookup, TLSConfig: c.d.config, UnderlayDialer: c.d, Session: ref.SessionOptions{SID: snapshot.SID, DeviceID: c.device, Username: c.login.Username}})
 	start := time.Now()
 	_, err = c.core.SetupContext(ctx, ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ClientData: data, ResourceData: resource,
+		GatewayPins:             c.opts.Fingerprints,
 		ConfirmNodeCertificates: c.ConfirmTunnelCertificates,
 		OnL3ResourceMiss:        func() { diagnostic.Printf(ctx, "atrust.l3 packet=drop reason=no_resource") },
 	})
@@ -525,6 +548,7 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 	r, err := c.session.Refresh(ctx)
 	// An invalid SID during keepalive is recoverable. A denied login is not.
 	if errors.Is(err, auth.ErrSessionInvalid) {
+		c.spaPlan.stop()
 		return easyconnect.ErrSessionExpired
 	}
 	if err != nil {
@@ -532,6 +556,9 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 	}
 	if c.core != nil {
 		c.core.UpdateSID(r.SID)
+	}
+	if c.d.SPAEnabled() {
+		return c.refreshSPA(ctx)
 	}
 	return nil
 }
@@ -542,6 +569,7 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
+	c.spaPlan.stop()
 	if c.core != nil {
 		c.core.Close()
 	}

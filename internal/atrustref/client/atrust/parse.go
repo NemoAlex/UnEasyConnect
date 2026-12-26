@@ -2,6 +2,7 @@ package atrust
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"slices"
@@ -10,6 +11,7 @@ import (
 
 	"inet.af/netaddr"
 	"uneasyconnect/internal/atrustref/client"
+	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
 	"uneasyconnect/internal/atrustref/log"
 )
@@ -27,14 +29,7 @@ type ClientResource struct {
 						MajorNodeGroup struct {
 							ID string
 						}
-						NodeGroupList []struct {
-							RouteStrategy RouteStrategy
-							AddressInfo   []struct {
-								Address string
-								Type    string
-							}
-							ID string
-						}
+						NodeGroupList []resourceNodeGroup
 					}
 				}
 			}
@@ -66,6 +61,110 @@ type ClientResource struct {
 	}
 }
 
+type resourceNodeGroup struct {
+	ID            string
+	RouteStrategy RouteStrategy
+	AddressInfo   []struct {
+		Address string
+		Type    string
+	}
+}
+
+func (g resourceNodeGroup) lines(server string, routes *netaddr.IPSetBuilder) (NodeGroup, error) {
+	out := NodeGroup{RouteStrategy: g.RouteStrategy.defaults()}
+	var malformed error
+	for _, info := range g.AddressInfo {
+		address := nodeAddress(info.Address, server)
+		// Initial setup has always excluded every advertised IPv4 endpoint
+		// from VPN routes, including line types this client cannot dial.
+		if routes != nil && address != "" {
+			host, _, _ := net.SplitHostPort(address)
+			if ip := net.ParseIP(host); ip.To4() != nil {
+				routes.Remove(netaddr.MustParseIP(ip.String()))
+			}
+		}
+		var lines *[]string
+		switch strings.ToLower(info.Type) {
+		case "wan":
+			lines = &out.WAN
+		case "lan":
+			lines = &out.LAN
+		case "":
+			malformed = errors.New("aTrust 缺少隧道节点类型")
+			continue
+		default:
+			continue
+		}
+		if address == "" {
+			malformed = errors.New("aTrust 隧道节点地址无效")
+			continue
+		}
+		*lines = append(*lines, address)
+	}
+	return out, malformed
+}
+
+// The legacy tunnel parser ignores status fields, including non-numeric
+// values. Only validate them when accepting a new set of SPA destinations.
+func checkSPAStatus(resource []byte) error {
+	var r struct {
+		Code *int
+		Data struct {
+			AppList struct{ Code *int }
+		}
+	}
+	if json.Unmarshal(resource, &r) != nil {
+		return errors.New("aTrust SPA 资源响应状态无效")
+	}
+	// Some controllers omit the nested appList status on success.
+	for _, code := range []*int{r.Code, r.Data.AppList.Code} {
+		if code == nil || *code == 0 {
+			continue
+		}
+		if *code == 10000004 || *code == 75500002 {
+			return auth.ErrSessionInvalid
+		}
+		return errors.New("aTrust 未返回成功的 SPA 隧道节点配置")
+	}
+	if r.Code == nil {
+		return errors.New("aTrust 缺少 SPA 资源响应状态")
+	}
+	return nil
+}
+
+// SPANodeGroups reads a complete replacement snapshot without mutating live
+// routes, application grants or DNS. Only an explicit [] clears all targets.
+func SPANodeGroups(resource []byte, server string) (map[string]NodeGroup, error) {
+	if err := checkSPAStatus(resource); err != nil {
+		return nil, err
+	}
+	var r ClientResource
+	if err := json.Unmarshal(resource, &r); err != nil {
+		return nil, errors.New("aTrust 节点列表响应无效")
+	}
+	list := r.Data.AppList.Data.Config.NodeGroupConf.NodeGroupList
+	if list == nil {
+		return nil, errors.New("aTrust 缺少节点列表")
+	}
+	groups := make(map[string]NodeGroup, len(list))
+	for _, group := range list {
+		if _, duplicate := groups[group.ID]; duplicate || group.ID == "" || group.AddressInfo == nil {
+			return nil, errors.New("aTrust 节点组无效")
+		}
+		lines, err := group.lines(server, nil)
+		if err != nil {
+			return nil, err
+		}
+		// An explicit empty list can revoke lines. Unknown line types alone
+		// cannot express that intent, so keep the entire previous snapshot.
+		if len(group.AddressInfo) != 0 && len(lines.WAN)+len(lines.LAN) == 0 {
+			return nil, errors.New("aTrust SPA 节点组没有可识别的线路类型")
+		}
+		groups[group.ID] = lines
+	}
+	return groups, nil
+}
+
 type resourceApp struct {
 	ID                 string
 	NodeGroupID        string
@@ -92,6 +191,17 @@ func resourceAddrPretend(value any) bool {
 
 func (c *Client) parseResource(resource []byte) error {
 	log.Println("Parsing resource...")
+
+	d, ok := c.underlayDialer.(interface {
+		SPAEnabled() bool
+		ConfigureSPANodes(map[string]NodeGroup) error
+	})
+	spa := ok && d.SPAEnabled()
+	if spa {
+		if err := checkSPAStatus(resource); err != nil {
+			return err
+		}
+	}
 
 	var clientResource ClientResource
 	err := json.Unmarshal(resource, &clientResource)
@@ -273,33 +383,8 @@ func (c *Client) parseResource(resource []byte) error {
 	c.MajorNodeGroup = clientResource.Data.AppList.Data.Config.NodeGroupConf.MajorNodeGroup.ID
 	c.NodeGroups = make(map[string]NodeGroup)
 	for _, nodeGroup := range clientResource.Data.AppList.Data.Config.NodeGroupConf.NodeGroupList {
-		addresses := NodeGroup{RouteStrategy: nodeGroup.RouteStrategy.defaults()}
-		for _, addressInfo := range nodeGroup.AddressInfo {
-			address := nodeAddress(addressInfo.Address, c.serverAddress)
-			if address == "" {
-				log.DebugPrintf("Ignore invalid node address in group %s", nodeGroup.ID)
-				continue
-			}
-			switch strings.ToLower(addressInfo.Type) {
-			case "wan":
-				addresses.WAN = append(addresses.WAN, address)
-			case "lan":
-				addresses.LAN = append(addresses.LAN, address)
-			default:
-				log.DebugPrintf("Ignore node with unsupported type %q: %s", addressInfo.Type, address)
-			}
-
-			// Remove ip from ipSetBuilder to prevent circular routing
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				continue
-			}
-			ip := net.ParseIP(host)
-			if ip != nil && ip.To4() != nil {
-				ipSetBuilder.Remove(netaddr.MustParseIP(ip.String()))
-				log.DebugPrintf("Remove IP from IP set to prevent circular routing: %s", ip)
-			}
-		}
+		// Initial setup can still use other valid lines in a partial group.
+		addresses, _ := nodeGroup.lines(c.serverAddress, &ipSetBuilder)
 		c.NodeGroups[nodeGroup.ID] = addresses
 		log.DebugPrintf(
 			"Node Group ID: %s, WAN Addresses: %v, LAN Addresses: %v",
@@ -307,6 +392,12 @@ func (c *Client) parseResource(resource []byte) error {
 			addresses.WAN,
 			addresses.LAN,
 		)
+	}
+
+	if spa {
+		if err := d.ConfigureSPANodes(c.NodeGroups); err != nil {
+			return err
+		}
 	}
 
 	c.ipSet, _ = ipSetBuilder.IPSet()

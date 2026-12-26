@@ -15,7 +15,7 @@ func (c *controller) probeGateway() {
 	}
 	path, revision := c.path, c.editorRevision
 	externalPin := c.external("connection.tls.fingerprint")
-	probe, err := c.file.PrepareSourceProbe(path, c.manager.ConfirmSource)
+	probe, err := c.file.PrepareGatewayProbe(path, c.manager.ConfirmSource, c)
 	if err != nil {
 		c.notice.Set(err.Error())
 		return

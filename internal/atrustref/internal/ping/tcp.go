@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"sync"
 	"time"
+	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/log"
@@ -191,19 +192,20 @@ func (tcping *TCPing) ping(parent context.Context) (time.Duration, net.Addr, err
 			return err
 		}
 	}
-	tlsConn := tls.Client(conn, cfg)
+
 	stopClose := context.AfterFunc(ctx, func() {
 		_ = conn.Close()
 	})
 	defer stopClose()
-	defer tlsConn.Close()
-	if err := tlsConn.HandshakeContext(ctx); err != nil {
+	tlsConn, err := atrustspa.Handshake(ctx, conn, cfg)
+	if err != nil {
 		var failure *tls.CertificateVerificationError
 		if errors.As(err, &failure) {
 			tcping.VerificationError = err
 		}
 		return 0, remoteAddr, contextError(ctx, err)
 	}
+	defer tlsConn.Close()
 	return time.Since(startedAt), remoteAddr, nil
 }
 

@@ -28,6 +28,7 @@ func TestChallengeWindow(t *testing.T) {
 		t.Skip("uses in-process controller")
 	}
 	for _, tc := range []struct{ kind, label, want string }{
+		{"spa", "SPA 安全码", "example-code"}, {"spa", "SPA 安全码", ""},
 		{"device-apply", "申请添加可信设备", "office-computer"},
 		{"device-apply", "申请添加可信设备", ""},
 		{"cas", "CAS 登录", "https://gateway.example/callback"}, {"oauth2", "HTTPS OAuth2 登录", "https://gateway.example/callback"}, {"captcha", "图形验证码", "Ab12"}, {"captcha", "图形验证码", "refresh"}, {"click-captcha", "点选验证码", "refresh"}, {"sms", "短信验证码", "123456"}, {"totp", "动态口令", "654321"}, {"custom-token", "自定义令牌码", "654321"}, {"bind-totp", "绑定动态口令", "123456"}, {"totp", "动态口令", "/rebind"}, {"radius", "RADIUS 口令", "abc123"}, {"domain", "选择认证域", "2"}, {"secondary", "选择二次认证方式", "2"}, {"device", "解绑可信设备", "2,1"}, {"device", "解绑可信设备", ""}, {"sms", "短信验证码", ""},
@@ -70,6 +71,10 @@ func TestChallengeWindow(t *testing.T) {
 			app.WaitUntil(time.Second, func() bool { return c.sessions["demo"].state == "等待验证" })
 			win := app.Surface("title:" + tc.label + " · demo")
 			switch tc.kind {
+			case "spa":
+				if !win.Find("id:" + tc.label).Input.Masked {
+					t.Fatal("unmasked SPA input")
+				}
 			case "sms", "radius":
 				field := win.Find("id:" + tc.label).Input
 				if !field.Masked || field.AutoComplete != core.AutoCompleteOneTimeCode {

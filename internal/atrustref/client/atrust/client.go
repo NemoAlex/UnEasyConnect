@@ -22,6 +22,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
 	"uneasyconnect/internal/atrustref/log"
+	"uneasyconnect/internal/easyconnect"
 )
 
 type SessionOptions struct {
@@ -45,6 +46,7 @@ type SetupOptions struct {
 	OnL3ResourceMiss         func()
 	ServerAddress            string
 	ServerPort               int
+	GatewayPins              easyconnect.Fingerprints
 	LoginMethod              auth.LoginMethod
 	TOTPSecret               string
 	ClientData               []byte
@@ -281,14 +283,17 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	}
 
 	var authServerHost string
-	if options.ServerPort == 443 {
+	if options.ServerPort == 443 && !strings.Contains(options.ServerAddress, ":") {
 		authServerHost = options.ServerAddress
 	} else {
-		authServerHost = fmt.Sprintf("%s:%d", options.ServerAddress, options.ServerPort)
+		authServerHost = net.JoinHostPort(options.ServerAddress, fmt.Sprint(options.ServerPort))
 	}
 	sess := auth.NewSessionContext(setupCtx, authServerHost, c.tlsKeyLogWriter, c.underlayDialer.DialContext)
 	defer sess.Close()
 	sess.ConfigureTLS(c.TLSConfig)
+	if d, ok := c.underlayDialer.(interface{ SPAEnabled() bool }); ok && d.SPAEnabled() {
+		sess.EnableSPA(options.ServerAddress, options.GatewayPins)
+	}
 	serverVersionInfo, manifestErr := sess.ServerVersionInfo()
 	serverVersionInfo, err := resolveServerVersionInfo(clientAuthData.ServerVersionInfo, serverVersionInfo, manifestErr)
 	if err != nil {

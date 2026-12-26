@@ -199,5 +199,10 @@ func (c *Client) EnableTUN(ctx context.Context, t *easyconnect.Tunnel, p systemt
 		return err
 	}
 	t.PacketConn = conn
+	if c.d != nil && c.d.SPAEnabled() {
+		c.d.spaMu.Lock()
+		c.d.spaRouted = p.Contains
+		c.d.spaMu.Unlock()
+	}
 	return nil
 }

@@ -72,7 +72,16 @@ func (f *ProfileFile) Save(path string) error {
 	if ext := strings.ToLower(filepath.Ext(path)); ext != ".yaml" && ext != ".yml" {
 		return errors.New("配置文件名须以 .yaml 或 .yml 结尾")
 	}
-	data, err := marshalSources(f.Profile, f.Sources)
+	edited := f.Profile
+	// Drop only a literal code on explicit save. An external switch is
+	// unresolved in the editor. Preserve its value and all source bindings.
+	// Copy the nested options so a failed save leaves the draft intact.
+	if at := edited.VPN.ATrust; at != nil && !at.SPAEnabled && at.SPACode != "" && !f.Sources["vpn.atrust.spa_enabled"].present() {
+		clean := *at
+		clean.SPACode = ""
+		edited.VPN.ATrust = &clean
+	}
+	data, err := marshalSources(edited, f.Sources)
 	if err != nil {
 		return err
 	}

@@ -45,6 +45,7 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 
 | 功能 | 客户端支持情况 | 使用说明 |
 |---|---|---|
+| SPA 安全码 | 🧪 实验性 | 在[配置](CONFIGURATION.md#atrust)中开启 SPA，支持直连网关、多节点周期敲门和应用列表中的节点更新。可复用安全码可预填或临时输入。暂不支持一次性激活码换发和独立的加密 SPA 策略 |
 | 账号密码登录 | ✅ 支持 | 自动获取[认证域](CONFIGURATION.md#atrust)，有多个时可选择并记住，桌面版可在连接概览中切换。网关要求改密时，可按提示同时修改账号名 |
 | 手机号短信登录 | ✅ 支持 | 需网关提供短信登录入口。用户名填手机号，密码留空，每次连接手动输入验证码 |
 | 字符图片验证码 | 🧪 实验性 | 默认按图片比例预选验证方式，可在弹窗或[命令行](CONFIGURATION.md#atrust)切换 |
@@ -94,4 +95,4 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 
 ## 许可与致谢
 
-项目采用 [AGPL v3](LICENSE)。协议实现参考 [zju-connect](https://github.com/Mythologyli/zju-connect) 和 [EasierConnect](https://github.com/lyc8503/EasierConnect)。aTrust 适配保留了[上游许可证](internal/atrustref/LICENSE)。桌面版使用 [NSGo](https://github.com/nsgo-dev/nsgo)。
+项目采用 [AGPL v3](LICENSE)。协议实现参考 [zju-connect](https://github.com/Mythologyli/zju-connect) 和 [EasierConnect](https://github.com/lyc8503/EasierConnect)。aTrust 适配保留了[上游许可证](internal/atrustref/LICENSE)。SPA 接入适配自 [Nelan](https://github.com/Voemp/nelan/tree/a5268e8d07d4d192ea4e4b5b549fa407498089f3/internal/vpn)（AGPL-3.0）。桌面版使用 [NSGo](https://github.com/nsgo-dev/nsgo)。

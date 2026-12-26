@@ -143,6 +143,9 @@ func connect(ctx context.Context, cfg Config, path string, out io.Writer, observ
 	} else {
 		diag.Printf(ctx, "config mode=%s outbound=%s verify=%t pinned=%t custom_ca=%t client_cert=%t reconnect=%t timeout=%s", cfg.Mode, cfg.Outbound, !cfg.Insecure, len(cfg.fingerprints) > 0, cfg.CA != "", cfg.ClientCert != "", cfg.Reconnect, cfg.Timeout)
 	}
+	if err := cfg.prepareSPA(ctx, nil); err != nil {
+		return err
+	}
 	attempt := 0
 	return superviseSessions(ctx, cfg.ATrustMethod == "" && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
 		func(ctx context.Context, reconnecting bool, ready func()) (result error) {
@@ -224,6 +227,9 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 	opts.ChallengeHandler = cfg.challenge
 	defer cfg.closeCaptchaWeb(false)
 	if reconnecting {
+		if err := cfg.refreshSPA(ctx); err != nil {
+			return &stopReconnectError{err}
+		}
 		opts.NonInteractive = true
 		opts.ChallengeHandler = func(context.Context, easyconnect.Challenge) (string, error) {
 			return "", errors.New("automatic reconnect requires additional authentication; reconnect manually")
@@ -286,6 +292,9 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		cfg.ATrustDeviceID = id
 		var ac *atrust.Client
 		ac, err = atrust.New(opts, cfg.ATrustDomain, id)
+		if err == nil && cfg.spaAddress != "" {
+			err = ac.EnableSPA(cfg.spaAddress, cfg.spaCode)
+		}
 		if err == nil {
 			ac.SetTunnelFingerprints(cfg.tunnelPins)
 			if !reconnecting && cfg.Mode != "check" && !cfg.certificateConfirmed {
@@ -415,6 +424,10 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 			select {
 			case <-ctx.Done():
 				return nil
+			case <-keepalive.spaTicks:
+				if err := keepalive.checkSPA(ctx, io.Discard); err != nil {
+					return err
+				}
 			case <-keepalive.ticks:
 				if err := keepalive.check(ctx, io.Discard); err != nil {
 					return err
@@ -593,6 +606,10 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 				return err
 			case err := <-result:
 				return err
+			case <-keepalive.spaTicks:
+				if err := keepalive.checkSPA(ctx, out); err != nil {
+					return fmt.Errorf("VPN keepalive: %w", err)
+				}
 			case <-keepalive.ticks:
 				if err := keepalive.check(ctx, out); err != nil {
 					return fmt.Errorf("VPN keepalive: %w", err)

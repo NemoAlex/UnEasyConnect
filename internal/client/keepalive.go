@@ -11,9 +11,11 @@ import (
 )
 
 type keepaliveTimer struct {
-	ticks   <-chan time.Time
-	cancel  func()
-	request func(context.Context) error
+	ticks    <-chan time.Time
+	cancel   func()
+	request  func(context.Context) error
+	spa      *atrust.Client
+	spaTicks <-chan time.Time
 }
 
 // Only protocols with a periodic check need a session-loop timer.
@@ -23,12 +25,17 @@ func newKeepaliveTimer(c vpnClient) keepaliveTimer {
 	if !ok {
 		return keepaliveTimer{} // nil ticks disable the select case.
 	}
-	if _, ok := c.(*atrust.Client); ok && macSessionState != nil {
-		ticks, stop := resumeTicks(macSessionState)
-		return keepaliveTimer{ticks: ticks, cancel: stop, request: periodic.KeepAlive}
+	k := keepaliveTimer{request: periodic.KeepAlive}
+	if ac, ok := c.(*atrust.Client); ok {
+		k.spa, k.spaTicks = ac, ac.SPATicks()
+		if macSessionState != nil {
+			k.ticks, k.cancel = resumeTicks(macSessionState)
+			return k
+		}
 	}
 	t := time.NewTicker(time.Minute)
-	return keepaliveTimer{ticks: t.C, cancel: t.Stop, request: periodic.KeepAlive}
+	k.ticks, k.cancel = t.C, t.Stop
+	return k
 }
 
 func (k *keepaliveTimer) stop() {
@@ -38,12 +45,30 @@ func (k *keepaliveTimer) stop() {
 	*k = keepaliveTimer{}
 }
 
+// When both timers fire together, process revocations and line changes
+// before sending UDP. KnockSPA discards a tick if the schedule changed.
+func (k *keepaliveTimer) checkSPA(ctx context.Context, out io.Writer) error {
+	tick := k.spaTicks
+	select {
+	case <-k.ticks:
+		if err := k.check(ctx, out); err != nil {
+			return err
+		}
+	default:
+	}
+	k.spa.KnockSPA(ctx, tick)
+	return nil
+}
+
 func (k *keepaliveTimer) check(ctx context.Context, out io.Writer) error {
 	start := time.Now()
 	err := k.request(ctx)
 	elapsed := time.Since(start).Milliseconds()
 	diag.Printf(ctx, "keepalive elapsed_ms=%d result=%s", elapsed, diag.Result(err))
 	if err == nil {
+		if k.spa != nil {
+			k.spaTicks = k.spa.SPATicks()
+		}
 		fmt.Fprintln(out, "VPN session keepalive succeeded")
 	}
 	return err

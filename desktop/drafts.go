@@ -4,12 +4,14 @@ import (
 	"maps"
 	"strings"
 
+	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/client"
 )
 
 // Only the active protocol and login method are part of the saved profile.
 type gatewayDrafts struct {
 	protocols map[string]client.ProfileFile
+	spaCodes  map[string]string
 	methods   map[string]loginDraft
 	web       bool
 }
@@ -38,6 +40,32 @@ func (c *controller) restoreSources(refs client.Sources) {
 		c.file.Sources = client.Sources{}
 	}
 	maps.Copy(c.file.Sources, refs)
+}
+
+// Scope literal security codes to the gateway within this editor draft. An
+// incomplete URL while typing must not overwrite a previously entered code.
+func (d *gatewayDrafts) switchSPAGateway(v *client.ATrustOptions, oldURL, newURL string) {
+	if v == nil {
+		return
+	}
+	old, next := atrustspa.GatewayAuthority(oldURL), atrustspa.GatewayAuthority(newURL)
+	if old == next {
+		return
+	}
+	if old != "" {
+		if v.SPACode != "" {
+			if d.spaCodes == nil {
+				d.spaCodes = make(map[string]string)
+			}
+			d.spaCodes[old] = v.SPACode
+		} else {
+			delete(d.spaCodes, old)
+		}
+	} else if v.SPACode != "" {
+		// The user entered a new code before finishing the gateway address.
+		return
+	}
+	v.SPACode = d.spaCodes[next]
 }
 
 func (c *controller) switchProtocol(next string) {
@@ -84,6 +112,9 @@ func (c *controller) switchProtocol(next string) {
 	}
 	if next == "topsec" && c.file.Network.Mode == "unified_socks" {
 		c.file.Network.Mode = "socks"
+	}
+	if next == "atrust" {
+		d.switchSPAGateway(dst.VPN.ATrust, dst.VPN.Server, v.Server)
 	}
 	dst.VPN.Server = v.Server
 	*v = dst.VPN

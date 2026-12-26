@@ -436,6 +436,7 @@ func (c *controller) save() bool {
 			return false
 		}
 		c.dirty = false
+		c.drafts.spaCodes = nil
 		c.editorRevision++
 		// Save rebuilds nested profile values. Bind controls to the saved copy.
 		c.redraw()

@@ -57,6 +57,15 @@ func (s RouteStrategy) defaults() RouteStrategy {
 	return s
 }
 
+// SPAProxyAddress shares the tunnel port default. Controller placeholders
+// are specific to application lines, not independent proxy addresses.
+func SPAProxyAddress(raw string) string {
+	if strings.ContainsAny(raw, "{}") {
+		return ""
+	}
+	return nodeAddress(raw, "")
+}
+
 func nodeAddress(raw, server string) string {
 	a := strings.TrimSpace(raw)
 	host, port, err := net.SplitHostPort(a)
@@ -188,7 +197,7 @@ func (c *Client) measureLine(ctx context.Context, l nodeLine, samples int) (time
 	host, port, _ := net.SplitHostPort(l.target)
 	n, _ := strconv.Atoi(port)
 	probe := ping.NewTCPing()
-	probe.SetDialContext(c.underlayDialer.DialContext)
+	probe.SetDialContext(c.nodeDialer(l))
 	probe.SetKeyLogWriter(c.tlsKeyLogWriter)
 	probe.TLSConfig = c.lineTLSConfig(l)
 	probe.SetTarget(&ping.Target{Protocol: ping.TCP, Host: host, Port: n, Counter: samples, Interval: 250 * time.Millisecond, Timeout: 2 * time.Second})

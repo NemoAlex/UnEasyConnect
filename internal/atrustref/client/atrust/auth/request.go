@@ -21,9 +21,12 @@ import (
 )
 
 func (s *Session) ServerVersionInfo() ([]byte, error) {
+	return s.serverVersionInfo(s.ctx)
+}
+func (s *Session) serverVersionInfo(ctx context.Context) ([]byte, error) {
 	log.Println("Perform GET /public/manifest")
 
-	req, err := http.NewRequest(http.MethodGet, s.baseURL+"/public/manifest", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.baseURL+"/public/manifest", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -44,9 +47,11 @@ func (s *Session) ServerVersionInfo() ([]byte, error) {
 	if _, err := ParseServerVersionInfo(body); err != nil {
 		return nil, err
 	}
-	log.DebugPrintf("Received server manifest: %s", string(body))
+	log.DebugPrintf("Received server manifest (%d bytes)", len(body))
 	return body, nil
 }
+
+const authConfigPath = "/passport/v1/public/authConfig"
 
 func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
 	return s.authConfigContext(context.Background(), mod, needTicket, false)
@@ -65,7 +70,7 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 		params.Set("needTicket", "0")
 	}
 
-	u := s.baseURL + "/passport/v1/public/authConfig"
+	u := s.baseURL + authConfigPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u+"?"+params.Encode(), nil)
 	if err != nil {
 		return 0, nil, err
@@ -106,10 +111,8 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 			Security           struct {
 				CSRF string `json:"csrfToken"`
 			} `json:"security"`
-			PubKey         string             `json:"pubKey"`
-			PubKeyExp      string             `json:"pubKeyExp"`
-			AntiReplayRand string             `json:"antiReplayRand"`
-			AntiMITM       antiMITMAttackData `json:"antiMITMAttackData"`
+			AntiReplayRand string `json:"antiReplayRand"`
+			gatewayPolicyFields
 		} `json:"data"`
 	}
 	err = json.Unmarshal(body, &re)
@@ -130,6 +133,10 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	}
 	if refresh && *re.Data.IsLogin != 1 {
 		return 0, nil, ErrSessionInvalid
+	}
+	if s.spaEnabled && re.Code != nil && len(re.Data.UDPSPA) != 0 {
+		leaf, origin := s.spaResponsePeer(resp, http.MethodGet, authConfigPath)
+		s.inspectSPAPolicy("authConfig", refresh, leaf, origin, re.Data.gatewayPolicyFields)
 	}
 	responseCSRFToken := re.Data.CSRF
 	if responseCSRFToken == "" {
@@ -699,23 +706,33 @@ func (s *Session) onlineInfo() (string, error) {
 	return r.Data.Username, nil
 }
 
-func (s *Session) ClientResource() ([]byte, error) {
-	log.Println("Perform POST /controller/v1/user/clientResource")
+const clientResourcePath = "/controller/v1/user/clientResource"
 
-	u := s.baseURL + "/controller/v1/user/clientResource"
-	payload := map[string]interface{}{
-		"resourceType": map[string]interface{}{
-			"sdpPolicy":       struct{}{},
-			"appList":         struct{}{},
-			"favoriteAppList": struct{}{},
-			"featureCenter":   struct{}{},
-			"uemSpace": map[string]interface{}{
-				"params": map[string]string{"action": "login"},
-			},
-		},
+func (s *Session) ClientResource() ([]byte, error) {
+	return s.clientResource(s.ctx, map[string]any{
+		"sdpPolicy": struct{}{}, "appList": struct{}{}, "favoriteAppList": struct{}{},
+		"featureCenter": struct{}{},
+		"uemSpace":      map[string]any{"params": map[string]string{"action": "login"}},
+	}, false)
+}
+
+// RefreshAppList only requests the authenticated resource snapshot. In
+// particular, never repeat the login action or request a credential exchange.
+func (s *Session) RefreshAppList(ctx context.Context) ([]byte, error) {
+	return s.clientResource(ctx, map[string]any{"appList": struct{}{}}, true)
+}
+
+func (s *Session) clientResource(ctx context.Context, modules map[string]any, refresh bool) ([]byte, error) {
+	log.Println("Perform POST /controller/v1/user/clientResource")
+	u := s.baseURL + clientResourcePath
+	bdy, err := json.Marshal(map[string]any{"resourceType": modules})
+	if err != nil {
+		return nil, err
 	}
-	bdy, _ := json.Marshal(payload)
-	req, _ := http.NewRequest("POST", u+"?"+WithSharedParams(nil).Encode(), bytes.NewReader(bdy))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u+"?"+WithSharedParams(nil).Encode(), bytes.NewReader(bdy))
+	if err != nil {
+		return nil, err
+	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Content-Type", "application/json;charset=utf-8")
 	req.Header.Set("x-csrf-token", s.csrfToken)
@@ -734,7 +751,26 @@ func (s *Session) ClientResource() ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, &easyconnect.HTTPStatusError{Status: resp.StatusCode}
 	}
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || !s.spaEnabled {
+		return body, err
+	}
+	peer, origin := s.spaResponsePeer(resp, http.MethodPost, clientResourcePath)
+	if peer == nil {
+		// Only the initial, explicitly insecure gateway-only mode is
+		// allowed here. ConfigureSPANodes limits it to the original address.
+		cfg := s.client.Transport.(*http.Transport).TLSClientConfig
+		if refresh || origin != "unverified" || cfg == nil || !cfg.InsecureSkipVerify || cfg.VerifyConnection != nil {
+			return nil, fmt.Errorf("aTrust SPA resource response: %s", origin)
+		}
+	}
+	if bytes.Contains(body, []byte(`"udpSpa"`)) {
+		s.inspectResourceSPA(body, refresh, peer, origin)
+	}
+	if bytes.Contains(body, []byte(`"spaSeed"`)) {
+		diag.Printf(s.ctx, "atrust.spa resource_seed=%s exchange=unsupported", spaResourceSeedStatus(body))
+	}
+	return body, nil
 }
 
 func (s *Session) checkCode() ([]byte, error) {

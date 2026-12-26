@@ -323,6 +323,9 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 		if p.Network.Mode == "unified_socks" && k == "network.socks_listen" || p.Network.Mode != "" && p.Network.Mode != "unified_socks" && k == "network.unified_id" {
 			continue
 		}
+		if k == spaCodeKey {
+			continue
+		}
 		if diagnostic == "probe" && (isCredential(k) || strings.HasPrefix(k, "network.") || strings.HasSuffix(k, ".device_id") || strings.HasPrefix(k, "vpn.easyconnect.hid.")) {
 			continue
 		}
@@ -343,6 +346,18 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 		if err = setSourceValue(p, key, value); err != nil {
 			return fmt.Errorf("%s 的来源返回了错误的类型", key)
 		}
+	}
+	// Resolve the switch before requesting access to a secret, including for probes.
+	if src, ok := refs[spaCodeKey]; ok && p.VPN.Protocol == "atrust" && p.VPN.ATrust != nil && p.VPN.ATrust.SPAEnabled {
+		if err := (Sources{spaCodeKey: src}).authorize(ctx, path, confirm); err != nil {
+			return err
+		}
+		value, err := src.read(ctx, path, spaCodeKey)
+		if err != nil {
+			return err
+		}
+		resolved[spaCodeKey] = value
+		p.VPN.ATrust.SPACode = value
 	}
 	return nil
 }
@@ -472,7 +487,7 @@ func (e *sourceError) Error() string { return e.message }
 func (e *sourceError) Unwrap() error { return e.cause }
 
 func (c *Config) maskSourceError(err error) error {
-	if err == nil || len(c.sources) == 0 {
+	if err == nil || len(c.sources) == 0 && c.spaCode == "" {
 		return err
 	}
 	msg := err.Error()
@@ -489,6 +504,7 @@ func (c *Config) maskSourceError(err error) error {
 			}
 		}
 	}
+	mask(c.spaCode)
 	if c.sources["vpn.password"].present() {
 		mask(c.Password)
 	}

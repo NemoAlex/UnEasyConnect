@@ -58,7 +58,7 @@ func (c *controller) PromptChallenge(ctx context.Context, path string, ch easyco
 }
 
 func (c *controller) promptChallenge(ctx context.Context, path string, ch easyconnect.Challenge, page *browserlogin.Page) (string, error) {
-	label := map[string]string{"one_key": "一键登录", "portal": "浏览器会话交接", "alert": "网关策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
+	label := map[string]string{"spa": "SPA 安全码", "spa-probe": "SPA 安全码", "one_key": "一键登录", "portal": "浏览器会话交接", "alert": "网关策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
 	if ch.Kind == "domain" && ch.Message != "" {
 		label = "选择登录入口"
 	}
@@ -104,13 +104,17 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 	var action error
 	c.app.Post(func() {
 		s := c.sessions[path]
-		if s == nil || ctx.Err() != nil || c.quitting {
+		probe := ch.Kind == "spa-probe"
+		if (!probe && s == nil) || ctx.Err() != nil || c.quitting {
 			result <- ""
 			return
 		}
-		previous := s.state
-		s.state = "等待验证"
-		c.updateStatus()
+		previous := ""
+		if !probe {
+			previous = s.state
+			s.state = "等待验证"
+			c.updateStatus()
+		}
 		var win *core.Window
 		opts := desktop.WindowOptions{Title: label + " · " + c.name(path), Width: 440, Height: 300, Constraints: desktop.WindowConstraints{MinWidth: 380, MinHeight: 300}}
 		if ch.Kind == "radius" || ch.Kind == "totp" || ch.Kind == "custom-token" {
@@ -155,7 +159,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			stop := context.AfterFunc(ctx, func() { cx.Post(func() { win.Close() }) })
 			cx.Cleanup(func() {
 				stop()
-				if c.sessions[path] == s && s.state == "等待验证" {
+				if !probe && c.sessions[path] == s && s.state == "等待验证" {
 					if answer == "" && action == nil {
 						c.log(path, "已取消"+label)
 						c.stop(path)
@@ -226,6 +230,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				body.Children = append(body.Children, text("短信接收号码 "+ch.Recipient, "text-sm"))
 			}
 			field := label
+			if probe || ch.Kind == "spa" {
+				body.Children = append(body.Children, text("接入 "+ch.Message+"，安全码仅本次使用。", "text-sm"))
+			}
 			if ch.Kind == "qrcode" {
 				hint := core.NewSignal(cx, "请用手机扫码并确认登录，确认后将自动继续。")
 				go func() {

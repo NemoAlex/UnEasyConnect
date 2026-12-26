@@ -105,6 +105,24 @@ func (c *Client) initRoutes(ctx context.Context) error {
 // exclusions must not depend on a second, potentially different DNS answer.
 func (c *Client) NodeTargets() []string { return slices.Clone(c.nodeTargets) }
 
+// UpdateSPALines only changes the candidate addresses of existing groups.
+// Resource grants, the major group, routing policy and TLS pins stay intact.
+// The monitor tests a replacement before making it the active line.
+func (c *Client) UpdateSPALines(groups map[string]NodeGroup) {
+	for id, route := range c.routes {
+		next := groups[id]
+		route.mu.Lock()
+		changed := !slices.Equal(route.group.WAN, next.WAN) || !slices.Equal(route.group.LAN, next.LAN)
+		if changed {
+			route.group.WAN, route.group.LAN = next.WAN, next.LAN
+		}
+		route.mu.Unlock()
+		if changed {
+			route.requestCheck()
+		}
+	}
+}
+
 func (c *Client) chooseLine(ctx context.Context, ranked []measuredLine, skip map[nodeLine]bool) (nodeLine, error) {
 	var failure error
 	var certErrs []error
@@ -246,8 +264,10 @@ func (c *Client) refreshRoute(ctx context.Context, r *nodeRoute) {
 		return
 	}
 	defer func() { <-r.gate }()
-	current := r.active()
-	ranked, _ := c.rankLines(ctx, r.group, 1)
+	r.mu.Lock()
+	current, group := r.current, r.group
+	r.mu.Unlock()
+	ranked, _ := c.rankLines(ctx, group, 1)
 	if ctx.Err() != nil {
 		return
 	}

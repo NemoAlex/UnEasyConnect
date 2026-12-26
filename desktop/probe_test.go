@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/sha256"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,10 +19,18 @@ import (
 )
 
 func TestProbeUnsavedProfile(t *testing.T) {
+	t.Run("normal", func(t *testing.T) { probeUnsaved(t, false) })
+	t.Run("SPA", func(t *testing.T) { probeUnsaved(t, true) })
+}
+func probeUnsaved(t *testing.T, spa bool) {
 	if nsgotest.Target() != "" {
 		t.Skip("in-process editor")
 	}
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if spa && r.URL.Path == "/public/manifest" {
+			fmt.Fprint(w, `{"code":0,"data":{"server":"aTrust"}}`)
+			return
+		}
 		if r.Method != "GET" || r.URL.Path != "/passport/v1/public/authConfig" {
 			t.Error("unexpected request")
 		}
@@ -36,10 +45,30 @@ func TestProbeUnsavedProfile(t *testing.T) {
 	w.Press("确定")
 	w.Press("aTrust")
 	w.Type("id:网关地址", srv.URL)
+	if spa {
+		udp, err := net.ListenPacket("udp", srv.Listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		if w.Exists("id:SPA 安全码") {
+			t.Fatal("SPA visible when disabled")
+		}
+		w.Press("id:启用 SPA")
+		if !w.Find("id:SPA 安全码").Input.Masked {
+			t.Fatal("unmasked saved SPA field")
+		}
+	}
 	w.Press("高级设置")
 	w.Press("id:忽略网关证书错误")
 	w.Press("检测网关")
 	result := app.Surface("title:网关检测 · office")
+	if spa {
+		app.WaitUntil(time.Second, func() bool { return len(app.Surfaces()) >= 3 })
+		prompt := app.Surface("title:SPA 安全码 · office")
+		prompt.Type("id:SPA 安全码", "j7vU-uv2V-GrJu")
+		prompt.Press("验证")
+	}
 	result.WaitForGone("text:正在读取网关登录信息…", 3*time.Second)
 	if !strings.Contains(result.Dump(), "手机号短信") {
 		t.Fatal(result.Dump())
@@ -142,5 +171,47 @@ func TestProbeGatewayCertificate(t *testing.T) {
 				t.Fatal("explicit save did not preserve the profile", err)
 			}
 		})
+	}
+}
+
+func TestSPACodeFollowsGatewayInDraft(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process editor")
+	}
+	dir := t.TempDir()
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := app.Surface("title:UnEasyConnect")
+	w.Press("id:添加配置")
+	w.Type("id:配置名称", "office")
+	w.Press("确定")
+	w.Press("aTrust")
+	w.Type("id:网关地址", "https://vpn.example")
+	w.Press("id:启用 SPA")
+	w.Type("id:用户名", "demo")
+	w.Type("id:密码", "password")
+	w.Type("id:SPA 安全码", "AbC1-xyZ2-XpQr")
+	w.Type("id:网关地址", ":8443")
+	if w.Find("id:SPA 安全码").Text != "" {
+		t.Fatal("previous code visible on a different port")
+	}
+	w.Type("id:SPA 安全码", "AbC1-xyZ2-XpQs")
+	w.Clear("id:网关地址")
+	w.Type("id:网关地址", "https://VPN.example:443/")
+	w.Press("保存配置")
+	w.Find("text:配置已保存")
+	b, err := os.ReadFile(filepath.Join(dir, "office.yaml"))
+	if err != nil || !strings.Contains(string(b), "AbC1-xyZ2-XpQr") || strings.Contains(string(b), "AbC1-xyZ2-XpQs") {
+		t.Fatal("wrong credential saved")
+	}
+	w.Press("id:启用 SPA")
+	w.Press("保存配置")
+	w.Find("text:配置已保存")
+	b, err = os.ReadFile(filepath.Join(dir, "office.yaml"))
+	if err != nil || strings.Contains(string(b), "spa_code") || strings.Contains(string(b), "spa_enabled") || strings.Contains(string(b), "AbC1-") {
+		t.Fatal("disabled SPA retained a literal security code or changed the legacy YAML schema", err)
+	}
+	w.Press("id:启用 SPA")
+	if w.Find("id:SPA 安全码").Text != "" {
+		t.Fatal("saved security code reappeared after disabling SPA")
 	}
 }
