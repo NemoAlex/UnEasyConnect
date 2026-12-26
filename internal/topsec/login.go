@@ -3,6 +3,8 @@ package topsec
 import (
 	"context"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 
+	"gitee.com/Trisia/gotlcp/tlcp"
+	"github.com/emmansun/gmsm/sm2"
 	diag "uneasyconnect/internal/diagnostic"
 )
 
@@ -138,11 +142,14 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	if c.attempted {
 		return errors.New("TopSAP client already used for login; automatic credential retries are disabled")
 	}
-	if c.method == "sms" && (c.opts.NonInteractive || c.opts.ChallengeHandler == nil) {
+	if c.method != "" && c.method != "cert" && c.method != "twofactor" && (c.opts.NonInteractive || c.opts.ChallengeHandler == nil) {
 		return errors.New("TopSAP 当前登录方式需要桌面版或交互式终端，请手动连接")
 	}
 	if c.method == "" && (user == "" || password == "" || strings.ContainsAny(user+password, "\x00\r\n")) {
 		return errors.New("invalid TopSAP credentials")
+	}
+	if c.method == "twofactor" && (password == "" || strings.ContainsAny(user+password, "\x00\r\n")) {
+		return errors.New("TopSAP 证书加密码登录需要有效密码")
 	}
 	if c.method == "sms" && !validSMSValue(user) {
 		return errors.New("TopSAP 需要有效的用户名或手机号")
@@ -165,6 +172,8 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	switch c.method {
 	case "sms":
 		return c.loginSMS(ctx, user, answer)
+	case "cert", "twofactor":
+		return c.loginCertificate(ctx, user, password)
 	}
 	form := passwordForm(user, password)
 	if answer != "" {
@@ -240,10 +249,30 @@ func (c *Client) prepareAuth(ctx context.Context, caPEM []byte) error {
 		return err
 	}
 	c.authHTTP = c.http
+	if c.method == "cert" || c.method == "twofactor" {
+		if err := c.loadCertificate(ctx); err != nil {
+			return err
+		}
+		if p.AuthProtocol == "0" {
+			// Present the selected TLS identity only for this authentication
+			// endpoint. Probing and the data tunnel keep the original transport.
+			tr := c.http.Transport.(*http.Transport).Clone()
+			if _, ok := c.opts.Certificate.PrivateKey.(*rsa.PrivateKey); ok {
+				tr.TLSClientConfig.Certificates = []tls.Certificate{*c.opts.Certificate}
+			}
+			c.authHTTP = &http.Client{Transport: tr, Timeout: c.opts.Timeout, Jar: c.http.Jar, CheckRedirect: c.http.CheckRedirect}
+		}
+	}
 	if p.AuthProtocol == "1" {
 		cfg, e := c.gatewayTLCPConfig(caPEM)
 		if e != nil {
 			return e
+		}
+		if c.method == "cert" || c.method == "twofactor" {
+			pair := c.opts.Certificate
+			if _, ok := pair.PrivateKey.(*sm2.PrivateKey); ok {
+				cfg.Certificates = []tlcp.Certificate{{Certificate: pair.Certificate, PrivateKey: pair.PrivateKey}}
+			}
 		}
 		tr := &http.Transport{DialTLSContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 			if address != p.AuthEndpoint {
@@ -307,6 +336,8 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 		switch c.method {
 		case "sms":
 			referer = strings.TrimSuffix(u.Path, "_r") + "/"
+		case "cert", "twofactor":
+			referer = "/"
 		}
 		req.Header.Set("Referer", origin+referer)
 		req.GetBody = nil
@@ -408,6 +439,10 @@ func (p ProbeResult) LoginPolicyError() error {
 		return errors.New("TopSAP 网关要求登录前客户端检查，当前不支持，请使用官方客户端")
 	case p.LoginMethod == "" && p.Password != "on":
 		return errors.New("TopSAP 网关未开启账号密码登录")
+	case p.LoginMethod == "cert" && p.Certificate != "on":
+		return errors.New("TopSAP 网关未开启用户证书登录")
+	case p.LoginMethod == "twofactor" && p.TwoFactor != "on":
+		return errors.New("TopSAP 网关未开启证书加密码登录")
 	}
 	if (p.LoginMethod == "" || p.LoginMethod == "sms") && p.Captcha != "auto" && p.Captcha != "off" && p.Captcha != "on" {
 		return errors.New("TopSAP 网关的图形验证码策略不受支持")

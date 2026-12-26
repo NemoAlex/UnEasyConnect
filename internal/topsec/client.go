@@ -69,6 +69,10 @@ func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
 	case "password":
 		method = ""
 	case "", "sms":
+	case "cert", "twofactor":
+		if o.Insecure {
+			return nil, errors.New("TopSAP 证书登录需要开启网关证书验证")
+		}
 	default:
 		return nil, errors.New("TopSAP 登录方式无效")
 	}
@@ -94,6 +98,8 @@ func (c *Client) Close() {
 	c.session = ""
 	c.pendingSession = ""
 	c.loginInfo = nil
+	c.opts.Certificate = nil
+	c.opts.UnlockCert = nil
 	c.closed = true
 	c.passwordChangePending = false
 	c.passwordChangeCredential = [32]byte{}
