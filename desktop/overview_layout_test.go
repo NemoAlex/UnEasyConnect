@@ -95,7 +95,7 @@ func TestWindowsConnectionLayout(t *testing.T) {
 	right := func(b core.Bounds) core.Points { return b.Origin.X + b.Size.Width }
 	for _, width := range []core.Points{1020, 940} {
 		w.Resize(width, 550)
-		nic := w.Find("text:" + tunnel.Interface).Bounds()
+		nic := w.Find(`text:"` + tunnel.Interface + `"`).Bounds()
 		ip := w.Find("text:" + tunnel.IP.String()).Bounds()
 		first := w.Find("text:" + tunnel.DNS[0].String()).Bounds()
 		second := w.Find("text:" + tunnel.DNS[1].String()).Bounds()
