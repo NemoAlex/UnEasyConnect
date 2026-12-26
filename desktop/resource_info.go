@@ -6,8 +6,10 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/resourceinfo"
 )
@@ -20,24 +22,87 @@ func (s *connection) clearResources() {
 	}
 }
 
-func (c *controller) resourceButton(path string, s *connection) ui.Button {
-	return ui.Button{
-		Text: "资源信息", Variant: ui.ButtonOutline,
-		Style:   core.Style{MinWidth: core.Pt(88), FlexShrink: core.NoShrink},
-		OnPress: func() { c.showResourceInfo(path, s) },
+func (c *controller) resourcePanel(cx *core.Scope, path string, s *connection) core.Node {
+	entries := s.resources
+	cols := core.NewSignal(cx, 4)
+	return core.View{
+		OnLayout: func(b core.Bounds) { cols.Set(max(1, int(b.Size.Width+6)/150)) },
+		Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+			columns := cols.Get()
+			n := min(len(entries), 2*columns)
+			header := sectionHeading(cx, lucide.LayoutGrid(), "资源信息", len(entries))
+			if n == 0 {
+				return box("gap-1", header, text("网关未下发可显示的资源", "text-xs text-text-muted"))
+			}
+			header.Children = append(header.Children, sectionAction(cx, "显示更多", lucide.AppWindow, func() {
+				c.showResourceInfo(cx.CurrentWindow(), path, s)
+			}))
+			panel := box("gap-1", header)
+			for i := 0; i < n; i += columns {
+				row := core.View{Style: core.Style{Direction: core.Row, Gap: 6}}
+				for j := i; j < i+columns; j++ {
+					cell := box("flex-1 min-w-0")
+					if j < n {
+						cell.Children = []core.Node{resourceTile(cx, entries[j])}
+					}
+					row.Children = append(row.Children, cell)
+				}
+				panel.Children = append(panel.Children, row)
+			}
+			return panel
+		})},
 	}
 }
 
-func (c *controller) showResourceInfo(path string, s *connection) {
+func resourceTile(cx *core.Scope, e resourceinfo.Entry) core.Node {
+	colors := ui.ColorsOf(cx)
+	name := e.Name
+	if name == "" {
+		name = e.Address
+	}
+	detail, tint := e.Address, colors.Muted
+	link := resourceLinkLabel(e)
+	switch {
+	case e.Reason != "":
+		detail, tint = "不可用 · "+e.Reason, colors.Danger
+	case link != "":
+		detail, tint = link, colors.Accent
+	case e.Port != "":
+		detail += " · " + e.Port
+	case detail == "":
+		detail = e.Type
+	}
+	tile := core.View{
+		TestID: "资源单元", Selectable: link == "",
+		Style:     core.Style{Padding: core.Symmetric(4, 8), CornerRadius: 6, BorderWidth: 1, Gap: 1},
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Inset(), BorderColor: colors.Line()} },
+		Children: []core.Node{
+			core.Text{Content: name, MaxLines: 1, Style: core.Style{FontSize: 12, FontWeight: ui.Medium}},
+			core.Text{Content: detail, MaxLines: 1, Style: core.Style{FontSize: 11}, StyleFunc: ui.Colored(tint)},
+		},
+	}
+	var trigger core.Node = tile
+	if link != "" {
+		trigger = base.Link{
+			Label: name, Href: e.BrowserURL, Style: core.Style{Cursor: core.CursorPointer},
+			Children: []core.Node{tile},
+		}
+	}
+	return ui.Tooltip{Text: name + " · " + detail, Trigger: trigger}
+}
+
+func (c *controller) showResourceInfo(parent *core.Window, path string, s *connection) {
 	if c.quitting || c.sessions[path] != s || s.state != "已连接" || s.resources == nil {
 		return
 	}
 	entries := s.resources
 	var w *core.Window
 	w = c.openWindow(desktop.WindowOptions{
-		Key: "resources:" + path, Title: "资源信息 · " + c.name(path), Width: 740, Height: 560,
+		Parent: parent,
+		Key:    "resources:" + path, Title: "资源信息 · " + c.name(path), Width: 740, Height: 560,
 		Constraints: desktop.WindowConstraints{MinWidth: 520, MinHeight: 360},
 	}, func(cx *core.Scope) core.Node {
+		desktop.SetWindowLevel(cx, desktop.WindowLevelFloating)
 		cx.Cleanup(func() {
 			if s.resourceWindow == w {
 				s.resourceWindow = nil

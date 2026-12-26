@@ -465,6 +465,10 @@ func TestOverviewTunnel(t *testing.T) {
 	w.Find("text:01:00:00")
 	app.Advance(time.Second)
 	w.Find("text:01:00:01")
+	if w.Exists("text:10.1.0.0/16") {
+		t.Fatal("single route visible before expansion")
+	}
+	w.Press("展开全部")
 	for _, v := range []string{"utun8", "10.1.1.2", "10.1.1.53", "系统路由", "10.1.0.0/16"} {
 		w.Find(`text:"` + v + `"`)
 	}
@@ -477,6 +481,7 @@ func TestOverviewTunnel(t *testing.T) {
 		t.Fatalf("route count = %q, want 2", got)
 	}
 	w.Find("text:10.2.1.5/32")
+	w.Press("收起")
 	for i := 1; i <= 5; i++ {
 		info.Routes = append(info.Routes, netip.MustParsePrefix(fmt.Sprintf("10.9.0.%d/32", i)))
 	}
@@ -507,7 +512,7 @@ func TestCompactOverviewFitsThreeTunnels(t *testing.T) {
 		for i := 1; i <= 3; i++ {
 			path := filepath.Join(dir, fmt.Sprintf("office-%d.yaml", i))
 			c.paths = append(c.paths, path)
-			s := &connection{state: "已连接", protocol: "EasyConnect", gateway: "vpn.example.com:10443", connectedAt: cx.Now(), cancel: func() {}}
+			s := &connection{expanded: true, state: "已连接", protocol: "EasyConnect", gateway: "vpn.example.com:10443", connectedAt: cx.Now(), cancel: func() {}}
 			s.tunnel = client.TunnelInfo{Interface: fmt.Sprintf("utun%d", i), IP: netip.MustParseAddr("10.1.1.2"), DNS: []netip.Addr{netip.MustParseAddr("10.1.1.53")}}
 			for j := 1; j <= 6; j++ {
 				s.tunnel.Routes = append(s.tunnel.Routes, netip.MustParsePrefix(fmt.Sprintf("10.%d.0.%d/32", i, j)))

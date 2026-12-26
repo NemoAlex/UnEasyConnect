@@ -160,6 +160,10 @@ func TestOverviewRouteLayout(t *testing.T) {
 			prevY = b.Origin.Y
 		}
 	}
+	if w.Exists("text:" + routes[0]) {
+		t.Fatal("routes visible before expansion")
+	}
+	w.Press("展开全部")
 	checkColumn(0, 2)
 	checkColumn(1, 3)
 	if nsgotest.Target() != "" {
@@ -169,7 +173,7 @@ func TestOverviewRouteLayout(t *testing.T) {
 		info.Routes = append(info.Routes, netip.MustParsePrefix(route))
 	}
 	c.manager.OnTunnel(path, info)
-	w.WaitFor("text:展开全部 (+1)", time.Second)
+	w.WaitFor("text:"+routes[6], time.Second)
 	if got := w.Find("id:系统路由数量").Text; got != "7" {
 		t.Fatalf("route count = %q, want 7", got)
 	}
@@ -184,6 +188,10 @@ func TestOverviewRouteLayout(t *testing.T) {
 		if got != strings.Join(routes, "\n") {
 			t.Fatalf("copied routes = %q", got)
 		}
+	}
+	w.Press("收起")
+	if w.Exists("text:" + routes[0]) {
+		t.Fatal("routes still visible")
 	}
 	w.Press("展开全部")
 	checkColumn(0, 3, 6)

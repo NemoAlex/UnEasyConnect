@@ -521,9 +521,6 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		cells = append(cells, clock)
 	}
 
-	if s.resources != nil {
-		cells = append(cells, c.resourceButton(path, s))
-	}
 	details := box("px-4 pb-2 gap-1.5")
 	if len(cells) > 0 {
 		strip := core.View{
@@ -548,6 +545,9 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	}
 	if domainRow != nil {
 		details.Children = append(details.Children, box("flex-row px-3", domainRow))
+	}
+	if s.resources != nil {
+		details.Children = append(details.Children, c.resourcePanel(cx, path, s))
 	}
 	if len(s.webApps) > 0 && s.state == "已连接" {
 		show := core.NewSignal(cx, false)
@@ -575,46 +575,43 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	return details
 }
 
+func sectionAction(cx *core.Scope, label string, icon func() *core.SVG, press func()) ui.Button {
+	muted := ui.ColorsOf(cx).Muted
+	return ui.Button{
+		Text: label, Icon: icon, IconSize: 12, Tint: muted, Variant: ui.ButtonGhost, Size: ui.SizeSmall,
+		TextStyle: core.Style{FontSize: 11.5, FontWeight: ui.Regular, Color: muted()},
+		OnPress:   press,
+	}
+}
+
+func sectionHeading(cx *core.Scope, icon *core.SVG, title string, total int, actions ...core.Node) core.View {
+	colors := ui.ColorsOf(cx)
+	heading := box("flex-row items-center gap-2",
+		core.Icon{SVG: icon, Class: "size-3.5 text-text-muted"},
+		text(title, "text-xs font-semibold text-text-muted"))
+	heading.Children = append(heading.Children, actions...)
+	heading.Children = append(heading.Children, core.View{
+		Style:     core.Style{Padding: core.Symmetric(1, 6), CornerRadius: 5, FlexShrink: core.NoShrink},
+		StyleFunc: ui.Filled(colors.Inset),
+		Children: []core.Node{core.Text{
+			Content: fmt.Sprint(total), TestID: title + "数量",
+			Style: core.Style{FontSize: 11, FontWeight: ui.Medium}, StyleFunc: ui.Colored(colors.Muted),
+		}},
+	}, box("flex-1"))
+	return heading
+}
+
 func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 	routes := s.tunnel.Routes
-	const limit = 6
 	const chipLimit = 30
 	colors := ui.ColorsOf(cx)
 	expanded := core.NewSignal(cx, s.expanded)
-	return core.Dynamic(func(*core.Scope) core.Node {
-		total := len(routes)
-		n := total
-		heading := box("flex-row items-center gap-2",
-			core.Icon{SVG: lucide.Route(), Class: "size-3.5 text-text-muted"},
-			text("系统路由", "text-xs font-semibold text-text-muted"),
-			core.View{
-				Style:     core.Style{Padding: core.Symmetric(1, 6), CornerRadius: 5, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink},
-				StyleFunc: ui.Filled(colors.Inset),
-				Children: []core.Node{core.Text{
-					Content: fmt.Sprintf("%d", total), TestID: "系统路由数量",
-					Style: core.Style{FontSize: 11, FontWeight: ui.Medium}, StyleFunc: ui.Colored(colors.Muted),
-				}},
-			},
-			box("flex-1"))
-		if total > limit {
-			label, caption := "收起", "收起"
-			if !expanded.Get() {
-				n = limit
-				label = "展开全部"
-				caption = fmt.Sprintf("展开全部 (+%d)", total-limit)
-			}
-			heading.Children = append(heading.Children, ui.Button{
-				Text: caption, Label: label, Variant: ui.ButtonGhost, Size: ui.SizeSmall,
-				TextStyle: core.Style{FontSize: 11.5, Color: colors.Muted()},
-				OnPress:   func() { s.expanded = !s.expanded; expanded.Set(s.expanded) },
-			})
-		}
-		if n > 0 {
-			heading.Children = append(heading.Children, ui.Button{
-				Text: "复制", Label: "复制路由", Icon: lucide.Copy, IconSize: 12.5,
-				Variant: ui.ButtonGhost, Size: ui.SizeSmall,
-				TextStyle: core.Style{FontSize: 11.5, Color: colors.Muted()},
-				Tint:      colors.Muted,
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		var actions []core.Node
+		if len(routes) > 0 {
+			actions = append(actions, ui.Tooltip{Text: "复制路由", Trigger: ui.Button{
+				Label: "复制路由", Icon: lucide.Copy, IconSize: 13, Side: 20,
+				Variant: ui.ButtonGhost, Tint: colors.Muted,
 				OnPress: func() {
 					lines := make([]string, len(routes))
 					for i, r := range routes {
@@ -622,7 +619,19 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 					}
 					cx.SetClipboard(strings.Join(lines, "\n"))
 				},
-			})
+			}})
+		}
+		heading := sectionHeading(cx, lucide.Route(), "系统路由", len(routes), actions...)
+		open := expanded.Get()
+		if len(routes) > 0 {
+			label, icon := "展开全部", lucide.ChevronDown
+			if open {
+				label, icon = "收起", lucide.ChevronUp
+			}
+			heading.Children = append(heading.Children, sectionAction(cx, label, icon, func() {
+				s.expanded = !s.expanded
+				expanded.Set(s.expanded)
+			}))
 		}
 		details := core.View{
 			Style: core.Style{
@@ -632,9 +641,9 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 			StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Line()} },
 			Children:  []core.Node{heading},
 		}
-		if n > 0 {
-			if n <= chipLimit {
-				details.Children = append(details.Children, routeChips(cx, routes[:n]))
+		if open && len(routes) > 0 {
+			if len(routes) <= chipLimit {
+				details.Children = append(details.Children, routeChips(cx, routes))
 			} else {
 				details.Children = append(details.Children, core.View{
 					Style: core.Style{
@@ -643,7 +652,7 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 					StyleFunc: func() core.Style {
 						return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
 					},
-					Children: []core.Node{routeGrid(routes[:n])},
+					Children: []core.Node{routeGrid(routes)},
 				})
 			}
 		}

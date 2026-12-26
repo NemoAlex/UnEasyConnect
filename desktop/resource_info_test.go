@@ -45,12 +45,11 @@ func TestConnectedResourceInfo(t *testing.T) {
 		c.updateStatus()
 	})
 	main.WaitFor("text:资源信息", time.Second)
-	proxy := main.Find("text:本地代理").Parent.Bounds()
-	action := main.Find("text:资源信息").Parent.Bounds()
-	if action.Origin.X < proxy.Origin.X+proxy.Size.Width || action.Origin.Y+action.Size.Height <= proxy.Origin.Y {
-		t.Fatal("expected resource button beside proxy details")
+	main.Find(`text:"办公系统 1"`)
+	if main.Exists(`text:"办公系统 32"`) {
+		t.Fatal("unbounded preview")
 	}
-	main.Press("资源信息")
+	main.Press("显示更多")
 	win := app.Surface("title:资源信息 · 总部办公")
 	if win.Exists("text:仅显示网关下发的资源信息") {
 		t.Fatal("unexpected resource panel explanation")
@@ -79,6 +78,14 @@ func TestConnectedResourceInfo(t *testing.T) {
 	if len(app.OpenedURLs) != 1 || app.OpenedURLs[0] != target {
 		t.Fatal("click did not open the exact web resource")
 	}
+	if !main.Close() {
+		t.Fatal("overview did not close")
+	}
+	app.WaitUntil(time.Second, func() bool { return s.resourceWindow == nil })
+	app.ClickTray("index:0", core.MouseButtonLeft)
+	main = app.Surface("title:UnEasyConnect")
+	main.Press("显示更多")
+	app.Surface("title:资源信息 · 总部办公").Find("id:搜索资源")
 	main.Press("断开连接")
 	app.WaitUntil(time.Second, func() bool { return s.resourceWindow == nil && s.resources == nil })
 	if main.Exists("text:资源信息") {
@@ -87,7 +94,7 @@ func TestConnectedResourceInfo(t *testing.T) {
 	app.Post(func() { delete(c.sessions, path); c.updateStatus() })
 }
 
-func TestResourceButtonAfterOnlineTime(t *testing.T) {
+func TestResourcePanelBelowTelemetry(t *testing.T) {
 	if nsgotest.Target() != "" {
 		t.Skip("uses in-process session")
 	}
@@ -99,19 +106,22 @@ func TestResourceButtonAfterOnlineTime(t *testing.T) {
 		info.Routes = append(info.Routes, netip.MustParsePrefix(fmt.Sprintf("192.168.123.%d/32", i)))
 	}
 	app.Post(func() {
-		c.sessions[path] = &connection{state: "已连接", tunnel: info, connectedAt: c.app.Now(), resources: []resourceinfo.Entry{}, cancel: func() {}}
+		c.sessions[path] = &connection{state: "已连接", tunnel: info, connectedAt: c.app.Now(), cancel: func() {},
+			resources: []resourceinfo.Entry{
+				{Name: "门户", BrowserURL: "https://example.com/home?q=1#docs"},
+				{Name: "数据库", Address: "db.example", Port: "3306"},
+			},
+		}
 		c.updateStatus()
 	})
 	w.WaitFor("text:资源信息", time.Second)
 	for _, width := range []core.Points{940, 1020} {
 		w.Resize(width, 550)
 		clock := w.Find("text:在线时长").Parent.Bounds()
-		action := w.Find("text:资源信息").Parent.Bounds()
+		tile := w.Find("text:门户").Bounds()
 		routes := w.Find("text:系统路由").Bounds()
-		center := action.Origin.Y + action.Size.Height/2
-		if action.Origin.X < clock.Origin.X+clock.Size.Width+12 || center < clock.Origin.Y || center > clock.Origin.Y+clock.Size.Height ||
-			action.Origin.Y+action.Size.Height > routes.Origin.Y || action.Origin.X+action.Size.Width > width {
-			t.Fatalf("expected a separate resource column after the clock at width %v: %v %v %v", width, clock, action, routes)
+		if tile.Origin.Y < clock.Origin.Y+clock.Size.Height || tile.Origin.Y+tile.Size.Height > routes.Origin.Y || tile.Origin.X+tile.Size.Width > width {
+			t.Fatalf("resource outside panel at %v: %v %v %v", width, clock, tile, routes)
 		}
 	}
 	w.Resize(940, 550)
@@ -120,13 +130,35 @@ func TestResourceButtonAfterOnlineTime(t *testing.T) {
 	w.WaitFor("text:192.168.120.254", time.Second)
 	dns := w.Find("text:192.168.120.254").Bounds()
 	clock := w.Find("text:在线时长").Parent.Bounds()
-	action := w.Find("text:资源信息").Parent.Bounds()
-	if dns.Origin.X+dns.Size.Width > clock.Origin.X || clock.Origin.X+clock.Size.Width >= action.Origin.X {
-		t.Fatalf("overlapping DNS, clock and resource button: %v %v %v", dns, clock, action)
+	if dns.Origin.X+dns.Size.Width > clock.Origin.X {
+		t.Fatal("overlapping DNS and clock")
 	}
-	w.Press("资源信息")
-	app.Surface("title:资源信息 · 远程接入").Find("text:网关未下发可显示的资源")
+	if w.Find("text:门户").Parent.Props.SelectionArea || !w.Find("text:数据库").Parent.Props.SelectionArea {
+		t.Fatal("only non-link resource tiles should be selectable")
+	}
+	w.Press("门户")
+	if len(app.OpenedURLs) != 1 || app.OpenedURLs[0] != "https://example.com/home?q=1#docs" {
+		t.Fatal("resource link")
+	}
+	w.Press("显示更多")
+	app.Surface("title:资源信息 · 远程接入").Find("id:搜索资源")
+	c.manager.OnResources(path, []resourceinfo.Entry{})
+	w.WaitFor("text:网关未下发可显示的资源", time.Second)
 	w.Press("断开连接")
 	w.WaitForGone("text:资源信息", time.Second)
 	app.Post(func() { delete(c.sessions, path); c.updateStatus() })
+}
+
+func TestResourceTileCopy(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses simulated clipboard")
+	}
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return resourceTile(cx, resourceinfo.Entry{Name: "数据库", Address: "db.example", Port: "3306"})
+	}, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	app.SelectTextRange("id:资源单元", "text:数据库", 0, "text:db.example", 10)
+	app.Key("mod+c")
+	if app.Clipboard != "数据库\ndb.example" || len(app.OpenedURLs) != 0 {
+		t.Fatalf("copied %q, opened %v", app.Clipboard, app.OpenedURLs)
+	}
 }
