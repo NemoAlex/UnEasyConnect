@@ -137,7 +137,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				opts.Height, opts.Constraints.MinHeight = 280, 280
 			}
 		}
-		if ch.Kind == "alert" {
+		if ch.Kind == "alert" || (ch.Kind == "radius" && ch.Message != "") {
 			opts.Width, opts.Height = 560, 220+20*core.Points(len([]rune(ch.Message))/34)
 			opts.Constraints = desktop.WindowConstraints{MinWidth: 560, MinHeight: opts.Height}
 		}
@@ -269,6 +269,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			if ch.Kind == "test-device" {
 				field = "微信扫码后输入六位验证码"
 				body.Children = append(body.Children, core.Image{Class: "h-64 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain})
+			}
+			if ch.Kind == "radius" && ch.Message != "" {
+				body.Children = append(body.Children, text(ch.Message, "text-sm"))
 			}
 			if ch.Kind == "alert" {
 				body.Children = append(body.Children, text(ch.Message, "text-sm"))

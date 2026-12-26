@@ -50,6 +50,9 @@ func TestChallengeWindow(t *testing.T) {
 						_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 41, 41)))
 						ch.Image = buf.Bytes()
 					}
+					if tc.kind == "radius" {
+						ch.Message = "请输入令牌显示的口令"
+					}
 					if tc.kind == "device" {
 						ch.Required = 2
 					}
@@ -71,6 +74,9 @@ func TestChallengeWindow(t *testing.T) {
 			}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 			app.WaitUntil(time.Second, func() bool { return c.sessions["demo"].state == "等待验证" })
 			win := app.Surface("title:" + tc.label + " · demo")
+			if tc.kind == "radius" {
+				win.Find("text:请输入令牌显示的口令")
+			}
 			switch tc.kind {
 			case "spa":
 				if !win.Find("id:" + tc.label).Input.Masked {
