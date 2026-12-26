@@ -19,21 +19,31 @@ import (
 
 const casPath = "/passport/v1/auth/cas"
 
-var errCASWindow = errors.New("CAS 登录窗口已关闭或无法启动")
+var errCASWindow = errors.New("独立登录窗口已关闭或无法启动")
 
 // OpenCAS launches an isolated browser, never attaching to an existing profile.
 // Only the gateway's CAS document navigation is paused, before the one-use
 // ticket reaches the network. The aTrust session validates and submits it.
 func OpenCAS(ctx context.Context, entry, gateway string) (string, error) {
+	return openLoginWindow(ctx, entry, gateway, casPath)
+}
+
+// OpenTopsec uses a separate, temporary browser profile. Never accept a
+// callback path supplied by the provider or an arbitrary browser profile.
+func OpenTopsec(ctx context.Context, entry, gateway string) (string, error) {
+	return openLoginWindow(ctx, entry, gateway, "/vone/login/oauth2")
+}
+
+func openLoginWindow(ctx context.Context, entry, gateway, path string) (string, error) {
 	u, err := url.Parse(entry)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.Contains(entry, "\\") {
-		return "", errors.New("无效的 CAS 登录地址")
+		return "", errors.New("无效的浏览器登录地址")
 	}
 	browser := casBrowser()
 	if browser == "" {
 		return "", errors.New("未找到 Chrome、Edge 或 Chromium")
 	}
-	return runCAS(ctx, browser, entry, gateway)
+	return runLoginWindow(ctx, browser, entry, gateway, path)
 }
 
 func casBrowser() string {
@@ -62,7 +72,7 @@ func casBrowser() string {
 	return ""
 }
 
-func runCAS(parent context.Context, browser, entry, gateway string, extra ...string) (string, error) {
+func runLoginWindow(parent context.Context, browser, entry, gateway, path string, extra ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Minute)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -109,7 +119,7 @@ func runCAS(parent context.Context, browser, entry, gateway string, extra ...str
 			<-done
 		}
 	}()
-	callback, err := casNavigation(send, recv, entry, gateway)
+	callback, err := loginNavigation(send, recv, entry, gateway, path)
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
@@ -139,6 +149,10 @@ type casEvent struct {
 // Chromium's pipe transport uses NUL-delimited JSON. Separate command replies
 // from asynchronous events, including redirects during Page.navigate.
 func casNavigation(w io.Writer, r io.Reader, entry, gateway string) (string, error) {
+	return loginNavigation(w, r, entry, gateway, casPath)
+}
+
+func loginNavigation(w io.Writer, r io.Reader, entry, gateway, path string) (string, error) {
 	host, port, err := net.SplitHostPort(gateway)
 	if err != nil || host == "" || strings.ContainsAny(host, "*?/@#\\") {
 		return "", errCASWindow
@@ -147,7 +161,7 @@ func casNavigation(w io.Writer, r io.Reader, entry, gateway string) (string, err
 	if port == "443" {
 		origin = strings.TrimSuffix(origin, ":443")
 	}
-	endpoint := "https://" + origin + casPath
+	endpoint := "https://" + origin + path
 	scan := bufio.NewScanner(r)
 	scan.Buffer(nil, 1024*1024)
 	scan.Split(func(b []byte, atEOF bool) (int, []byte, error) {

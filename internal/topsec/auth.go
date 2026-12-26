@@ -18,6 +18,9 @@ type AuthConfig struct {
 	Password     string `json:"pswd"`
 	Certificate  string `json:"cert"`
 	TwoFactor    string `json:"twofactor"`
+	OAuthSwitch  string `json:"oauth2_switch,omitempty"`
+	Provider     string `json:"oauth2_server,omitempty"`
+	oauthURL     string
 	Captcha      string `json:"gid"`
 	ClientCheck  string `json:"check_client_before_login"`
 	AuthProtocol string `json:"auth_protocol"`
@@ -72,6 +75,10 @@ func ParseAuthConfig(src []byte) (AuthConfig, error) {
 	b, _ := json.Marshal(fields)
 	if err = json.Unmarshal(b, &c); err != nil {
 		return c, errors.New("invalid auth field type")
+	}
+	if raw := fields["oauth2_url"]; c.OAuthSwitch == "on" && raw != nil {
+		// Keep provider URLs private even when the probe is printed as JSON.
+		_ = json.Unmarshal(raw, &c.oauthURL)
 	}
 	if c.Version == "" {
 		return c, errors.New("missing VPN version")

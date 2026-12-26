@@ -16,6 +16,7 @@ import (
 
 type Client struct {
 	method                   string
+	oauthURL                 string
 	passwordChangePending    bool
 	passwordChangeAttempted  bool
 	passwordChangeCredential [32]byte
@@ -69,9 +70,9 @@ func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
 	case "password":
 		method = ""
 	case "", "sms", "qrcode", "oauth2":
-	case "cert", "twofactor":
+	case "cert", "twofactor", "qywechat", "dingtalk":
 		if o.Insecure {
-			return nil, errors.New("TopSAP 证书登录需要开启网关证书验证")
+			return nil, errors.New("TopSAP 证书和第三方扫码登录需要开启网关证书验证")
 		}
 	default:
 		return nil, errors.New("TopSAP 登录方式无效")
@@ -100,6 +101,7 @@ func (c *Client) Close() {
 	c.loginInfo = nil
 	c.opts.Certificate = nil
 	c.opts.UnlockCert = nil
+	c.oauthURL = ""
 	c.closed = true
 	c.passwordChangePending = false
 	c.passwordChangeCredential = [32]byte{}

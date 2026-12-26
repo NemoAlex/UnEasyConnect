@@ -178,6 +178,8 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 		return c.loginSMS(ctx, user, answer)
 	case "qrcode", "oauth2":
 		return c.loginApproval(ctx)
+	case "qywechat", "dingtalk":
+		return c.loginProvider(ctx)
 	case "cert", "twofactor":
 		return c.loginCertificate(ctx, user, password)
 	}
@@ -294,6 +296,7 @@ func (c *Client) prepareAuth(ctx context.Context, caPEM []byte) error {
 		return err
 	}
 	c.authEndpoint = endpoint
+	c.oauthURL = p.oauthURL
 	c.dataEndpoint = p.DataEndpoint
 	c.dataProtocol = p.DataProtocol
 	c.caPEM = append([]byte(nil), caPEM...)
@@ -342,13 +345,21 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 		switch c.method {
 		case "sms":
 			referer = strings.TrimSuffix(u.Path, "_r") + "/"
-		case "qrcode", "oauth2", "cert", "twofactor":
+		case "qrcode", "oauth2", "qywechat", "dingtalk", "cert", "twofactor":
 			referer = "/"
 		}
 		req.Header.Set("Referer", origin+referer)
 		req.GetBody = nil
 	}
 	client := c.authHTTP
+	// The WeCom callback may issue a one-use redirect. Read it without
+	// sending a session identifier, query or cookie to another origin.
+	callback := c.method == "qywechat" && u.Path == providerPath && form == nil
+	if callback {
+		local := *client
+		local.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &local
+	}
 	res, err := diag.Do(ctx, client, req)
 	if err != nil {
 		var ue *url.Error
@@ -361,8 +372,16 @@ func (c *Client) authRequestWithHeaders(ctx context.Context, endpoint *url.URL, 
 		return nil, nil, fmt.Errorf("TopSAP authentication transport failed (submission may have occurred; not retried): %w", err)
 	}
 	defer res.Body.Close()
+	if callback && (res.StatusCode == http.StatusFound || res.StatusCode == http.StatusSeeOther) {
+		return nil, res.Header.Clone(), nil
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, nil, fmt.Errorf("TopSAP authentication HTTP %d; not retried", res.StatusCode)
+	}
+	if callback {
+		// Only a redirect can issue a session via Location. On a 200 the
+		// gateway's login status must be checked before accepting a session.
+		res.Header.Del("Location")
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
 	if err != nil {
@@ -449,6 +468,10 @@ func (p ProbeResult) LoginPolicyError() error {
 		return errors.New("TopSAP 网关未开启用户证书登录")
 	case p.LoginMethod == "twofactor" && p.TwoFactor != "on":
 		return errors.New("TopSAP 网关未开启证书加密码登录")
+	case p.LoginMethod == "dingtalk" || p.LoginMethod == "qywechat":
+		if p.OAuthSwitch != "on" || p.oauthURL == "" || (p.Provider == "dingtalk") != (p.LoginMethod == "dingtalk") {
+			return errors.New("TopSAP 网关未提供选中的第三方扫码方式")
+		}
 	}
 	if (p.LoginMethod == "" || p.LoginMethod == "sms") && p.Captcha != "auto" && p.Captcha != "off" && p.Captcha != "on" {
 		return errors.New("TopSAP 网关的图形验证码策略不受支持")

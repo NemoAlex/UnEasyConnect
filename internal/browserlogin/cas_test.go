@@ -18,25 +18,29 @@ func TestCASRealBrowser(t *testing.T) {
 	if os.Getenv("UEC_TEST_CAS_BROWSER") == "" {
 		t.Skip("opt-in isolated Chromium test")
 	}
-	var calls atomic.Int32
-	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/login" {
-			calls.Add(1)
-			return
-		}
-		http.Redirect(w, r, casPath+"?ticket=ST-test", 302)
-	}))
-	defer srv.Close()
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	key := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
-	args := []string{"--ignore-certificate-errors-spki-list=" + base64.StdEncoding.EncodeToString(key[:])}
-	if os.Getenv("UEC_TEST_CAS_BROWSER") != "visible" {
-		args = append(args, "--headless=new")
-	}
-	got, err := runCAS(ctx, casBrowser(), srv.URL+"/login", srv.Listener.Addr().String(), args...)
-	if err != nil || got != srv.URL+casPath+"?ticket=ST-test" || calls.Load() != 0 {
-		t.Fatalf("unexpected navigation %q err=%v requests=%d", got, err, calls.Load())
+	for _, tc := range []struct{ path, query string }{{casPath, "?ticket=ST-test"}, {"/vone/login/oauth2", "?code=sample&state=test"}} {
+		t.Run(tc.path, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/login" {
+					calls.Add(1)
+					return
+				}
+				http.Redirect(w, r, tc.path+tc.query, 302)
+			}))
+			defer srv.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			key := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+			args := []string{"--ignore-certificate-errors-spki-list=" + base64.StdEncoding.EncodeToString(key[:])}
+			if os.Getenv("UEC_TEST_CAS_BROWSER") != "visible" {
+				args = append(args, "--headless=new")
+			}
+			got, err := runLoginWindow(ctx, casBrowser(), srv.URL+"/login", srv.Listener.Addr().String(), tc.path, args...)
+			if err != nil || got != srv.URL+tc.path+tc.query || calls.Load() != 0 {
+				t.Fatalf("unexpected navigation %q err=%v requests=%d", got, err, calls.Load())
+			}
+		})
 	}
 }
 
