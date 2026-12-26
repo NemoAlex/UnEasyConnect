@@ -466,7 +466,7 @@ func TestOverviewTunnel(t *testing.T) {
 	app.Advance(time.Second)
 	w.Find("text:01:00:01")
 	for _, v := range []string{"utun8", "10.1.1.2", "10.1.1.53", "系统路由", "10.1.0.0/16"} {
-		w.Find("text:" + v)
+		w.Find(`text:"` + v + `"`)
 	}
 	if got := w.Find("id:系统路由数量").Text; got != "1" {
 		t.Fatalf("route count = %q, want 1", got)
