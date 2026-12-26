@@ -69,12 +69,15 @@ func deviceAuthError(fields map[string]string) error {
 }
 
 func hasNextAuth(fields map[string]string) bool {
-	return (fields["NextAuth"] != "" && fields["NextAuth"] != "-1") || strings.HasPrefix(fields["NextService"], "auth/")
+	return radiusChallenge(fields) || (fields["NextAuth"] != "" && fields["NextAuth"] != "-1") || strings.HasPrefix(fields["NextService"], "auth/")
 }
 
 // An explicit status takes precedence over translated or stale page text.
 // A next-action reply cannot finish authentication on its own.
 func authStepSucceeded(f map[string]string, legacy bool) bool {
+	if f["ErrorCode"] == "20029" {
+		return true
+	}
 	next := hasNextAuth(f)
 	switch f["ErrorCode"] {
 	case "", "1", "20021":
@@ -134,6 +137,8 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		var stage hidStage
 		var err error
 		switch {
+		case radiusChallenge(fields):
+			body, err = c.authenticateRadius(ctx, fields)
 		case next == "2" || service == "auth/sms":
 			body, err = c.authenticateSMS(ctx, fields, &sms)
 		case next == "4" || service == "auth/hid":
@@ -177,6 +182,9 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		}
 		parsed, parseErr := parseXML(body)
 		if parseErr == nil {
+			if err := radiusError(parsed); err != nil {
+				return nil, err
+			}
 			if err := deviceAuthError(parsed); err != nil {
 				return nil, err
 			}
@@ -188,6 +196,8 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		success := false
 		validReply := parseErr == nil || !strings.Contains(text, "<")
 		switch {
+		case radiusChallenge(fields):
+			success = parseErr == nil && authStepSucceeded(parsed, false)
 		case next == "2" || service == "auth/sms":
 			success = validReply && authStepSucceeded(parsed, strings.Contains(text, "Auth sms suc") || strings.Contains(text, "欢迎访问"))
 		case next == "4" || service == "auth/hid":
@@ -198,6 +208,9 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			success = parsed["Result"] == "1" || strings.Contains(text, "Auth cert suc") || strings.Contains(text, "Login successfully")
 		}
 		if !success {
+			if radiusChallenge(fields) {
+				return nil, errors.New("EasyConnect RADIUS 挑战验证未通过")
+			}
 			if next == "4" || service == "auth/hid" {
 				return nil, hidDiagnostic(stage, parsed, parseErr)
 			}

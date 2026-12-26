@@ -394,6 +394,9 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		}
 		return err
 	}
+	if err := radiusError(reply); err != nil {
+		return err
+	}
 	if err := deviceAuthError(reply); err != nil {
 		return err
 	}
