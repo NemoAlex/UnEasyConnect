@@ -56,3 +56,56 @@ func TestTokenBinding(t *testing.T) {
 		t.Fatal(prompts, posts)
 	}
 }
+
+func TestTokenPortal(t *testing.T) {
+	for _, mode := range []string{"verify", "rebind", "reject", "disabled", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			f := map[string]string{"NextService": "auth/token", "NextServiceSubType": "totp", "TotpStatus": "Bind"}
+			if mode == "disabled" {
+				f["AllowRebind"] = "0"
+			}
+			if mode == "legacy" {
+				delete(f, "NextServiceSubType")
+			}
+			c := &Client{server: "test.invalid", session: "start"}
+			c.challenge = func(_ context.Context, ch Challenge) (string, error) {
+				if ch.Kind == "bind-totp" && mode == "rebind" && len(ch.Image) > 0 && !ch.CanRebindTOTP {
+					return "098765", nil
+				}
+				if ch.Kind != "totp" || ch.CanRebindTOTP != (mode != "disabled" && mode != "legacy") {
+					t.Fatal("incorrect rebind option")
+				}
+				if mode == "verify" {
+					return "123456", nil
+				}
+				return "/rebind", nil
+			}
+			posts := 0
+			c.http = &http.Client{Transport: smsTransport(func(r *http.Request) (*http.Response, error) {
+				posts++
+				wantSID := "start"
+				if posts > 1 {
+					wantSID = "new"
+				}
+				if r.URL.Path != "/auth/token" || r.PostFormValue("twfid") != wantSID || r.Header.Get("Cookie") != "TWFID="+wantSID || len(r.PostForm) != 2 {
+					t.Fatal("wrong token request")
+				}
+				switch {
+				case mode == "verify" && r.PostFormValue("svpn_inputtoken") == "123456", mode == "rebind" && posts == 2 && r.PostFormValue("svpn_inputtoken") == "098765":
+					return smsResponse("<Auth><ErrorCode>1</ErrorCode></Auth>"), nil
+				case r.PostFormValue("action") == "rebind" && mode == "rebind":
+					return smsResponse("<Auth><ErrorCode>2</ErrorCode><TwfID>new</TwfID>" + bindingFields + "</Auth>"), nil
+				case r.PostFormValue("action") == "rebind" && mode == "reject":
+					return smsResponse("<Auth><ErrorCode>20283</ErrorCode><Message>private</Message></Auth>"), nil
+				}
+				t.Fatal("unexpected token submission")
+				return nil, nil
+			})}
+			want := map[string]int{"verify": 1, "rebind": 2, "reject": 1}[mode]
+			_, err := c.additionalAuth(t.Context(), f, false)
+			if posts != want || (err == nil) != (mode == "verify" || mode == "rebind") || (err != nil && strings.Contains(err.Error(), "private")) {
+				t.Fatal(posts, err)
+			}
+		})
+	}
+}

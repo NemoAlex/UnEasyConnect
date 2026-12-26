@@ -50,7 +50,7 @@ func bindingQR(f map[string]string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func (c *Client) tokenCode(ctx context.Context, f map[string]string) (string, error) {
+func (c *Client) tokenCode(ctx context.Context, f map[string]string, canRebind bool) (string, error) {
 	switch strings.ToLower(f["TotpStatus"]) {
 	case "unbind":
 		if c.nonInteractive {
@@ -81,7 +81,7 @@ func (c *Client) tokenCode(ctx context.Context, f map[string]string) (string, er
 	if c.nonInteractive {
 		return "", errors.New("EasyConnect 需要动态口令，请手动连接")
 	}
-	return c.answer(ctx, Challenge{Kind: "totp"})
+	return c.answer(ctx, Challenge{Kind: "totp", CanRebindTOTP: canRebind})
 }
 
 func (c *Client) authenticateToken(ctx context.Context, f map[string]string) ([]byte, error) {
@@ -90,9 +90,50 @@ func (c *Client) authenticateToken(ctx context.Context, f map[string]string) ([]
 	default:
 		return nil, errors.New("EasyConnect 上一步认证未通过，无法进行动态口令验证")
 	}
-	code, err := c.tokenCode(ctx, f)
+	// Only the portal's typed TOTP service selects the new API. Numeric
+	// NextAuth=7 is used by older clients as well. Never retry a submitted code.
+	modern := f["NextService"] == "auth/token" && strings.EqualFold(f["NextServiceSubType"], "totp")
+	allow := f["AllowRebind"]
+	canRebind := modern && strings.EqualFold(f["TotpStatus"], "bind") && (allow == "" || allow == "1" || strings.EqualFold(allow, "true")) && !c.nonInteractive && c.totpProvider == nil && c.totpSecret == ""
+	code, err := c.tokenCode(ctx, f, canRebind)
 	if err != nil {
 		return nil, err
 	}
-	return c.requestRaw(ctx, http.MethodPost, "/por/login_token.csp", url.Values{"svpn_inputtoken": {code}})
+	if code == "/rebind" {
+		if !canRebind {
+			return nil, errors.New("EasyConnect 当前无法重新绑定动态口令")
+		}
+		code, err = c.rebindToken(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	form := url.Values{"svpn_inputtoken": {code}}
+	path := "/por/login_token.csp"
+	if modern {
+		path = "/auth/token"
+		form.Set("twfid", c.session)
+	}
+	return c.requestRaw(ctx, http.MethodPost, path, form)
+}
+
+func (c *Client) rebindToken(ctx context.Context) (string, error) {
+	f, err := c.request(ctx, http.MethodPost, "/auth/token", url.Values{"twfid": {c.session}, "action": {"rebind"}})
+	if err != nil {
+		return "", err
+	}
+	if err := deviceAuthError(f); err != nil {
+		return "", err
+	}
+	service := f["NextService"]
+	if (f["ErrorCode"] != "1" && f["ErrorCode"] != "2" && f["ErrorCode"] != "20021") ||
+		(service != "" && service != "auth/token" && service != "totp/unbind") ||
+		(f["NextAuth"] != "" && f["NextAuth"] != "7" && f["NextAuth"] != "-1") ||
+		!strings.EqualFold(f["TotpStatus"], "unbind") || f["Secret"] == "" {
+		return "", errors.New("EasyConnect 未返回新的动态口令绑定信息，请在网关确认重绑状态后再连接")
+	}
+	if err := c.updateAuthSession(f); err != nil {
+		return "", err
+	}
+	return c.tokenCode(ctx, f, false)
 }

@@ -72,6 +72,9 @@ func hasNextAuth(fields map[string]string) bool {
 // An explicit status takes precedence over translated or stale page text.
 // A next-action reply cannot finish authentication on its own.
 func authStepSucceeded(f map[string]string, legacy bool) bool {
+	if strings.HasPrefix(f["NextService"], "totp/") {
+		return false
+	}
 	if f["ErrorCode"] == "20029" {
 		return true
 	}
