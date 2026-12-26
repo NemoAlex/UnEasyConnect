@@ -270,6 +270,15 @@ func (c *controller) choices(title string, current *string, options ...string) c
 		} else {
 			*current = value
 		}
+		if c.file.Path == "" && c.rulesDraft.dnsFollowsMode {
+			n := &c.file.Network
+			switch current {
+			case &n.DNS.Mode:
+				c.rulesDraft.dnsFollowsMode = false
+			case &n.Mode, &c.file.VPN.Protocol:
+				n.DNS.Mode = defaultDNSMode(n.Mode)
+			}
+		}
 		c.changed()
 		c.redraw()
 	}, c.locked, options...)
