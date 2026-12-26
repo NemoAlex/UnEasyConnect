@@ -325,6 +325,12 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			}
 			actions.Children = append(actions.Children, button("取消", false, nil, cancel), button("验证", true, func() bool { return strings.TrimSpace(input.Get()) == "" }, submit))
 			body.Children = append(body.Children, actions)
+			if ch.Kind == "cas" && ch.OpenCAS != nil {
+				return casChallenge(cx, ctx, ch, body, cancel, func(callback string) {
+					answer = callback
+					win.Close()
+				})
+			}
 			return body
 		})
 	})

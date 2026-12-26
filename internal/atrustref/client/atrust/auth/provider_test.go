@@ -79,6 +79,21 @@ func TestScanConfigurations(t *testing.T) {
 	}
 }
 
+func TestRelativeCASEntry(t *testing.T) {
+	const path = "/passport/v1/public/casLogin"
+	for _, entry := range []string{path, path + "?domain=abc%2B123", "//other.example" + path, path + "#fragment", path + "/../other", path + "%2Fextra", "/passport/v1/public/oauth2Getcode"} {
+		info := AuthInfo{AuthType: "auth/cas", LoginURL: entry}
+		info.prepareProvider("gateway.example:8443", providerConfigs{})
+		if entry == path || strings.HasPrefix(entry, path+"?") {
+			if info.ExternalLoginError() != nil || info.LoginURL != "https://gateway.example:8443"+entry {
+				t.Fatal("CAS entry not preserved")
+			}
+		} else if info.ExternalLoginError() == nil {
+			t.Fatal("unexpected relative CAS entry", entry)
+		}
+	}
+}
+
 func TestRelativeOAuthEntry(t *testing.T) {
 	for _, path := range []string{"/passport/v1/public/oauth2Getcode?state=one", "/passport/v2/public/oauth2Getcode?state=one", "//other.example/", "/other", "/passport/v1/public/oauth2Getcode/../bad", "/passport/v1/public/oauth2Getcode#fragment", "/passport/v1/public/oauth2Getcode%2Fother"} {
 		info := AuthInfo{AuthType: "auth/oauth2", LoginURL: path}

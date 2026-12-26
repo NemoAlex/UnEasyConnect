@@ -60,12 +60,13 @@ func (i AuthInfo) AutomaticScan() bool { return i.scan.Automatic() }
 func (i *AuthInfo) prepareProvider(host string, defaults providerConfigs) {
 	raw, timeout := i.config(i.AuthType), qrTimeout(i.QRTimeout)
 	i.providerConfigs = providerConfigs{} // Keep provider configuration out of probe JSON.
-	if i.AuthType == "auth/oauth2" || i.AuthType == "auth/httpsOauth2" {
-		// Only expand the known gateway entry. Never resolve arbitrary
-		// references (including network-path references) against the VPN.
-		if path, _, _ := strings.Cut(i.LoginURL, "?"); relativeOAuthEntry.MatchString(path) && !strings.Contains(i.LoginURL, "#") {
-			i.LoginURL = "https://" + host + i.LoginURL
-		}
+	// Only expand known gateway entries. Never resolve arbitrary references
+	// (including network-path references) against the VPN.
+	path, _, _ := strings.Cut(i.LoginURL, "?")
+	cas := i.AuthType == "auth/cas" && path == "/passport/v1/public/casLogin"
+	oauth := (i.AuthType == "auth/oauth2" || i.AuthType == "auth/httpsOauth2") && relativeOAuthEntry.MatchString(path)
+	if (cas || oauth) && !strings.Contains(i.LoginURL, "#") {
+		i.LoginURL = "https://" + host + i.LoginURL
 	}
 	if !IsScan(i.AuthType) {
 		return

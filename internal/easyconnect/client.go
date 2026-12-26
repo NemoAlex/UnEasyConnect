@@ -68,8 +68,9 @@ func MaskPhone(phone string) string {
 }
 
 type Challenge struct {
-	WaitForQR        func(onScanned func()) error    // Wait for phone approval while displaying the QR code.
-	ResendSMS        func() (SMSResendStatus, error) // Only for an explicit action during this challenge.
+	OpenCAS          func(context.Context) (string, error) // Optional isolated login window for this gateway.
+	WaitForQR        func(onScanned func()) error          // Wait for phone approval while displaying the QR code.
+	ResendSMS        func() (SMSResendStatus, error)       // Only for an explicit action during this challenge.
 	SMSStatus        SMSResendStatus
 	CanSwitchCaptcha bool
 	Message          string

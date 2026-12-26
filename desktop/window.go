@@ -361,6 +361,8 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		authGroup.Children = append(authGroup.Children, gatewayHint("需要本机官方客户端使用同一网关。确认后通过本机服务交接登录状态。"))
 	case v.Protocol == "atrust" && v.ATrust.ScanLogin():
 		authGroup.Children = append(authGroup.Children, gatewayHint("连接时在本机浏览器扫码，确认后自动继续。自定义登录页按提示粘贴回调地址。"))
+	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "cas":
+		authGroup.Children = append(authGroup.Children, gatewayHint("连接时会打开独立浏览器窗口，认证后自动继续。也可改用手动回调。"))
 	case v.Protocol == "atrust" && v.ATrust.BrowserLogin():
 		authGroup.Children = append(authGroup.Children, gatewayHint("连接时在浏览器完成认证，再粘贴网关回调地址。"))
 	default:

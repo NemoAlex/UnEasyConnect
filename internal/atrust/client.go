@@ -21,6 +21,7 @@ import (
 	ref "uneasyconnect/internal/atrustref/client/atrust"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
+	"uneasyconnect/internal/browserlogin"
 	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
 )
@@ -104,6 +105,10 @@ func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
 				return authchallenge.ExternalLoginResponse{}, errors.New("aTrust 浏览器登录需要手动连接")
 			}
 			prompt := easyconnect.Challenge{Kind: string(ch.Kind), LoginURL: ch.LoginURL, Scan: ch.Scan}
+			if ch.Kind == authchallenge.ExternalLoginCAS {
+				gateway := net.JoinHostPort(c.host, strconv.Itoa(c.port))
+				prompt.OpenCAS = func(ctx context.Context) (string, error) { return browserlogin.OpenCAS(ctx, ch.LoginURL, gateway) }
+			}
 			if c.method == "oauth2" {
 				prompt.Message = "OAuth2 登录"
 			}
@@ -185,7 +190,7 @@ func LoginMethodName(kind string) string {
 	case "auth/smsCheckCode":
 		return "手机号短信"
 	case "auth/cas":
-		return "CAS（手动回调）"
+		return "CAS"
 	case "auth/httpsOauth2":
 		return "自定义 HTTPS OAuth2（手动回调）"
 	default:

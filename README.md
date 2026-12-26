@@ -58,7 +58,8 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 | 断线自动重连 | ✅ 仅密码登录 | 需要手动输入验证码或选择二次验证方式时，需手动重连 |
 | 文件证书登录与二次验证 | 🧪 实验性 | 需验证网关身份并配置 PEM 证书和私钥，可直接登录或在密码登录后验证 |
 | 手机扫码登录 | 🧪 实验性 | 需网关提供 `auth/qrcode` 入口。在手机上确认后自动继续登录 |
-| CAS、OAuth2、自定义 HTTPS OAuth2 登录 | 🧪 实验性 | 需按提示[粘贴完整回调地址](CONFIGURATION.md#atrust)，地址须匹配当前网关和登录方式 |
+| CAS 登录 | 🧪 实验性 | 桌面版和本机交互式命令行可用 Chrome、Edge 或 Chromium 完成认证后[自动继续](CONFIGURATION.md#atrust)，保留手动回调 |
+| OAuth2、自定义 HTTPS OAuth2 登录 | 🧪 实验性 | 需按提示[粘贴完整回调地址](CONFIGURATION.md#atrust)，地址须匹配当前网关和登录方式 |
 | 企业微信登录 | 🧪 实验性 | 网关提供标准扫码配置时，在本机浏览器打开[扫码页](CONFIGURATION.md#atrust)，用企业微信扫码确认后自动继续 |
 | 钉钉、浙政钉、飞书登录 | 🧪 实验性 | 支持新旧版钉钉。标准入口可在[本机扫码](CONFIGURATION.md#atrust)后自动继续，自定义入口按提示粘贴回调地址 |
 | 一键登录与浏览器交接 | 🧪 实验性 | 本机官方客户端须已登录同一网关。需验证网关证书、留空认证域并[手动确认交接](CONFIGURATION.md#atrust) |

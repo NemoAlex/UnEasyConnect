@@ -175,6 +175,11 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		if !term.IsTerminal(int(os.Stderr.Fd())) {
 			return "", errors.New("请在交互式终端显示登录链接，不能重定向到文件")
 		}
+		if ch.Kind == "cas" && ch.OpenCAS != nil {
+			if callback, err := terminalCAS(ctx, ch, hasGraphicalSession(), os.Stderr); err != nil || callback != "" {
+				return callback, err
+			}
+		}
 		if ch.Scan.Automatic() && os.Getenv("SSH_CONNECTION") == "" {
 			if page, err := ch.Scan.Start(ctx); err == nil {
 				defer page.Close()
@@ -491,4 +496,19 @@ func printQR(out io.Writer, data []byte, title string) error {
 	}
 	_, err = io.WriteString(out, b.String())
 	return err
+}
+
+func terminalCAS(ctx context.Context, ch easyconnect.Challenge, gui bool, out io.Writer) (string, error) {
+	if gui {
+		fmt.Fprintln(out, "请核对独立浏览器窗口中的登录站点，完成 CAS 认证后将自动继续。关闭窗口可改用手动回调。")
+		callback, err := ch.OpenCAS(ctx)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err == nil && callback != "" {
+			return callback, nil
+		}
+		fmt.Fprintln(out, "未收到 CAS 自动回调，请改用手动登录（自动登录需要 Chrome、Edge 或 Chromium）。")
+	}
+	return "", nil
 }
