@@ -1,10 +1,13 @@
 package topsec
 
 import (
+	"bytes"
 	"context"
+	"encoding/base32"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"image/png"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,6 +15,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/boombuler/barcode/qr"
+	"github.com/pquerna/otp/totp"
 	"uneasyconnect/internal/easyconnect"
 )
 
@@ -96,4 +101,76 @@ func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, 
 		form.Set("SMS_TIME", "25")
 	}
 	return form, nil
+}
+
+func (c *Client) totpForm(ctx context.Context, ae *AuthError, user, password string, body []byte) (url.Values, error) {
+	var code string
+	var err error
+	switch {
+	case ae.Code == -40190:
+		// An old configured key must never answer a new enrollment.
+		if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
+			return nil, ae
+		}
+		image, qrErr := bindingQR(body)
+		if qrErr != nil {
+			return nil, qrErr
+		}
+		code, err = c.prompt(ctx, ae, easyconnect.Challenge{Kind: "bind-totp", Image: image})
+	case c.opts.TOTPProvider != nil:
+		code, err = c.opts.TOTPProvider(ctx)
+	case c.opts.TOTPSecret != "":
+		code, err = totp.GenerateCode(c.opts.TOTPSecret, time.Now())
+		if err != nil {
+			return nil, errors.New("TopSAP 无法生成 TOTP 动态口令")
+		}
+	default:
+		code, err = c.prompt(ctx, ae, easyconnect.Challenge{Kind: "totp"})
+	}
+	if err != nil {
+		return nil, err
+	}
+	if len(code) != 6 || strings.Trim(code, "0123456789") != "" {
+		return nil, errors.New("TopSAP 需要 6 位数字动态口令")
+	}
+	// The NG chk_sms flag=otp branch on Linux/macOS retains U and P and
+	// submits SMS without SMS_TIME. Never try a second format on rejection.
+	form := passwordForm(user, password)
+	form.Set("SMS", code)
+	return form, nil
+}
+
+// The NG login page builds its QR locally from otp="label|Base32 secret".
+// Never forward a gateway-supplied URL to a renderer or persist the key.
+func bindingQR(body []byte) ([]byte, error) {
+	invalid := errors.New("TopSAP 返回的 TOTP 绑定信息无效")
+	var reply struct {
+		OTP string `json:"otp"`
+	}
+	if json.Unmarshal(body, &reply) != nil {
+		return nil, invalid
+	}
+	label, key, ok := strings.Cut(reply.OTP, "|")
+	if !ok || strings.TrimSpace(label) == "" || len(label) > 512 || strings.IndexFunc(label, unicode.IsControl) >= 0 || len(key) > 256 {
+		return nil, invalid
+	}
+	key = strings.ToUpper(key)
+	encoding := base32.StdEncoding
+	if !strings.Contains(key, "=") {
+		encoding = encoding.WithPadding(base32.NoPadding)
+	}
+	raw, err := encoding.DecodeString(key)
+	if err != nil || len(raw) == 0 || encoding.EncodeToString(raw) != key {
+		return nil, invalid
+	}
+	uri := "otpauth://totp/" + url.PathEscape(label) + "?secret=" + strings.TrimRight(key, "=") + "&issuer=ngvone"
+	img, err := qr.Encode(uri, qr.M, qr.Auto)
+	if err != nil {
+		return nil, invalid
+	}
+	var buf bytes.Buffer
+	if png.Encode(&buf, img) != nil {
+		return nil, invalid
+	}
+	return buf.Bytes(), nil
 }

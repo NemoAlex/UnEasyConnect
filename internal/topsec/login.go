@@ -88,7 +88,9 @@ var authErrorReasons = map[int]string{
 	-40091: "账号已过期",
 	-40094: "无法连接认证服务器",
 	-40095: "与认证服务器通信失败",
+	-40190: "需要绑定 TOTP，请手动连接并用身份验证器扫码",
 	-40191: "动态验证码验证失败",
+	-40192: "需要 TOTP 动态口令，请手动连接或配置 vpn.totp_secret",
 	-40193: "离线时间超限，账号已被禁用",
 	-40199: "管理员要求修改密码",
 	-40201: "动态口令认证失败",
@@ -158,7 +160,7 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 	c.attempted = true
 	c.captchaFetched = false
 	path := "/vone/login/user_pswd"
-	var submittedCode bool
+	var submittedCode, submittedTOTP bool
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -185,13 +187,16 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 		case ae.Code == -40039 && !submittedCode:
 			submittedCode = true
 			form, err = c.challengeForm(ctx, ae, user, b, cookies)
+		case (ae.Code == -40190 || ae.Code == -40192) && !submittedTOTP:
+			submittedTOTP = true
+			form, err = c.totpForm(ctx, ae, user, password, b)
 		default:
 			if ae.RequiresPasswordChange() && !c.passwordChangeAttempted {
 				c.passwordChangePending = true
 				c.passwordChangeCredential = credentialDigest(user, password)
 			}
 			// Only the initial password submission may request a missing image.
-			if answer == "" && !submittedCode &&
+			if answer == "" && !submittedCode && !submittedTOTP &&
 				(ae.Code == -40016 || (c.captchaAutomatic && ae.Code == -40026)) {
 				c.captchaRequired = true
 				c.attempted = false

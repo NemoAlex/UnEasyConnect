@@ -286,6 +286,11 @@ func TestGatewayDrafts(t *testing.T) {
 	if f := save(); f.VPN.ATrust != nil || f.VPN.TOTPSecret != "" || f.Network.Mode != "socks" {
 		t.Fatal("inactive protocol in file")
 	}
+	w.Find("id:TOTP 密钥来源")
+	w.Type("id:TOTP 密钥", "MZXW6YTBOI")
+	if f := save(); f.VPN.Protocol != "topsec" || f.VPN.TOTPSecret != "MZXW6YTBOI" {
+		t.Fatal("TopSAP TOTP setting not saved")
+	}
 	w.Press("aTrust")
 	if f := save(); f.Network.Mode != "web" || f.VPN.ATrust.LoginMethod != "portal" || f.VPN.ATrust.AuthDomain != "" || f.VPN.Password != "" || f.Connection.TLS.Verify != nil && !*f.Connection.TLS.Verify {
 		t.Fatal("handoff draft")

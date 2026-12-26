@@ -1,9 +1,11 @@
 package topsec
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"image/png"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +17,8 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/boombuler/barcode/qr"
+	"github.com/pquerna/otp/totp"
 	"uneasyconnect/internal/easyconnect"
 )
 
@@ -69,6 +73,10 @@ func TestNGChallengeForms(t *testing.T) {
 			url.Values{"U": {"YWRtaW4="}, "SMS": {"001234"}, "SMS_TIME": {"25"}}},
 		{"radius", `{"Ret":-40039}`, "Challenge_state=a+/b==", "ab+C=7",
 			url.Values{"radius_U": {"YWRtaW4="}, "Base64_radius_U": {""}, "radius_challenge_state": {"a+/b=="}, "radius_SMS": {"ab+C=7"}}},
+		{"bind-totp", `{"Ret":-40190,"otp":"A/B?demo|JBSWY3DPEHPK3PXP"}`, "sv_un=bound", "012345",
+			url.Values{"U": {"YWRtaW4="}, "P": {"cGFzcw=="}, "SMS": {"012345"}}},
+		{"totp", `{"Ret":-40192}`, "sv_un=bound", "123456",
+			url.Values{"U": {"YWRtaW4="}, "P": {"cGFzcw=="}, "SMS": {"123456"}}},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			prompts := 0
@@ -82,8 +90,20 @@ func TestNGChallengeForms(t *testing.T) {
 						t.Fatal("missing SMS expiry")
 					}
 				}
+				if ch.Kind == "bind-totp" {
+					want, _ := qr.Encode("otpauth://totp/A%2FB%3Fdemo?secret=JBSWY3DPEHPK3PXP&issuer=ngvone", qr.M, qr.Auto)
+					var buf bytes.Buffer
+					if png.Encode(&buf, want) != nil || !bytes.Equal(buf.Bytes(), ch.Image) || strings.Contains(ch.Message, "JBSWY") {
+						t.Fatal("invalid enrollment QR or secret shown as text")
+					}
+				} else if len(ch.Image) != 0 {
+					t.Fatal("unexpected enrollment image")
+				}
 				return tc.answer, nil
 			}}
+			if tc.kind != "totp" {
+				opts.TOTPProvider = func(context.Context) (string, error) { t.Fatal("read unrelated or old key"); return "", nil }
+			}
 			c, count := challengeClient(t, opts, func(n int, w http.ResponseWriter, r *http.Request) {
 				if n == 1 {
 					w.Header().Add("Set-Cookie", tc.cookie+"; Path=/vone/login/; Secure")
@@ -129,6 +149,34 @@ func TestNGCodeExpiry(t *testing.T) {
 	})
 }
 
+func TestNGConfiguredTOTP(t *testing.T) {
+	for _, source := range []string{"provider", "secret"} {
+		t.Run(source, func(t *testing.T) {
+			var reads int
+			opts := easyconnect.Options{NonInteractive: true}
+			if source == "secret" {
+				opts.TOTPSecret = "JBSWY3DPEHPK3PXP"
+			} else {
+				opts.TOTPProvider = func(context.Context) (string, error) { reads++; return "000001", nil }
+			}
+			c, count := challengeClient(t, opts, func(n int, w http.ResponseWriter, r *http.Request) {
+				if n == 1 {
+					fmt.Fprint(w, `{"Ret":-40192}`)
+					return
+				}
+				code := r.FormValue("SMS")
+				if source == "provider" && code != "000001" || source == "secret" && !totp.Validate(code, opts.TOTPSecret) {
+					t.Error("wrong TOTP source")
+				}
+				fmt.Fprint(w, loginOK)
+			})
+			if err := c.Login(t.Context(), "admin", "pass", nil); err != nil || count.Load() != 2 || source == "provider" && reads != 1 {
+				t.Fatal("configured TOTP failed", err)
+			}
+		})
+	}
+}
+
 func TestNGChallengeStops(t *testing.T) {
 	for _, tc := range []struct {
 		name, body, cookie, answer, next string
@@ -138,12 +186,18 @@ func TestNGChallengeStops(t *testing.T) {
 		{"empty", `{"Ret":-40039}`, "", "", "", false, 1},
 		{"invalid SMS", `{"Ret":-40039}`, "", "123&456", "", false, 1},
 		{"no attempts", `{"Ret":-40039}`, "topsecsvfff=0", "", "", false, 0},
+		{"invalid binding", `{"Ret":-40190,"otp":"test|sensitive&issuer=other"}`, "", "", "", false, 0},
+		{"invalid TOTP", `{"Ret":-40192}`, "", "123abc", "", false, 1},
 		{"repeated SMS", `{"Ret":-40039}`, "", "123456", `{"Ret":-40039}`, false, 1},
 		{"rejected RADIUS", `{"Ret":-40039}`, "Challenge_state=sensitive", "123456", `{"Ret":-40045}`, false, 1},
+		{"repeated TOTP", `{"Ret":-40192}`, "", "123456", `{"Ret":-40192}`, false, 1},
+		{"wrong TOTP", `{"Ret":-40192}`, "", "123456", `{"Ret":-40191,"msg":"sensitive"}`, false, 1},
 		{"late captcha", `{"Ret":-40039}`, "", "123456", `{"Ret":-40026}`, false, 1},
 		{"uncertain", `{"Ret":-40039}`, "", "123456", "lost", false, 1},
 		{"background SMS", `{"Ret":-40039}`, "", "", "", true, 0},
 		{"background RADIUS", `{"Ret":-40039}`, "Challenge_state=sensitive", "", "", true, 0},
+		{"background binding", `{"Ret":-40190,"otp":"test|JBSWY3DPEHPK3PXP"}`, "", "", "", true, 0},
+		{"background TOTP", `{"Ret":-40192}`, "", "", "", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prompts := 0

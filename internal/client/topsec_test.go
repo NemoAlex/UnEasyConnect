@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -84,5 +86,43 @@ func TestTopsecCLILoginEncoding(t *testing.T) {
 	}
 	if posts != 1 {
 		t.Fatal("unexpected credential retry")
+	}
+}
+
+func TestTopsecTOTPSourceCLI(t *testing.T) {
+	policy, err := os.ReadFile("../topsec/testdata/auth_param.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var posts atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vone/login/auth_param":
+			io.WriteString(w, strings.ReplaceAll(string(policy), `protocol:"1"`, `protocol:"0"`))
+		case "/":
+		case "/vone/login/user_pswd":
+			if posts.Add(1) == 1 {
+				if r.FormValue("SMS") != "" {
+					t.Error("code sent before challenge")
+				}
+				io.WriteString(w, `{"Ret":-40192}`)
+				return
+			}
+			if r.FormValue("SMS") != "001234" {
+				t.Error("missing dynamic code")
+			}
+			io.WriteString(w, `{"Ret":0,"topafasfasfassession_id":"session"}`)
+		case "/vone/login/logout":
+			io.WriteString(w, `{"Ret":0}`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("UEC_TOPSEC_OTP", "001234")
+	path := writeConfig(t, fmt.Sprintf("vpn: {protocol: topsec, server: '%s', username: demo, password: example, totp_code: {env: UEC_TOPSEC_OTP}}\nconnection: {tls: {verify: false}}\nnetwork: {mode: tun}\n", srv.URL))
+	var out strings.Builder
+	if err := Run(t.Context(), []string{"debug", "login", "-config", path}, &out); err != nil || posts.Load() != 2 || strings.Contains(out.String(), "001234") {
+		t.Fatal("configured CLI TOTP failed", err)
 	}
 }

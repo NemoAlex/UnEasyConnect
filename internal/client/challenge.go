@@ -261,6 +261,8 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		fmt.Fprint(os.Stderr, "请输入 6 位动态口令：")
 	} else if ch.Kind == "custom-token" {
 		fmt.Fprint(os.Stderr, "请输入令牌设备上的动态口令：")
+	} else if ch.Kind == "totp" {
+		fmt.Fprint(os.Stderr, "请输入 6 位动态口令：")
 	} else if ch.Kind == "radius" {
 		fmt.Fprint(os.Stderr, "请输入 RADIUS 口令：")
 	} else if ch.Kind == "click-captcha" {

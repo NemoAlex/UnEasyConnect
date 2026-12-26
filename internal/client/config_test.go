@@ -225,7 +225,10 @@ func TestTOTPProfiles(t *testing.T) {
 		{"easyconnect" + shared, false},
 		{"easyconnect" + legacy, false},
 		{"easyconnect" + shared + legacy, false},
-		{"topsec" + shared, true},
+		{"topsec" + shared, false},
+		{"topsec" + legacy, true},
+		{"topsec" + shared + "\n  totp_code: '123456'", true},
+		{"topsec\n  totp_secret: BAD!", true},
 		{"easyconnect" + legacy + "\n  totp_secret: OTHER", true},
 	} {
 		path := writeConfig(t, strings.Replace(minimalConfig, "easyconnect", tc.input, 1))

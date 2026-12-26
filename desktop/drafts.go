@@ -94,18 +94,11 @@ func (c *controller) switchProtocol(next string) {
 		// Preserve shared credentials on first use, except SMS and non-password methods.
 		if v.ATrust == nil || v.ATrust.LoginMethod == "" || v.ATrust.LoginMethod == "password" {
 			dst.VPN.Username, dst.VPN.Password = v.Username, v.Password
+			dst.VPN.TOTPCode, dst.VPN.TOTPSecret = v.TOTPCode, v.TOTPSecret
 			dst.Sources = client.Sources{}
-			for _, k := range []string{"vpn.username", "vpn.password"} {
+			for _, k := range []string{"vpn.username", "vpn.password", "vpn.totp_code", "vpn.totp_secret"} {
 				if s, ok := prev.Sources[k]; ok {
 					dst.Sources[k] = s
-				}
-			}
-			if next != "topsec" {
-				dst.VPN.TOTPCode, dst.VPN.TOTPSecret = v.TOTPCode, v.TOTPSecret
-				for _, k := range []string{"vpn.totp_code", "vpn.totp_secret"} {
-					if s, ok := prev.Sources[k]; ok {
-						dst.Sources[k] = s
-					}
 				}
 			}
 		}

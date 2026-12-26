@@ -192,9 +192,6 @@ func decodeProfile(b []byte) (Profile, Sources, error) {
 	if code && (secret || legacy) || secret && legacy && (refs["vpn.totp_secret"].present() || refs["vpn.easyconnect.totp_secret"].present()) {
 		return raw, nil, errors.New("TOTP 密钥与动态验证码只能配置一个来源")
 	}
-	if raw.VPN.Protocol == "topsec" && (code || secret || legacy) {
-		return raw, nil, errors.New("vpn.totp_secret and vpn.totp_code require easyconnect or atrust")
-	}
 	return raw, refs, nil
 }
 
@@ -225,9 +222,6 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	c := Config{sources: refs, profilePath: path, totpCode: raw.VPN.TOTPCode}
 	hasUser := raw.VPN.Username != "" || refs["vpn.username"].present()
 	hasPassword := raw.VPN.Password != "" || refs["vpn.password"].present()
-	if raw.VPN.Protocol == "topsec" && c.otpProvider() != nil {
-		return c, errors.New("TopSAP 不支持 TOTP")
-	}
 	c.Protocol = raw.VPN.Protocol
 	c.Server = raw.VPN.Server
 	c.Username = raw.VPN.Username
@@ -236,9 +230,6 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 		return c, errors.New("vpn.protocol must be easyconnect, atrust or topsec")
 	}
 	c.TOTPSecret = strings.TrimSpace(raw.VPN.TOTPSecret)
-	if c.Protocol == "topsec" && c.TOTPSecret != "" {
-		return c, errors.New("vpn.totp_secret requires easyconnect or atrust")
-	}
 	if c.TOTPSecret != "" {
 		secret, err := parseTOTPSecret(c.TOTPSecret)
 		if err != nil {

@@ -399,9 +399,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 			c.sourceField(cx, "vpn.username", "用户名", &v.Username, "VPN 账号", false),
 			c.sourceField(cx, "vpn.password", "密码", &v.Password, "输入密码", true))
 	}
-	if v.Protocol == "easyconnect" || v.Protocol == "atrust" {
-		authGroup.Children = append(authGroup.Children, c.totpField(cx))
-	}
+	authGroup.Children = append(authGroup.Children, c.totpField(cx))
 	switch v.Protocol {
 	case "atrust":
 		if !c.handoff() {
