@@ -117,6 +117,7 @@ type Session struct {
 	totpProvider    func(context.Context) (string, error)
 	nonInteractive  bool
 	allowWebCaptcha bool
+	allowRadius     bool
 
 	deviceUnbindSent bool
 	deviceApplySent  bool
@@ -247,6 +248,7 @@ type LoginOptions struct {
 	TOTPProvider     func(context.Context) (string, error)
 	NonInteractive   bool
 	AllowWebCaptcha  bool
+	AllowRadius      bool
 	ChallengeHandler authchallenge.Handler
 }
 
@@ -379,7 +381,9 @@ func (s *Session) continueAuth(step authStep) error {
 			case "auth/sms", "auth/customSms":
 				return fmt.Errorf("aTrust 短信验证需要交互式终端或桌面版")
 			case "auth/radius", "auth/challenge":
-				return fmt.Errorf("aTrust 需要 RADIUS 口令，请手动连接")
+				if !s.allowRadius {
+					return fmt.Errorf("aTrust 需要 RADIUS 口令，请手动连接")
+				}
 			case "auth/https":
 				return fmt.Errorf("aTrust 需要自定义令牌，请手动连接")
 			}
@@ -477,6 +481,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	s.captchaType = opts.CaptchaType
 	s.nonInteractive = opts.NonInteractive
 	s.allowWebCaptcha = opts.AllowWebCaptcha
+	s.allowRadius = opts.AllowRadius && opts.ChallengeHandler != nil
 	s.passwordChange = opts.PasswordChange
 	defer func() {
 		s.passwordChange = nil

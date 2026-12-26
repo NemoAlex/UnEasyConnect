@@ -290,6 +290,10 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		if headless {
 			opts.NonInteractive = true
 		}
+		allowRadius := reconnecting && cfg.session != nil && cfg.session.retrying && cfg.session.manager.ChallengeUI != nil
+		if allowRadius {
+			opts.ChallengeHandler = cfg.challenge
+		}
 		var id string
 		if *mode != "probe" {
 			id, err = persistentDeviceID(cfg.ATrustDeviceID, configPath, ".atrust-device-id")
@@ -319,6 +323,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 			ac.PinDomain = cfg.domainPinned
 			ac.AllowRememberDomain = !reconnecting && cfg.canRememberDomain()
 			ac.SetCaptchaType(cfg.ATrustCaptcha)
+			ac.AllowRadius = allowRadius
 			ac.AllowWebCaptcha = opts.NonInteractive && !reconnecting && !useTerminalCaptcha(ctx)
 			if cfg.ATrustMethod == "" && !reconnecting && !opts.NonInteractive {
 				ac.PasswordChange = &auth.PasswordChange{Old: cfg.Password, Prompt: func(policy auth.PasswordPolicy) (string, string, error) {
