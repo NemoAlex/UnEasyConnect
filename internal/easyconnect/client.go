@@ -90,6 +90,7 @@ type Options struct {
 	ChallengeHandler ChallengeHandler
 	TOTPSecret       string
 	TOTPProvider     func(context.Context) (string, error)
+	UnlockCert       func(string) (*tls.Certificate, error)
 	CertificateLogin bool
 	Certificate      *tls.Certificate
 	HID              *DeviceIdentity
@@ -106,6 +107,7 @@ type Client struct {
 	challenge       ChallengeHandler
 	totpSecret      string
 	totpProvider    func(context.Context) (string, error)
+	unlockCert      func(string) (*tls.Certificate, error)
 	certLogin       bool
 	certificate     *tls.Certificate
 	hid             *DeviceIdentity
@@ -152,7 +154,7 @@ func New(o Options) (*Client, error) {
 		cp := *o.HID
 		hidCopy = &cp
 	}
-	return &Client{nonInteractive: o.NonInteractive, disableSMS: o.DisableSMS, challenge: o.ChallengeHandler, totpSecret: o.TOTPSecret, totpProvider: o.TOTPProvider, certificate: o.Certificate, certLogin: o.CertificateLogin, hid: hidCopy, server: net.JoinHostPort(u.Hostname(), port), dialer: o.Dialer, timeout: o.Timeout, tls: cfg, fingerprints: o.Fingerprints, http: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("VPN redirects are not supported") }}}, nil
+	return &Client{nonInteractive: o.NonInteractive, disableSMS: o.DisableSMS, challenge: o.ChallengeHandler, totpSecret: o.TOTPSecret, totpProvider: o.TOTPProvider, certificate: o.Certificate, unlockCert: o.UnlockCert, certLogin: o.CertificateLogin, hid: hidCopy, server: net.JoinHostPort(u.Hostname(), port), dialer: o.Dialer, timeout: o.Timeout, tls: cfg, fingerprints: o.Fingerprints, http: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("VPN redirects are not supported") }}}, nil
 }
 func (c *Client) Close() {
 	c.http.CloseIdleConnections()

@@ -59,6 +59,9 @@ func (c *controller) PromptChallenge(ctx context.Context, path string, ch easyco
 
 func (c *controller) promptChallenge(ctx context.Context, path string, ch easyconnect.Challenge, page *browserlogin.Page) (string, error) {
 	label := map[string]string{"spa": "SPA 安全码", "spa-probe": "SPA 安全码", "one_key": "一键登录", "portal": "浏览器会话交接", "alert": "网关策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
+	if ch.Kind == "cert-password" {
+		label = "P12/PFX 证书密码"
+	}
 	if ch.Kind == "domain" && ch.Message != "" {
 		label = "选择登录入口"
 	}
@@ -218,7 +221,10 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 					cancel()
 					return
 				}
-				answer = strings.TrimSpace(input.GetUntracked())
+				answer = input.GetUntracked()
+				if ch.Kind != "cert-password" {
+					answer = strings.TrimSpace(answer)
+				}
 				if answer != "" {
 					win.Close()
 				}
@@ -230,6 +236,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				body.Children = append(body.Children, text("短信接收号码 "+ch.Recipient, "text-sm"))
 			}
 			field := label
+			if ch.Kind == "cert-password" {
+				body.Children = append(body.Children, text("仅在本机解锁客户端证书，密码不会保存。", "text-sm"))
+			}
 			if probe || ch.Kind == "spa" {
 				body.Children = append(body.Children, text("接入 "+ch.Message+"，安全码仅本次使用。", "text-sm"))
 			}
@@ -330,7 +339,12 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				}
 				actions.Children = append(actions.Children, button("换一张", false, nil, refresh))
 			}
-			actions.Children = append(actions.Children, button("取消", false, nil, cancel), button("验证", true, func() bool { return strings.TrimSpace(input.Get()) == "" }, submit))
+			actions.Children = append(actions.Children, button("取消", false, nil, cancel), button("验证", true, func() bool {
+				if ch.Kind == "cert-password" {
+					return input.Get() == ""
+				}
+				return strings.TrimSpace(input.Get()) == ""
+			}, submit))
 			body.Children = append(body.Children, actions)
 			if ch.Kind == "cas" && ch.OpenCAS != nil {
 				return casChallenge(cx, ctx, ch, body, cancel, func(callback string) {

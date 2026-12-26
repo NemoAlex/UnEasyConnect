@@ -6,9 +6,9 @@ vpn:
   totp_secret: ""  # 可选，Base32 密钥或 otpauth://totp/ 链接
   easyconnect:
     login_method: password  # cert 使用客户端证书直接登录，需留空用户名和密码
-    client_certificate:  # 可选；cert 和 key 须同时填写
-      cert: ""  # 证书认证时填写，PEM 路径
-      key: ""  # 证书认证时填写，私钥路径
+    client_certificate:  # 可选，使用 P12/PFX 时仅填写 cert
+      cert: ""  # PEM、P12 或 PFX 文件路径
+      key: ""  # PEM 私钥文件路径
     # hid:  # 可选；留空时自动采集本机硬件特征码（macOS / Linux / Windows）
     #   id: ""  # 1 至 5 段拼接的 32 位十六进制硬件特征码
     #   mac: ""  # 可选，xx-xx-xx-xx-xx-xx

@@ -496,7 +496,11 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 			return c, errors.New("debug check requires -url with an HTTP(S) target")
 		}
 	}
-	if (c.ClientCert == "") != (c.ClientKey == "") {
+	if c.isPKCS12() {
+		if c.ClientKey != "" {
+			return c, errors.New("P12/PFX 证书已包含私钥，请留空 client_certificate.key")
+		}
+	} else if (c.ClientCert == "") != (c.ClientKey == "") {
 		return c, errors.New("client_certificate.cert and key must be supplied together")
 	}
 	for _, p := range []*string{&c.CA, &c.ClientCert, &c.ClientKey} {

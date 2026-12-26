@@ -142,8 +142,8 @@ EasyConnect 和 aTrust 的「TOTP 密钥」可粘贴已绑定账号的标准链�
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `vpn.easyconnect.login_method` | `password` | 选择 `password` 账号密码登录，或 `cert` 客户端证书直接登录。 |
-| `vpn.easyconnect.client_certificate.cert` | 空 | 客户端证书的 PEM 文件路径。 |
-| `vpn.easyconnect.client_certificate.key` | 空 | 与客户端证书匹配的 PEM 私钥文件路径。 |
+| `vpn.easyconnect.client_certificate.cert` | 空 | 客户端证书的 PEM、P12 或 PFX 文件路径。 |
+| `vpn.easyconnect.client_certificate.key` | 空 | 与客户端证书匹配的 PEM 私钥文件路径。P12/PFX 请留空。 |
 | `vpn.easyconnect.hid.id` | 自动采集 | 可选，手动指定 1–5 段拼接的 32 位十六进制硬件特征码（32/64/96/128/160 位）。 |
 | `vpn.easyconnect.hid.mac` | 自动采集 | 可选，与 `hid.id` 同时填写，指定上报的 MAC 地址（支持冒号或短横线分隔）。 |
 | `vpn.easyconnect.hid.hostname` | 自动采集 | 可选，与 `hid.id` 同时填写，指定上报的主机名原文（请求时自动 Base64 编码）。 |
@@ -152,7 +152,7 @@ EasyConnect 和 aTrust 的「TOTP 密钥」可粘贴已绑定账号的标准链�
 
 直接登录时将登录方式设为 `cert`，留空用户名和密码，开启网关证书验证。使用系统 TUN 或独立 SOCKS5，断线后请手动重连。如只在密码登录后验证证书，保留 `password`。
 
-证书和私钥必须同时填写或同时留空。相对路径以 YAML 文件所在目录为准。客户端证书用于向网关证明身份，验证网关证书所用的 CA 则填在 `connection.tls.ca`。
+PEM 证书和私钥必须同时填写或同时留空。使用 P12/PFX 时，只需在「客户端证书」中选择包含证书和私钥的文件。需要密码时，客户端会在证书认证时提示输入，仅在本机解锁，不写入配置。命令行版需交互式终端。加密文件的证书有效期和私钥匹配关系在解锁时检查。相对路径以 YAML 文件所在目录为准。客户端证书用于向网关证明身份，验证网关证书所用的 CA 则填在 `connection.tls.ca`。
 
 ```yaml
 vpn:

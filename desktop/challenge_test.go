@@ -28,6 +28,7 @@ func TestChallengeWindow(t *testing.T) {
 		t.Skip("uses in-process controller")
 	}
 	for _, tc := range []struct{ kind, label, want string }{
+		{"cert-password", "P12/PFX 证书密码", " test pass "},
 		{"spa", "SPA 安全码", "example-code"}, {"spa", "SPA 安全码", ""},
 		{"device-apply", "申请添加可信设备", "office-computer"},
 		{"device-apply", "申请添加可信设备", ""},
@@ -74,6 +75,10 @@ func TestChallengeWindow(t *testing.T) {
 			case "spa":
 				if !win.Find("id:" + tc.label).Input.Masked {
 					t.Fatal("unmasked SPA input")
+				}
+			case "cert-password":
+				if !win.Find("id:" + tc.label).Input.Masked {
+					t.Fatal("certificate password exposed")
 				}
 			case "sms", "radius":
 				field := win.Find("id:" + tc.label).Input

@@ -17,6 +17,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	gvisor.dev/gvisor v0.0.0-20250503011706-39ed1f5ac29c
 	inet.af/netaddr v0.0.0-20230525184311-b8eac61e914a
+	software.sslmate.com/src/go-pkcs12 v0.7.4
 )
 
 require (

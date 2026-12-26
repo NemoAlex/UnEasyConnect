@@ -203,6 +203,10 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		fmt.Fprintf(os.Stderr, "请核对登录站点并在浏览器中打开以下链接：\n%s\n粘贴本次登录的完整 HTTPS 网关回调地址（输入隐藏，留空取消，请勿分享）：", ch.LoginURL)
 		return prompt.read(ctx, fd)
 	}
+	if ch.Kind == "cert-password" {
+		fmt.Fprint(os.Stderr, "请输入 P12/PFX 证书密码（输入隐藏，仅本次使用）：")
+		return prompt.read(ctx, fd)
+	}
 	if ch.Kind == "spa" {
 		fmt.Fprintf(os.Stderr, "SPA 安全码（%s，仅本次使用，输入隐藏）：", ch.Message)
 		return prompt.read(ctx, fd)

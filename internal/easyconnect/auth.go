@@ -220,12 +220,36 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 // Restrict client identity to the certificate transaction. A gateway may
 // request an optional certificate during other TLS handshakes as well.
 func (c *Client) authenticateCertificate(ctx context.Context) ([]byte, error) {
-	if c.certificate == nil {
+	cert := c.certificate
+	if cert == nil && c.unlockCert != nil {
+		if c.nonInteractive || c.challenge == nil {
+			return nil, errors.New("EasyConnect 需要解锁 P12/PFX 证书，请手动连接")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		// Whitespace can be part of the password, unlike OTP input.
+		password, err := c.challenge(ctx, Challenge{Kind: "cert-password"})
+		if err != nil {
+			return nil, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if password == "" {
+			return nil, errors.New("未输入 P12/PFX 证书密码")
+		}
+		cert, err = c.unlockCert(password)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cert == nil {
 		return nil, errors.New("EasyConnect 要求客户端证书，请配置 vpn.easyconnect.client_certificate")
 	}
 	tr := c.http.Transport.(*http.Transport).Clone()
 	tr.TLSClientConfig = c.tls.Clone()
-	tr.TLSClientConfig.Certificates = []tls.Certificate{*c.certificate}
+	tr.TLSClientConfig.Certificates = []tls.Certificate{*cert}
 	tr.TLSClientConfig.Renegotiation = tls.RenegotiateOnceAsClient
 	defer tr.CloseIdleConnections()
 	client := *c.http

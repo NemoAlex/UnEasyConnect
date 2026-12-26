@@ -51,21 +51,32 @@ func (cfg *Config) loadTLSFiles(opts *easyconnect.Options) ([]byte, error) {
 		ca = data
 		opts.RootCAs = pool
 	}
+	if cfg.isPKCS12() {
+		return ca, loadPKCS12(cfg.ClientCert, opts)
+	}
 	if cfg.ClientCert != "" {
 		pair, err := tls.LoadX509KeyPair(cfg.ClientCert, cfg.ClientKey)
 		if err != nil {
 			return nil, fmt.Errorf("请检查 客户端证书、私钥文件及其匹配关系：%w", err)
 		}
-		for _, der := range pair.Certificate {
-			cert, err := x509.ParseCertificate(der)
-			if err != nil {
-				return nil, errors.New("无法解析 客户端证书链")
-			}
-			if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
-				return nil, fmt.Errorf("客户端证书链中有证书不在有效期内（%s 至 %s）", cert.NotBefore.Format(time.RFC3339), cert.NotAfter.Format(time.RFC3339))
-			}
+		if err := checkCertificateDates(&pair, now); err != nil {
+			return nil, err
 		}
 		opts.Certificate = &pair
 	}
 	return ca, nil
+}
+
+func checkCertificateDates(pair *tls.Certificate, now time.Time) error {
+	for _, der := range pair.Certificate {
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			return errors.New("无法解析 客户端证书链")
+		}
+		if now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+			return fmt.Errorf("客户端证书链中有证书不在有效期内（%s 至 %s）", cert.NotBefore.Format(time.RFC3339), cert.NotAfter.Format(time.RFC3339))
+		}
+	}
+
+	return nil
 }

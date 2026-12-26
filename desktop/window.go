@@ -382,7 +382,9 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.username", "手机号", &v.Username, "手机号或区号-手机号"))
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "qrcode":
 		authGroup.Children = append(authGroup.Children, gatewayHint("用手机扫码并确认，客户端会自动继续登录。"))
-	case c.easyConnectCert(), v.Protocol == "atrust" && v.ATrust.LoginMethod == "cert":
+	case c.easyConnectCert():
+		authGroup.Children = append(authGroup.Children, gatewayHint("请在高级设置中选择 PEM 证书和私钥，或选择 P12/PFX 文件。"))
+	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "cert":
 		authGroup.Children = append(authGroup.Children, gatewayHint("请在高级设置中填写证书及私钥路径。"))
 	case v.Protocol == "atrust" && (v.ATrust.LoginMethod == "one_key" || v.ATrust.LoginMethod == "portal"):
 		authGroup.Children = append(authGroup.Children, gatewayHint("需要本机官方客户端使用同一网关。确认后通过本机服务交接登录状态。"))
@@ -565,8 +567,8 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 		ec := v.EasyConnect
 		cert := &ec.Certificate
 		form.Children = append(form.Children,
-			c.yamlFileField(cx, "vpn.easyconnect.client_certificate.cert", "客户端证书", "选择客户端证书", "", &cert.Cert, "可选，PEM 文件"),
-			c.yamlFileField(cx, "vpn.easyconnect.client_certificate.key", "证书私钥", "选择证书私钥", "", &cert.Key, "与证书同时填写"))
+			c.yamlFileField(cx, "vpn.easyconnect.client_certificate.cert", "客户端证书", "选择客户端证书", "", &cert.Cert, "PEM、P12 或 PFX 文件"),
+			c.yamlFileField(cx, "vpn.easyconnect.client_certificate.key", "证书私钥", "选择证书私钥", "", &cert.Key, "使用 P12/PFX 时留空"))
 		manual := core.NewSignal(cx, ec.HID != nil)
 		form.Children = append(form.Children, ui.FormRow{Title: "手动指定硬件特征码", Detail: "默认自动采集本机设备信息。", Control: ui.Switch{
 			Label: "手动指定硬件特征码", TestID: "手动指定硬件特征码", Disabled: func() bool { return c.locked() || c.external("vpn.easyconnect.hid") }, Checked: manual.Get,
