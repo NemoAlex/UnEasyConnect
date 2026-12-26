@@ -322,6 +322,24 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	gatewayGroup := ui.FormSection{Title: "网关与协议", Children: []core.Node{protocol, address}}
 
 	authGroup := ui.FormSection{Title: "身份认证"}
+	if v.Protocol == "easyconnect" {
+		if v.EasyConnect == nil {
+			v.EasyConnect = &client.EasyConnectOptions{}
+		}
+		if c.external("vpn.easyconnect.login_method") {
+			authGroup.Children = append(authGroup.Children, yamlRow("登录方式"))
+		} else {
+			method := v.EasyConnect.LoginMethod
+			if method == "" {
+				method = "password"
+			}
+			authGroup.Children = append(authGroup.Children, choiceRow("登录方式", func() string { return method }, func(next string) {
+				c.switchEasyConnectMethod(next)
+				c.changed()
+				c.redraw()
+			}, c.locked, "password", "账号密码", "cert", "客户端证书"))
+		}
+	}
 	if v.Protocol == "atrust" {
 		if v.ATrust == nil {
 			v.ATrust = &client.ATrustOptions{}
@@ -364,7 +382,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.username", "手机号", &v.Username, "手机号或区号-手机号"))
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "qrcode":
 		authGroup.Children = append(authGroup.Children, gatewayHint("用手机扫码并确认，客户端会自动继续登录。"))
-	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "cert":
+	case c.easyConnectCert(), v.Protocol == "atrust" && v.ATrust.LoginMethod == "cert":
 		authGroup.Children = append(authGroup.Children, gatewayHint("请在高级设置中填写证书及私钥路径。"))
 	case v.Protocol == "atrust" && (v.ATrust.LoginMethod == "one_key" || v.ATrust.LoginMethod == "portal"):
 		authGroup.Children = append(authGroup.Children, gatewayHint("需要本机官方客户端使用同一网关。确认后通过本机服务交接登录状态。"))
@@ -383,10 +401,6 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		authGroup.Children = append(authGroup.Children, c.totpField(cx))
 	}
 	switch v.Protocol {
-	case "easyconnect":
-		if v.EasyConnect == nil {
-			v.EasyConnect = &client.EasyConnectOptions{}
-		}
 	case "atrust":
 		if !c.handoff() {
 			authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.atrust.auth_domain", "认证域", &v.ATrust.AuthDomain, "留空自动获取，多域时登录选择"))
@@ -423,7 +437,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	switch {
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "sms":
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("手机号登录需要手动输入短信验证码，断线后请手动连接。"))
-	case v.Protocol == "atrust" && (v.ATrust.BrowserLogin() || v.ATrust.LoginMethod == "cert" || v.ATrust.LoginMethod == "qrcode"):
+	case c.easyConnectCert(), v.Protocol == "atrust" && (v.ATrust.BrowserLogin() || v.ATrust.LoginMethod == "cert" || v.ATrust.LoginMethod == "qrcode"):
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("断线后请手动重新连接。"))
 	case c.external("connection.reconnect"):
 		policyGroup.Children = append(policyGroup.Children, yamlRow("断线后自动重连"))
@@ -599,6 +613,9 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 	switch c.tab.Get() {
 	case "本机接入":
 		modes := accessModes(c.file.VPN.Protocol)
+		if c.easyConnectCert() {
+			modes = []string{"socks", "独立 SOCKS5", "tun", "系统 TUN"}
+		}
 		if c.file.VPN.Protocol == "atrust" {
 			modes = append(modes, "web", "网页应用")
 		}

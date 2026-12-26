@@ -5,6 +5,7 @@ vpn:
   password: ""
   totp_secret: ""  # 可选，Base32 密钥或 otpauth://totp/ 链接
   easyconnect:
+    login_method: password  # cert 使用客户端证书直接登录，需留空用户名和密码
     client_certificate:  # 可选；cert 和 key 须同时填写
       cert: ""  # 证书认证时填写，PEM 路径
       key: ""  # 证书认证时填写，私钥路径

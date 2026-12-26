@@ -126,7 +126,7 @@ func (c *Client) answer(ctx context.Context, ch Challenge) (string, error) {
 }
 
 func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, verifyOnly bool) (map[string]string, error) {
-	var hidSubmitted bool
+	var hidSubmitted, certSubmitted bool
 	var sms smsResends
 	for step := 0; step < 4; step++ {
 		next, service := fields["NextAuth"], fields["NextService"]
@@ -149,20 +149,12 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			hidSubmitted = stage == hidEnrollment
 		case next == "7" || service == "auth/token":
 			body, err = c.authenticateToken(ctx, fields)
-		case next == "0":
-			if c.certificate == nil {
-				return nil, errors.New("EasyConnect 要求客户端证书，请配置 vpn.easyconnect.client_certificate 下的 cert 和 key")
+		case next == "0" || service == "auth/logincert":
+			if certSubmitted {
+				return nil, errors.New("EasyConnect 网关重复要求证书认证，请检查证书及登录方式")
 			}
-			tr := c.http.Transport.(*http.Transport).Clone()
-			tr.TLSClientConfig = c.tls.Clone()
-			tr.TLSClientConfig.Certificates = []tls.Certificate{*c.certificate}
-			tr.TLSClientConfig.Renegotiation = tls.RenegotiateOnceAsClient
-			old := c.http.Transport
-			c.http.CloseIdleConnections()
-			c.http.Transport = tr
-			body, err = c.requestRaw(ctx, "POST", "/por/login_cert.csp?anti_replay=1&encrypt=1&type=cs", nil)
-			tr.CloseIdleConnections()
-			c.http.Transport = old
+			certSubmitted = true
+			body, err = c.authenticateCertificate(ctx)
 		default:
 			return nil, errors.New("EasyConnect 网关要求当前客户端尚未支持的追加认证")
 		}
@@ -193,8 +185,8 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			success = parseErr == nil && hidStepSucceeded(stage, parsed)
 		case next == "7" || service == "auth/token":
 			success = validReply && authStepSucceeded(parsed, strings.Contains(text, "Totp auth succ"))
-		case next == "0":
-			success = parsed["Result"] == "1" || strings.Contains(text, "Auth cert suc") || strings.Contains(text, "Login successfully")
+		case next == "0" || service == "auth/logincert":
+			success = validReply && authStepSucceeded(parsed, strings.Contains(text, "Auth cert suc") || strings.Contains(text, "Login successfully"))
 		}
 		if !success {
 			if radiusChallenge(fields) {
@@ -208,7 +200,7 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 				return nil, errors.New("EasyConnect 短信验证未通过，请检查验证码是否正确、是否已过期")
 			case next == "7" || service == "auth/token":
 				return nil, errors.New("EasyConnect 动态口令验证未通过，请检查口令、TOTP 密钥和系统时间")
-			case next == "0":
+			case next == "0" || service == "auth/logincert":
 				return nil, errors.New("EasyConnect 客户端证书验证未通过，请检查证书有效期和账号绑定")
 			}
 			return nil, errors.New("EasyConnect 追加认证未通过")
@@ -223,4 +215,20 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		return fields, nil
 	}
 	return nil, errors.New("EasyConnect 追加认证步骤超过上限，请检查网关认证策略")
+}
+
+// Restrict client identity to the certificate transaction. A gateway may
+// request an optional certificate during other TLS handshakes as well.
+func (c *Client) authenticateCertificate(ctx context.Context) ([]byte, error) {
+	if c.certificate == nil {
+		return nil, errors.New("EasyConnect 要求客户端证书，请配置 vpn.easyconnect.client_certificate")
+	}
+	tr := c.http.Transport.(*http.Transport).Clone()
+	tr.TLSClientConfig = c.tls.Clone()
+	tr.TLSClientConfig.Certificates = []tls.Certificate{*c.certificate}
+	tr.TLSClientConfig.Renegotiation = tls.RenegotiateOnceAsClient
+	defer tr.CloseIdleConnections()
+	client := *c.http
+	client.Transport = tr
+	return c.requestUsing(ctx, &client, http.MethodPost, "/por/login_cert.csp?anti_replay=1&encrypt=1&type=cs", nil)
 }

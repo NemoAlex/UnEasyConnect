@@ -153,7 +153,7 @@ func (c *controller) handoff() bool {
 
 func (c *controller) verificationRequired() bool {
 	a := c.file.VPN.ATrust
-	return a != nil && (a.LoginMethod == "cert" || c.handoff())
+	return c.easyConnectCert() || a != nil && (a.LoginMethod == "cert" || c.handoff())
 }
 
 func (c *controller) requireVerification() bool {
@@ -166,4 +166,35 @@ func (c *controller) requireVerification() bool {
 		return true
 	}
 	return false
+}
+
+func (c *controller) easyConnectCert() bool {
+	v := c.file.VPN
+	return v.Protocol == "easyconnect" && v.EasyConnect != nil && v.EasyConnect.LoginMethod == "cert"
+}
+
+func (c *controller) switchEasyConnectMethod(next string) {
+	v := &c.file.VPN
+	if (next == "cert") == c.easyConnectCert() {
+		return
+	}
+	if next == "cert" {
+		if c.drafts.methods == nil {
+			c.drafts.methods = map[string]loginDraft{}
+		}
+		refs := c.takeSources(func(k string) bool { return k == "vpn.username" || k == "vpn.password" })
+		c.drafts.methods["easyconnect/password"] = loginDraft{username: v.Username, password: v.Password, sources: refs}
+		v.Username, v.Password = "", ""
+		if c.file.Network.Mode == "unified_socks" && !c.external("network.mode") {
+			c.file.Network.Mode = "socks"
+			c.ensureSocksListen()
+		}
+	} else {
+		d := c.drafts.methods["easyconnect/password"]
+		v.Username, v.Password = d.username, d.password
+		c.restoreSources(d.sources)
+		delete(c.drafts.methods, "easyconnect/password")
+	}
+	v.EasyConnect.LoginMethod = next
+	c.requireVerification()
 }

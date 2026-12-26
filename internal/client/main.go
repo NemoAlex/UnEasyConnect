@@ -147,7 +147,7 @@ func connect(ctx context.Context, cfg Config, path string, out io.Writer, observ
 		return err
 	}
 	attempt := 0
-	return superviseSessions(ctx, cfg.ATrustMethod == "" && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
+	return superviseSessions(ctx, cfg.ATrustMethod == "" && !cfg.CertLogin && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
 		func(ctx context.Context, reconnecting bool, ready func()) (result error) {
 			defer func() { result = cfg.maskSourceError(result) }()
 			if reconnecting && cfg.session != nil {
@@ -243,6 +243,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 	opts.TOTPSecret = cfg.TOTPSecret
 	opts.TOTPProvider = cfg.otpProvider()
 	opts.HID = cfg.EasyConnectHID
+	opts.CertificateLogin = cfg.CertLogin
 	if insecure {
 		fmt.Fprintln(os.Stderr, "Gateway TLS certificate verification disabled (connection.tls.verify: false).")
 	}
@@ -362,13 +363,16 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	password := cfg.Password
 	loginStart := time.Now()
 	method := "password"
+	if cfg.CertLogin {
+		method = "cert"
+	}
 	if cfg.Protocol == "atrust" {
 		method = atrust.AuthType(cfg.ATrustMethod)
 	}
 	diag.Printf(ctx, "login.begin method=%s reconnecting=%t", method, reconnecting)
 	var loginErr error
 	if ec, ok := c.(*easyconnect.Client); ok {
-		if reconnecting {
+		if reconnecting || cfg.CertLogin {
 			loginErr = ec.Login(ctx, *user, password)
 		} else {
 			loginErr = loginInteractivePassword(ctx, ec, cfg)

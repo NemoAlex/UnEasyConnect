@@ -57,6 +57,7 @@ type Config struct {
 	ATrustMethod   string                      `json:"-" yaml:"-"`
 	ATrustDeviceID string                      `json:"atrust_device_id,omitempty" yaml:"atrust_device_id"`
 	TopsecDeviceID string                      `json:"topsec_device_id,omitempty" yaml:"topsec_device_id"`
+	CertLogin      bool                        `json:"-" yaml:"-"`
 	EasyConnectHID *easyconnect.DeviceIdentity `json:"-" yaml:"-"`
 	TOTPSecret     string                      `json:"totp_secret" yaml:"totp_secret"`
 	ClientCert     string                      `json:"client_cert" yaml:"client_cert"`
@@ -335,6 +336,19 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 		}
 		c.ClientCert = raw.VPN.EasyConnect.Certificate.Cert
 		c.ClientKey = raw.VPN.EasyConnect.Certificate.Key
+		switch raw.VPN.EasyConnect.LoginMethod {
+		case "", "password":
+		case "cert":
+			c.CertLogin = true
+			if hasUser || hasPassword {
+				return c, errors.New("EasyConnect 证书登录请留空 vpn.username 和 vpn.password")
+			}
+			if diagnostic != "probe" && c.ClientCert == "" {
+				return c, errors.New("请配置 vpn.easyconnect.client_certificate")
+			}
+		default:
+			return c, errors.New("vpn.easyconnect.login_method must be password or cert")
+		}
 		if raw.VPN.EasyConnect.HID != nil {
 			hid, err := easyconnect.ParseManualHID(raw.VPN.EasyConnect.HID.ID, raw.VPN.EasyConnect.HID.MAC, raw.VPN.EasyConnect.HID.HostName)
 			if err != nil {
@@ -411,6 +425,9 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	if pinErr != nil {
 		return c, pinErr
 	}
+	if c.Insecure && c.CertLogin {
+		return c, errors.New("EasyConnect 证书登录需要开启网关证书验证")
+	}
 	if len(pins) > 0 && c.Insecure {
 		return c, errors.New("配置网关证书指纹时请关闭“忽略网关证书错误”（connection.tls.verify 必须为 true）")
 	}
@@ -426,7 +443,7 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	case "socks", "unified_socks":
 		c.Mode = raw.Network.Mode
 		if c.Mode == "unified_socks" {
-			if c.Protocol == "topsec" || c.ATrustMethod != "" {
+			if c.Protocol == "topsec" || c.ATrustMethod != "" || c.CertLogin {
 				return c, errors.New("统一 SOCKS5 网关仅支持 EasyConnect 或 aTrust 账号密码登录")
 			}
 			c.unifiedID = raw.Network.UnifiedID
@@ -462,7 +479,7 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	if c.Mode != "probe" && c.ATrustMethod == "sms" && !hasUser {
 		return c, errors.New("请在 vpn.username 填写手机号")
 	}
-	if c.Mode != "probe" && c.ATrustMethod == "" && (!hasUser || !hasPassword) {
+	if c.Mode != "probe" && c.ATrustMethod == "" && !c.CertLogin && (!hasUser || !hasPassword) {
 		return c, errors.New("vpn.username and vpn.password required")
 	}
 	if c.Mode == "socks" {
@@ -705,6 +722,7 @@ type EasyConnectHIDOptions struct {
 }
 
 type EasyConnectOptions struct {
+	LoginMethod string `yaml:"login_method,omitempty"`
 	TOTPSecret  string `yaml:"totp_secret,omitempty"` // Legacy EasyConnect profiles.
 	Certificate struct {
 		Cert string `yaml:"cert"`

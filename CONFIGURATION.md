@@ -141,6 +141,7 @@ EasyConnect 和 aTrust 的「TOTP 密钥」可粘贴已绑定账号的标准链�
 
 | 字段 | 默认值 | 说明 |
 |---|---|---|
+| `vpn.easyconnect.login_method` | `password` | 选择 `password` 账号密码登录，或 `cert` 客户端证书直接登录。 |
 | `vpn.easyconnect.client_certificate.cert` | 空 | 客户端证书的 PEM 文件路径。 |
 | `vpn.easyconnect.client_certificate.key` | 空 | 与客户端证书匹配的 PEM 私钥文件路径。 |
 | `vpn.easyconnect.hid.id` | 自动采集 | 可选，手动指定 1–5 段拼接的 32 位十六进制硬件特征码（32/64/96/128/160 位）。 |
@@ -148,6 +149,8 @@ EasyConnect 和 aTrust 的「TOTP 密钥」可粘贴已绑定账号的标准链�
 | `vpn.easyconnect.hid.hostname` | 自动采集 | 可选，与 `hid.id` 同时填写，指定上报的主机名原文（请求时自动 Base64 编码）。 |
 
 网关要求硬件特征码认证（HID）时，客户端在 macOS、Linux 和 Windows 上默认自动采集本机硬件信息并完成验证，无需额外配置。若运行在无硬件信息的容器环境中，或需复用已绑定的特征码，可通过 `vpn.easyconnect.hid` 覆盖。桌面版在「VPN 网关」中开启「手动指定硬件特征码」即可填写这三项，关闭并保存后恢复自动采集。仅当填写了 `hid.id` 时才允许填写 `hid.mac` 或 `hid.hostname`。
+
+直接登录时将登录方式设为 `cert`，留空用户名和密码，开启网关证书验证。使用系统 TUN 或独立 SOCKS5，断线后请手动重连。如只在密码登录后验证证书，保留 `password`。
 
 证书和私钥必须同时填写或同时留空。相对路径以 YAML 文件所在目录为准。客户端证书用于向网关证明身份，验证网关证书所用的 CA 则填在 `connection.tls.ca`。
 

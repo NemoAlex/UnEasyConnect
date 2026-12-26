@@ -90,6 +90,7 @@ type Options struct {
 	ChallengeHandler ChallengeHandler
 	TOTPSecret       string
 	TOTPProvider     func(context.Context) (string, error)
+	CertificateLogin bool
 	Certificate      *tls.Certificate
 	HID              *DeviceIdentity
 	Server           string
@@ -105,6 +106,7 @@ type Client struct {
 	challenge       ChallengeHandler
 	totpSecret      string
 	totpProvider    func(context.Context) (string, error)
+	certLogin       bool
 	certificate     *tls.Certificate
 	hid             *DeviceIdentity
 	cachedHID       *DeviceIdentity
@@ -150,7 +152,7 @@ func New(o Options) (*Client, error) {
 		cp := *o.HID
 		hidCopy = &cp
 	}
-	return &Client{nonInteractive: o.NonInteractive, disableSMS: o.DisableSMS, challenge: o.ChallengeHandler, totpSecret: o.TOTPSecret, totpProvider: o.TOTPProvider, certificate: o.Certificate, hid: hidCopy, server: net.JoinHostPort(u.Hostname(), port), dialer: o.Dialer, timeout: o.Timeout, tls: cfg, fingerprints: o.Fingerprints, http: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("VPN redirects are not supported") }}}, nil
+	return &Client{nonInteractive: o.NonInteractive, disableSMS: o.DisableSMS, challenge: o.ChallengeHandler, totpSecret: o.TOTPSecret, totpProvider: o.TOTPProvider, certificate: o.Certificate, certLogin: o.CertificateLogin, hid: hidCopy, server: net.JoinHostPort(u.Hostname(), port), dialer: o.Dialer, timeout: o.Timeout, tls: cfg, fingerprints: o.Fingerprints, http: &http.Client{Transport: tr, Timeout: o.Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("VPN redirects are not supported") }}}, nil
 }
 func (c *Client) Close() {
 	c.http.CloseIdleConnections()
@@ -163,6 +165,10 @@ func (c *Client) Close() {
 }
 
 func (c *Client) requestRaw(ctx context.Context, method, path string, form url.Values) ([]byte, error) {
+	return c.requestUsing(ctx, c.http, method, path, form)
+}
+
+func (c *Client) requestUsing(ctx context.Context, client *http.Client, method, path string, form url.Values) ([]byte, error) {
 	var body io.Reader
 	if form != nil {
 		body = strings.NewReader(form.Encode())
@@ -178,7 +184,7 @@ func (c *Client) requestRaw(ctx context.Context, method, path string, form url.V
 	if form != nil {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	resp, err := diag.Do(ctx, c.http, req)
+	resp, err := diag.Do(ctx, client, req)
 	if err != nil {
 		// URL errors can include redirect locations with session credentials.
 		var uerr *url.Error
@@ -328,7 +334,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 			c.session = ""
 		}
 	}()
-	if username == "" || password == "" {
+	if !c.certLogin && (username == "" || password == "") {
 		return errors.New("username and password required")
 	}
 	auth, err := c.request(ctx, "GET", "/por/login_auth.csp?apiversion=1", nil)
@@ -339,6 +345,19 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return errors.New("missing or invalid authentication session")
 	}
 	c.session = auth["TwfID"]
+	if c.certLogin {
+		if verifyOnly {
+			return errors.New("EasyConnect 设备登记后请手动重新连接证书账号")
+		}
+		if auth["StartAuth"] == "5" {
+			return errors.New("EasyConnect 网关要求 USB-Key，无法使用文件证书登录")
+		}
+		reply, err := c.additionalAuth(ctx, map[string]string{"NextService": "auth/logincert"}, false)
+		if err != nil {
+			return err
+		}
+		return c.checkPasswordChange(reply)
+	}
 	methods, err := gatewayMethods(auth)
 	if err != nil {
 		return err
@@ -409,6 +428,9 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	}
 	if err := c.updateAuthSession(reply); err != nil {
 		return err
+	}
+	if hasNextAuth(reply) && reply["ErrorCode"] != "" && reply["ErrorCode"] != "1" && reply["ErrorCode"] != "2" && reply["ErrorCode"] != "20021" && reply["ErrorCode"] != "20029" {
+		return errors.New("VPN rejected username/password authentication")
 	}
 	if hasNextAuth(reply) {
 		finalReply, err := c.additionalAuth(ctx, reply, verifyOnly)
