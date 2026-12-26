@@ -138,6 +138,7 @@ EasyConnect 仍可读取旧字段 `vpn.easyconnect.totp_secret`。新旧字段�
 
 - EasyConnect 展示网关下发的资源分组、服务、地址和已知限制。
 - aTrust 展示网页应用和 L3VPN 地址规则。同一应用的不同地址、端口和排除规则分行显示。仅网页模式只显示可直接打开的 HTTPS 应用，`debug resources` 可查询完整列表。
+- 天融信 TopSAP 展示门户中可见的资源。可直接打开的 NA 网页链接会去掉查询参数和片段。需要门户单点登录、WebVPN 或插件的资源会标明限制。门户列表不改变系统路由，读取失败不影响已建立的 VPN 连接。
 
 ### EasyConnect
 

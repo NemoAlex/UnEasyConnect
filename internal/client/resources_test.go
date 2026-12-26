@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"uneasyconnect/internal/resourceinfo"
@@ -50,6 +52,66 @@ func TestEasyConnectResourceCommand(t *testing.T) {
 		}
 		if q == "" && (items[0].Name != "采购" || items[0].Group != "财务" || items[0].Reason != "" || items[0].Port != "443" || items[1].Reason == "" || items[1].Address != "www.test" || items[2].Reason != "暂不支持该协议") {
 			t.Fatal("missing resource attributes")
+		}
+	}
+}
+
+func TestTopsecResourceCommand(t *testing.T) {
+	fixture, err := os.ReadFile("../topsec/testdata/auth_param.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := strings.NewReplacer(`auth_protocol:"1"`, `auth_protocol:"0"`, `data_protocol:"1"`, `data_protocol:"0"`).Replace(string(fixture))
+	var queries, logouts atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vone/login/auth_param":
+			fmt.Fprint(w, policy)
+		case "/":
+			fmt.Fprint(w, "portal")
+		case "/vone/login/user_pswd":
+			fmt.Fprint(w, `{"Ret":0,"user_param":{"topafasfasfassession_id":"private-session"},"acl_list":[{"d_ip_v4":"192.0.2.9"}]}`)
+		case "/vone/portal/res_list":
+			for name, want := range map[string]string{"topafasfasfassession_id": "private-session", "pf_plugin_switch": "yes", "na_plugin_switch": "yes"} {
+				if c, err := r.Cookie(name); r.Method != "GET" || err != nil || c.Value != want {
+					t.Error("missing authenticated portal request", name)
+				}
+			}
+			if queries.Add(1) == 4 {
+				w.Header().Set("X-sv-ret", "-1")
+				fmt.Fprint(w, `[{name:"private"}]`)
+				return
+			}
+			fmt.Fprint(w, `[{module:"na",group_name:"财务",name:"报表",url:"https://app.test:8443/private?ticket=private"},
+				{module:"na",show:"no",name:"private"},
+				{module:"na",name:"服务",protocol:"tcp",ip:"198.51.100.7",port:"22"}]`)
+		case "/vone/login/logout":
+			logouts.Add(1)
+			fmt.Fprint(w, `{"Ret":0}`)
+		default:
+			t.Error("unexpected request", r.URL.Path)
+		}
+	}))
+	defer server.Close()
+	path := writeConfig(t, fmt.Sprintf("vpn: {protocol: topsec, server: '%s', username: demo, password: example}\nconnection: {tls: {verify: false}}\nnetwork: {mode: tun}\n", server.URL))
+	for i, query := range []string{"", "财务", "missing", "error"} {
+		var out strings.Builder
+		err := Run(t.Context(), []string{"debug", "resources", "-config", path, "-search", query}, &out)
+		if queries.Load() != int32(i+1) || logouts.Load() != queries.Load() || strings.Contains(out.String(), "private") {
+			t.Fatal("wrong query/logout count or exposed private data")
+		}
+		if query == "error" {
+			if err == nil || out.Len() != 0 {
+				t.Fatal("failed portal query returned a catalog")
+			}
+			continue
+		}
+		var got []resourceinfo.Entry
+		if err != nil || json.Unmarshal([]byte(out.String()), &got) != nil || got == nil || len(got) != 2-i {
+			t.Fatal(query, err, out.String())
+		}
+		if query == "财务" && (got[0].Name != "报表" || got[0].Address != "app.test" || got[0].Port != "8443") {
+			t.Fatal(got)
 		}
 	}
 }

@@ -498,8 +498,23 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		}
 	}
 	diag.Printf(ctx, "tunnel.connected")
-	if cfg.session != nil && cfg.session.manager.OnResources != nil && tunnel.ResourceInfo != nil {
-		cfg.session.manager.OnResources(cfg.profilePath, tunnel.ResourceInfo)
+	if cfg.session != nil && cfg.session.manager.OnResources != nil {
+		if tc, ok := c.(*topsecCLI); ok {
+			// The optional portal is independent of the connected data channel.
+			// Do not query it for regular CLI connections or retry the login on failure.
+			query, cancel := context.WithTimeout(ctx, 3*time.Second)
+			items, queryErr := tc.ResourceCatalog(query)
+			cancel()
+			diag.Printf(ctx, "topsec.resources count=%d result=%s", len(items), diag.Result(queryErr))
+			if queryErr != nil {
+				fmt.Fprintln(out, "TopSAP 门户资源列表读取失败，VPN 连接不受影响。")
+			} else {
+				tunnel.ResourceInfo = items
+			}
+		}
+		if tunnel.ResourceInfo != nil {
+			cfg.session.manager.OnResources(cfg.profilePath, tunnel.ResourceInfo)
+		}
 	}
 	defer func() {
 		tunnel.Close()

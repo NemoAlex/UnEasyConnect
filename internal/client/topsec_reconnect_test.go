@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"uneasyconnect/internal/resourceinfo"
 	"uneasyconnect/internal/topsec"
 )
 
@@ -25,7 +26,7 @@ func TestTopsecReconnect(t *testing.T) {
 		t.Run(result, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()
-			var logins, tunnels, logouts atomic.Int32
+			var logins, tunnels, logouts, catalogs atomic.Int32
 			var device atomic.Value
 			drop := make(chan struct{})
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +85,16 @@ func TestTopsecReconnect(t *testing.T) {
 						return
 					}
 					fmt.Fprintf(w, `{"Ret":0,"user_param":{"topafasfasfassession_id":"sid%d","vpn_version":"ngvone","sm_priority":"SM4","compress":"off"},"net_param":{"vip_v4":"10.9.0.2","vip_mask":"255.255.255.0","acl_permit":1,"tunnel_type":0},"acl_list":[]}`, n)
+				case "/vone/portal/res_list":
+					if catalogs.Add(1) == 1 {
+						http.Error(w, "private", http.StatusForbidden)
+						return
+					}
+					cookie, err := r.Cookie("topafasfasfassession_id")
+					if err != nil || cookie.Value != "sid2" {
+						t.Error("stale resource session")
+					}
+					fmt.Fprint(w, `[{module:"na",name:"Site",url:"https://app.test/home?ticket=private"}]`)
 				case "/vone/login/logout":
 					logouts.Add(1)
 					fmt.Fprint(w, `{"Ret":0}`)
@@ -94,6 +105,15 @@ func TestTopsecReconnect(t *testing.T) {
 			defer srv.Close()
 			path := writeConfig(t, fmt.Sprintf("vpn: {protocol: topsec, server: '%s', username: demo, password: secret}\nconnection: {timeout: 2s, tls: {verify: false}}\nnetwork: {mode: socks, socks_listen: '127.0.0.1:0'}\n", srv.URL))
 			var m Manager
+			var items []resourceinfo.Entry
+			if result == "success" {
+				m.OnResources = func(profile string, entries []resourceinfo.Entry) {
+					if profile != path || items != nil {
+						t.Error("unexpected resource callback")
+					}
+					items = entries
+				}
+			}
 			var states []bool
 			var listen string
 			var out strings.Builder
@@ -115,6 +135,11 @@ func TestTopsecReconnect(t *testing.T) {
 			want := "[true false]"
 			if result == "success" {
 				want = "[true false true]"
+				if catalogs.Load() != 2 || len(items) != 1 || items[0].BrowserURL != "https://app.test/home" || strings.Contains(out.String(), "private") {
+					t.Fatalf("portal failure must allow connection and a fresh catalog on reconnect: %v", items)
+				}
+			} else if catalogs.Load() != 0 {
+				t.Error("queried portal without a resource observer")
 			}
 			if (err == nil) != (result == "success") || fmt.Sprint(states) != want || logins.Load() != 2 || logouts.Load() != tunnels.Load() {
 				t.Fatalf("states=%v logins=%d tunnels=%d logouts=%d err=%v %s", states, logins.Load(), tunnels.Load(), logouts.Load(), err, out.String())
