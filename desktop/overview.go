@@ -172,7 +172,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 						body.Children = append(body.Children, info)
 					}
 					if s.tunnel.IP.IsValid() {
-						body.Children = append(body.Children, tunnelDetails(cx, s))
+						body.Children = append(body.Children, c.tunnelDetails(cx, path, s))
 					}
 				}
 				card := core.View{
@@ -385,11 +385,7 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 		})
 	}
 	const secondary = "opacity-60 hover:opacity-100 focus-within:opacity-100"
-	row.Children = append(row.Children, box("flex-1"))
-	if s.state == "已连接" && s.resources != nil {
-		row.Children = append(row.Children, ui.Button{Text: "资源信息", Variant: ui.ButtonOutline, OnPress: func() { c.showResourceInfo(path, s) }})
-	}
-	row.Children = append(row.Children,
+	row.Children = append(row.Children, box("flex-1"),
 		box(secondary, iconAction("配置", lucide.Settings, func() { c.editProfile(cx, path) })),
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
@@ -525,6 +521,10 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		cells = append(cells, clock)
 	}
 
+	// Proxy connections and tunnels without routes have no address grid.
+	if s.resources != nil && (!s.tunnel.IP.IsValid() || len(s.tunnel.Routes) == 0) {
+		cells = append(cells, c.resourceButton(path, s))
+	}
 	details := box("px-4 pb-2 gap-1.5")
 	if len(cells) > 0 {
 		strip := core.View{
@@ -576,7 +576,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	return details
 }
 
-func tunnelDetails(cx *core.Scope, s *connection) core.Node {
+func (c *controller) tunnelDetails(cx *core.Scope, path string, s *connection) core.Node {
 	routes := s.tunnel.Routes
 	const limit = 6
 	const chipLimit = 30
@@ -634,10 +634,11 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 			Children:  []core.Node{heading},
 		}
 		if n > 0 {
+			var grid core.View
 			if n <= chipLimit {
-				details.Children = append(details.Children, routeChips(cx, routes[:n]))
+				grid = routeChips(cx, routes[:n])
 			} else {
-				details.Children = append(details.Children, core.View{
+				grid = core.View{
 					Style: core.Style{
 						Padding: core.Symmetric(5, 12), CornerRadius: 8, BorderWidth: 1,
 					},
@@ -645,8 +646,16 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 						return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
 					},
 					Children: []core.Node{routeGrid(routes[:n])},
-				})
+				}
 			}
+			if s.resources != nil {
+				align := "items-center"
+				if n > limit {
+					align = "items-start"
+				}
+				grid = box("flex-row gap-3 "+align, box("flex-1 min-w-0", grid), c.resourceButton(path, s))
+			}
+			details.Children = append(details.Children, grid)
 		}
 		return details
 	})
@@ -700,11 +709,11 @@ func routeGrid(routes []netip.Prefix) core.View {
 		}
 		routes = routes[width:]
 	}
-	grid := box("flex-row gap-6")
+	grid := box("flex-row gap-3")
 	for _, lines := range columns {
 		if len(lines) > 0 {
 			grid.Children = append(grid.Children, core.Text{
-				Content: strings.Join(lines, "\n"), Class: "min-w-40 text-xs font-mono", Selectable: core.SelectableOn,
+				Content: strings.Join(lines, "\n"), Class: "flex-1 min-w-0 text-xs font-mono", Selectable: core.SelectableOn,
 			})
 		}
 	}

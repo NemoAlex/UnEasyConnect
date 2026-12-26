@@ -19,6 +19,14 @@ func (s *connection) clearResources() {
 	}
 }
 
+func (c *controller) resourceButton(path string, s *connection) ui.Button {
+	return ui.Button{
+		Text: "资源信息", Variant: ui.ButtonOutline,
+		Style:   core.Style{FlexShrink: core.NoShrink},
+		OnPress: func() { c.showResourceInfo(path, s) },
+	}
+}
+
 func (c *controller) showResourceInfo(path string, s *connection) {
 	if c.quitting || c.sessions[path] != s || s.state != "已连接" || s.resources == nil {
 		return
@@ -67,8 +75,7 @@ func resourceInfoView(cx *core.Scope, entries []resourceinfo.Entry) core.Node {
 				footer.Children = append(footer.Children, button("上一页", false, func() bool { return i == 0 }, func() { page.Set(i - 1) }), button("下一页", false, func() bool { return end == len(items) }, func() { page.Set(i + 1) }))
 			}
 			return box("flex-1 gap-3", core.Scroll{Class: "flex-1", Children: []core.Node{rows}}, footer)
-		}),
-		text("仅显示网关下发的资源信息，实际访问受网关策略和当前接入方式限制。", "text-xs text-text-muted"))
+		}))
 }
 
 func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
