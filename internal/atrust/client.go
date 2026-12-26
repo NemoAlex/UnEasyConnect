@@ -51,6 +51,8 @@ func (c *Client) SetTunnelFingerprints(pins map[string]easyconnect.Fingerprints)
 type Client struct {
 	ConfirmTunnelCertificates func(context.Context, error) error
 	AllowRememberDomain       bool
+	PinDomain                 bool // Explicitly selected, including a gateway's empty default domain.
+	domains                   []Domain
 
 	captchaType     string
 	AllowWebCaptcha bool // Permit image challenges only during non-interactive login.
@@ -207,7 +209,7 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 		if auth.BrowserLogin(kind) {
 			key.authID = item.AuthID
 		}
-		if item.AuthType != kind || c.domain != "" && item.LoginDomain != c.domain {
+		if item.AuthType != kind || (c.PinDomain || c.domain != "") && item.LoginDomain != c.domain {
 			continue
 		}
 		if err := item.ExternalLoginError(); err != nil {
@@ -245,7 +247,7 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 		if entryErr != nil {
 			return loginTarget{}, entryErr
 		}
-		if c.domain != "" {
+		if c.PinDomain || c.domain != "" {
 			return loginTarget{}, errors.New("未找到指定认证域下的登录入口，请重新检测网关")
 		}
 		var methods []string
@@ -332,7 +334,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	target := loginTarget{domain: c.domain}
 	var selectedID *string
 	browser := auth.BrowserLogin(AuthType(c.method))
-	if browser || target.domain == "" && c.method != "one_key" && c.method != "portal" {
+	if browser || !c.PinDomain && target.domain == "" && c.method != "one_key" && c.method != "portal" {
 		infos, err := c.session.GetAuthInfoList()
 		if err != nil {
 			return err
@@ -355,6 +357,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	}
 	result, err := c.session.Login(method, auth.LoginOptions{
 		SelectedAuthID:  selectedID,
+		OnAuthInfo:      c.collectDomains,
 		CaptchaType:     c.captchaType,
 		AllowWebCaptcha: c.AllowWebCaptcha && c.opts.ChallengeHandler != nil,
 		PasswordChange:  c.PasswordChange, Certificate: c.opts.Certificate,
@@ -377,7 +380,7 @@ func (c *Client) LoginUsername() string { return c.login.Username }
 func (c *Client) LoginDomain() string   { return c.domain }
 
 func (c *Client) ShouldRememberDomain() bool {
-	return c.rememberDomain && c.domain != ""
+	return c.rememberDomain && c.domain != "" && !c.login.Reused
 }
 
 func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {

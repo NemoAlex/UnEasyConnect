@@ -43,8 +43,10 @@ type Manager struct {
 	AcquireTUN func(context.Context) (systemtun.Backend, func(), error)
 	// OnProfile reports the gateway configured for this connection.
 	OnProfile func(path, protocol, server string)
+	OnDomains func(string, *DomainState)
 	// OnDomainSaved applies just the saved domain to a matching editor revision.
-	OnDomainSaved func(apply func(*ProfileFile) bool)
+	OnDomainSaved     func(apply func(*ProfileFile) bool)
+	OnDomainSaveError func(path, message string)
 	// OnTunnel receives the initial network and subsequent successful route additions.
 	// It must enqueue the update without blocking or calling back into Manager.
 	OnTunnel func(path string, info TunnelInfo)
@@ -54,18 +56,21 @@ type Manager struct {
 }
 
 type session struct {
-	hub       *unifiedHub
-	manager   *Manager
-	openTUN   systemtun.Backend
-	file      os.FileInfo
-	label     string
-	name      string
-	endpoints map[netip.Addr]bool
-	plan      systemtun.Plan
-	ip        netip.Addr
-	listen    string
-	retrying  bool
-	tunReady  bool // A reservation alone is not proof of a working peer route.
+	domains        *DomainState // protected by Manager.mu
+	change         *DomainSwitch
+	rememberDomain bool
+	hub            *unifiedHub
+	manager        *Manager
+	openTUN        systemtun.Backend
+	file           os.FileInfo
+	label          string
+	name           string
+	endpoints      map[netip.Addr]bool
+	plan           systemtun.Plan
+	ip             netip.Addr
+	listen         string
+	retrying       bool
+	tunReady       bool // A reservation alone is not proof of a working peer route.
 }
 type sessionKey struct{}
 type profileNameKey struct{}
@@ -170,6 +175,11 @@ func (s *session) release() {
 // Connect runs until the caller cancels ctx or the session terminates.
 // observe receives the bound SOCKS address when ready, or an empty address for TUN.
 func (m *Manager) Connect(ctx context.Context, path string, out io.Writer, observe func(ready bool, listen string)) (result error) {
+	return m.ConnectDomain(ctx, path, out, observe, nil)
+}
+
+// ConnectDomain uses a transient selection without editing the profile before authentication.
+func (m *Manager) ConnectDomain(ctx context.Context, path string, out io.Writer, observe func(bool, string), change *DomainSwitch) (result error) {
 	defer func() { diag.Printf(ctx, "session.end result=%s", diag.Result(result)) }()
 	name, _ := ctx.Value(profileNameKey{}).(string)
 	s, err := m.acquireNamed(path, name)
@@ -187,10 +197,15 @@ func (m *Manager) Connect(ctx context.Context, path string, out io.Writer, obser
 	if err != nil {
 		return err
 	}
+	cfg.session = s
+	if change != nil {
+		if err := cfg.setDomainSwitch(change); err != nil {
+			return err
+		}
+	}
 	if m.OnProfile != nil {
 		m.OnProfile(path, cfg.Protocol, cfg.Server)
 	}
-	cfg.session = s
 	cfg.passwordUI = m.PasswordUI
 	if cfg.Mode == "connect" && m.AcquireTUN != nil {
 		open, release, err := m.AcquireTUN(ctx)
@@ -238,6 +253,7 @@ func (s *session) beginRetry() {
 	s.manager.mu.Lock()
 	defer s.manager.mu.Unlock()
 	s.retrying = true
+	s.domains = nil
 	s.tunReady = false
 	clear(s.endpoints)
 }

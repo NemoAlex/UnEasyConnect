@@ -29,6 +29,7 @@ type SSHOptions struct {
 }
 
 type Config struct {
+	domainPinned         bool
 	certificateConfirmed bool // At most one certificate approval per manual connection.
 
 	sources          Sources

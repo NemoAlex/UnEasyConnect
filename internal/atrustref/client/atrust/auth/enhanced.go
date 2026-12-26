@@ -100,6 +100,7 @@ func (s *Session) requestStep(path string, query url.Values, payload any) (authS
 			}
 			return authStepFromData(r.Data), nil
 		case alreadyLoggedIn:
+			s.reusedLogin = true
 			return authStep{}, nil
 		case 75500000:
 			if path == "auth/authCheck" && r.Message == "failed in concurrency login" && attempt < 4 {

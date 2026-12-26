@@ -80,6 +80,7 @@ func (s *Session) primaryStep(path string, payload map[string]any) (int, error) 
 		return 0, fmt.Errorf("aTrust %s 缺少结果码", path)
 	}
 	if *r.Code == alreadyLoggedIn {
+		s.reusedLogin = true
 		s.nextStep = authStep{}
 		return 0, nil
 	}

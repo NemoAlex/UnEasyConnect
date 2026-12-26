@@ -149,13 +149,26 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					continue
 				}
 				body := box("flex-1 min-w-0", c.activeProfileRow(cx, path, summary, s))
+				change := s.pendingSwitch
+				if change == nil {
+					change = s.switching
+				}
+				if change != nil && s.state != "正在断开" {
+					body.Children = append(body.Children, core.Text{Content: change.Previous().Label() + " → " + change.Label(), MaxLines: 1, Class: "px-4 pb-2 text-xs text-text-muted"})
+				}
 				if s.state == "已连接" {
 					if s.routeNotice != "" {
 						body.Children = append(body.Children, box("flex-row px-4 pb-2 gap-2",
 							ui.Icon(lucide.CircleAlert, 15, colors.Warn),
 							core.Text{Content: s.routeNotice, Class: "flex-1 text-xs", Selectable: core.SelectableOn, StyleFunc: ui.Colored(colors.Warn)}))
 					}
-					if info := sessionInfo(cx, s); info != nil {
+					if s.domains != nil && len(s.tunnel.DNS) > 0 {
+						wide := core.NewSignal(cx, true)
+						body.OnLayout = func(b core.Bounds) { wide.Set(b.Size.Width >= 680) }
+						body.Children = append(body.Children, core.Dynamic(func(cx *core.Scope) core.Node {
+							return c.sessionInfo(cx, path, s, wide.Get())
+						}))
+					} else if info := c.sessionInfo(cx, path, s, true); info != nil {
 						body.Children = append(body.Children, info)
 					}
 					if s.tunnel.IP.IsValid() {
@@ -348,6 +361,10 @@ func (c *controller) profileActions(cx *core.Scope, path string) core.Node {
 const primaryActionWidth core.Points = 78
 
 func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profileSummary, s *connection) core.View {
+	action := "断开连接"
+	if s.pendingSwitch != nil || s.switching != nil {
+		action = "取消切换"
+	}
 	row := box("flex-row items-center px-4 py-2 gap-2",
 		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-base font-semibold", Style: core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(56)}},
 		stateBadge(cx, s.state))
@@ -373,7 +390,7 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
 		ui.Button{
-			Text: "断开连接", Variant: ui.ButtonDanger,
+			Text: action, Variant: ui.ButtonDanger,
 			Style:    core.Style{MinWidth: core.Pt(primaryActionWidth)},
 			Disabled: func() bool { return s.state == "正在断开" },
 			OnPress:  func() { c.stop(path) },
@@ -426,7 +443,7 @@ func telemetryCell(cx *core.Scope, title string, value core.Node) core.View {
 		value)
 }
 
-func sessionInfo(cx *core.Scope, s *connection) core.Node {
+func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inlineDomain bool) core.Node {
 	colors := ui.ColorsOf(cx)
 	var cells []core.Node
 	monoVal := core.Style{FontFamily: ui.Mono, FontSize: 12.5, FontWeight: ui.Regular}
@@ -471,6 +488,20 @@ func sessionInfo(cx *core.Scope, s *connection) core.Node {
 			cells = append(cells, telemetryCell(cx, "DNS", dns))
 		}
 	}
+	var domainRow core.Node
+	if s.domains != nil {
+		cell := c.domainCell(cx, path, s)
+		if !inlineDomain {
+			domainRow = cell
+		} else {
+			if len(cells) == 2 {
+				cell.Style.MaxWidth = core.Pt(122)
+				cells = []core.Node{cells[0], cell, cells[1]}
+			} else {
+				cells = append(cells, cell)
+			}
+		}
+	}
 	if !s.connectedAt.IsZero() {
 		start := s.connectedAt
 		elapsed := core.NewSignal(cx, "")
@@ -483,7 +514,7 @@ func sessionInfo(cx *core.Scope, s *connection) core.Node {
 		tick()
 		clockText := ui.Tabular(core.Text{ContentFunc: elapsed.Get, Style: monoVal})
 		clock := telemetryCell(cx, "在线时长", clockText)
-		if len(cells) == 2 {
+		if len(cells) >= 2 {
 			// Leave room for the adapter and DNS addresses when both are present.
 			clock.Style.MaxWidth = core.Pt(80)
 		}
@@ -511,6 +542,9 @@ func sessionInfo(cx *core.Scope, s *connection) core.Node {
 			strip.Children = append(strip.Children, cell)
 		}
 		details.Children = append(details.Children, strip)
+	}
+	if domainRow != nil {
+		details.Children = append(details.Children, box("flex-row px-3", domainRow))
 	}
 	if len(s.webApps) > 0 && s.state == "已连接" {
 		show := core.NewSignal(cx, false)

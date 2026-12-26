@@ -61,6 +61,14 @@ func (c *controller) closeSessionError(path string) {
 // A tray connection can fail with no settings window mounted. Keep the first
 // error visible if saving a changed password and the subsequent login both fail.
 func (c *controller) showSessionError(path, title, message string) {
+	c.sessionErrorWindow(path, title, message, nil)
+}
+
+func (c *controller) showDomainError(path, message string, change *client.DomainSwitch) {
+	c.sessionErrorWindow(path, "切换认证域失败", message, change)
+}
+
+func (c *controller) sessionErrorWindow(path, title, message string, change *client.DomainSwitch) {
 	if c.quitting || c.errorWindows[path] != nil {
 		return
 	}
@@ -74,11 +82,16 @@ func (c *controller) showSessionError(path, title, message string) {
 			}
 		})
 		dismiss := func() { w.Close() }
+		actions := box("flex-row gap-2 justify-end", button("显示详细日志", false, nil, func() { c.showLogs(path); dismiss() }), button("关闭", change == nil, nil, dismiss))
+		if change != nil {
+			launch := func(d *client.DomainSwitch) { dismiss(); c.connectDomain(path, d) }
+			actions = box("flex-row gap-2 justify-end", button("关闭", false, nil, dismiss), button("重试", false, nil, func() { launch(change) }), button("重连原认证域", true, nil, func() { launch(change.Previous()) }))
+		}
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, dismiss)
 		return box("flex-1 bg-background p-5 gap-4",
 			box("flex-row gap-2 items-center", core.Icon{SVG: lucide.CircleAlert(), Class: "size-5 text-danger"}, text(title, "text-lg font-semibold")),
 			core.Scroll{Class: "flex-1", Children: []core.Node{core.Text{Content: message, Class: "text-sm", Selectable: core.SelectableOn}}},
-			box("flex-row gap-2 justify-end", button("显示详细日志", false, nil, func() { c.showLogs(path); dismiss() }), button("关闭", true, nil, dismiss)))
+			actions)
 	})
 	c.errorWindows[path] = w
 }

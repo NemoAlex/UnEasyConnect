@@ -99,6 +99,7 @@ func (i ServerVersionInfo) TCPTunnelZeroRTT() bool {
 }
 
 type Session struct {
+	reusedLogin     bool
 	ctx             context.Context
 	client          *http.Client
 	gatewayLocal    atomic.Pointer[net.TCPAddr]
@@ -222,6 +223,7 @@ type PasswordChange struct {
 	Saved  func(username, password string)
 }
 type LoginOptions struct {
+	OnAuthInfo       func([]AuthInfo)
 	SelectedAuthID   *string // nil when no discovery was performed. An empty ID must still match.
 	CaptchaType      string
 	PasswordChange   *PasswordChange
@@ -237,6 +239,7 @@ type LoginOptions struct {
 }
 
 type LoginResult struct {
+	Reused   bool // No proof that the requested domain was used.
 	Username string
 	SID      string
 	Cookies  []Cookie
@@ -477,9 +480,13 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	}
 	s.env = base64.StdEncoding.EncodeToString([]byte(`{"deviceId":"` + opts.DeviceID + `"}`))
 
+	s.reusedLogin = false
 	isLogin, authInfoList, err := s.authConfig(false, true)
 	if err != nil {
 		return LoginResult{}, err
+	}
+	if opts.OnAuthInfo != nil {
+		opts.OnAuthInfo(authInfoList)
 	}
 	if isLogin == 1 {
 		log.Println("Already logged in")
@@ -492,6 +499,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 			return LoginResult{}, ErrSessionInvalid
 		}
 		return LoginResult{
+			Reused:   true,
 			Username: username,
 			SID:      sid,
 			Cookies:  cookies,
@@ -567,6 +575,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 		return LoginResult{}, ErrSessionInvalid
 	}
 	return LoginResult{
+		Reused:   s.reusedLogin,
 		Username: username,
 		SID:      sid,
 		Cookies:  cookies,

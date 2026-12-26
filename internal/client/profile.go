@@ -112,7 +112,11 @@ type profileEdit struct {
 func (cfg *Config) canRememberDomain() bool {
 	// Diagnostic commands and dynamic gateways must not pin a selection
 	// to a profile that could belong to another gateway on its next use.
-	return cfg.Protocol == "atrust" && cfg.ATrustDomain == "" && cfg.profilePath != "" &&
+	return cfg.ATrustDomain == "" && !cfg.domainPinned && cfg.fixedDomainSource()
+}
+
+func (cfg *Config) fixedDomainSource() bool {
+	return cfg.Protocol == "atrust" && cfg.profilePath != "" &&
 		(cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web") &&
 		!cfg.sources["vpn.atrust.auth_domain"].present() && !cfg.sources["vpn.server"].present() &&
 		!cfg.sources["vpn.protocol"].present() && !cfg.sources["vpn.atrust.login_method"].present()
@@ -129,7 +133,11 @@ func (cfg *Config) saveLoginDomain(out io.Writer) {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintln(out, "认证域仅用于本次连接，未能保存。请检查配置文件是否可写或已被修改。")
+		const message = "认证域仅用于本次连接，未能保存。请检查配置文件是否可写或已被修改。"
+		fmt.Fprintln(out, message)
+		if cfg.session != nil && cfg.session.manager.OnDomainSaveError != nil {
+			cfg.session.manager.OnDomainSaveError(cfg.profilePath, message)
+		}
 		return
 	}
 	fmt.Fprintln(out, "已记住认证域")
@@ -254,6 +262,13 @@ func (f *ProfileFile) writeProfile(path string, data []byte) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
+	if path == f.Path {
+		lock, e := lockProfile(path)
+		if e != nil {
+			return fmt.Errorf("无法锁定配置，请稍后重试：%w", e)
+		}
+		defer lock.Close()
+	}
 	_, err = tmp.Write(data)
 	if err == nil && path == f.Path {
 		err = f.prepareReplacement(tmp, path)

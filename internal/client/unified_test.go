@@ -35,6 +35,14 @@ func unifiedAddress(t *testing.T) string {
 
 // Two independent portals advertise the same domain and IPv4 subnet.
 func unifiedGateway(t *testing.T, user string, calls *atomic.Int32) string {
+	return unifiedDomainGateway(t, user, calls, []string{"lab"})
+}
+
+func unifiedDomainGateway(t *testing.T, user string, calls *atomic.Int32, domains []string) string {
+	var entries []string
+	for _, domain := range domains {
+		entries = append(entries, fmt.Sprintf(`{"authType":"auth/psw","loginDomain":%q}`, domain))
+	}
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -45,7 +53,7 @@ func unifiedGateway(t *testing.T, user string, calls *atomic.Int32) string {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/passport/v1/public/authConfig":
-			fmt.Fprintf(w, `{"code":0,"data":{"pubKey":"%x","pubKeyExp":"65537","authServerInfoList":[{"authType":"auth/psw","loginDomain":"lab"}]}}`, key.N)
+			fmt.Fprintf(w, `{"code":0,"data":{"pubKey":"%x","pubKeyExp":"65537","authServerInfoList":[%s]}}`, key.N, strings.Join(entries, ","))
 		case "/passport/v1/auth/psw":
 			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "verified", Path: "/"})
 			fmt.Fprint(w, `{"code":0,"data":{"ticket":"ticket"}}`)

@@ -299,6 +299,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 				}
 			}
 			ac.SetLoginMethod(cfg.ATrustMethod)
+			ac.PinDomain = cfg.domainPinned
 			ac.AllowRememberDomain = !reconnecting && cfg.canRememberDomain()
 			ac.SetCaptchaType(cfg.ATrustCaptcha)
 			ac.AllowWebCaptcha = opts.NonInteractive && !reconnecting && !useTerminalCaptcha(ctx)
@@ -385,9 +386,11 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		if cfg.unified != nil && ac.LoginUsername() != cfg.Username {
 			return &stopReconnectError{errors.New("统一入口账号与网关返回的账号不一致")}
 		}
-		if ac.ShouldRememberDomain() && ctx.Err() == nil {
-			cfg.saveLoginDomain(out)
+		if ac.ReusedLogin() && (cfg.unified != nil || cfg.session != nil && cfg.session.change != nil) {
+			return &stopReconnectError{errors.New("网关复用了已有会话，无法确认认证域，请退出原会话后重试")}
 		}
+		cfg.domainPinned = !ac.ReusedLogin()
+		ready = cfg.domainReady(ctx, ac, out, reconnecting, ready)
 	}
 	if *mode == "apps" || *mode == "web" {
 		ac, ok := c.(*atrust.Client)

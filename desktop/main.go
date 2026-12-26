@@ -222,6 +222,9 @@ func start(app *core.Scope, dir string) *controller {
 	})
 	var pool elevate.Pool
 	c.manager.AcquireTUN = pool.Acquire
+	c.manager.OnDomainSaveError = func(path, message string) {
+		app.Post(func() { c.notice.Set(c.name(path) + " · " + message) })
+	}
 	c.manager.OnDomainSaved = func(apply func(*client.ProfileFile) bool) {
 		app.Post(func() {
 			if c.dirty || !apply(&c.file) {
@@ -230,6 +233,13 @@ func start(app *core.Scope, dir string) *controller {
 			c.editorRevision++
 			c.notice.Set("已记住认证域")
 			c.redraw()
+		})
+	}
+	c.manager.OnDomains = func(path string, d *client.DomainState) {
+		app.Post(func() {
+			if s := c.sessions[path]; s != nil && s.state != "正在断开" {
+				s.domains = d
+			}
 		})
 	}
 	c.manager.OnProfile = func(path, protocol, server string) {

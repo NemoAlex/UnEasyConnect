@@ -19,6 +19,9 @@ import (
 
 // The app thread owns the map and all connection display state.
 type connection struct {
+	domains           *client.DomainState
+	pendingSwitch     *client.DomainSwitch // waiting for old session cleanup
+	switching         *client.DomainSwitch // authenticating the selected domain
 	webApps           []client.WebApplication
 	state, listen     string
 	protocol, gateway string
@@ -51,6 +54,7 @@ func (c *controller) updateStatus() {
 
 func (c *controller) stop(path string) {
 	if s := c.sessions[path]; s != nil {
+		s.pendingSwitch = nil
 		s.state = "正在断开"
 		s.cancel()
 		c.updateStatus()
@@ -65,7 +69,9 @@ func (c *controller) stopAll() []chan struct{} {
 	return done
 }
 
-func (c *controller) connect(path string) {
+func (c *controller) connect(path string) { c.connectDomain(path, nil) }
+
+func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 	if c.quitting || c.sessions[path] != nil || path == "" || (path == c.path && c.dirty) {
 		return
 	}
@@ -76,6 +82,10 @@ func (c *controller) connect(path string) {
 	c.closeSessionError(path)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &connection{state: "连接中", cancel: cancel, done: make(chan struct{})}
+	if change != nil {
+		s.switching = change
+		s.state = "切换认证域中"
+	}
 	ctx = client.WithProfileName(ctx, c.name(path))
 	ctx = client.WithRouteNotice(ctx, func(message string) {
 		c.app.Post(func() {
@@ -93,13 +103,14 @@ func (c *controller) connect(path string) {
 		defer close(s.done)
 		defer cancel()
 		reportCtx := c.reportContext(ctx, path)
-		err := c.manager.Connect(reportCtx, path, sessionWriter{c, path}, func(ready bool, listen string) {
+		err := c.manager.ConnectDomain(reportCtx, path, sessionWriter{c, path}, func(ready bool, listen string) {
 			c.app.Post(func() {
-				if c.sessions[path] != s || s.state == "正在断开" {
+				if c.sessions[path] != s || s.state == "正在断开" || s.pendingSwitch != nil {
 					return
 				}
 				s.state, s.listen = "重连中", ""
 				if ready {
+					s.switching = nil
 					s.wasReady = true
 					s.connectedAt = c.app.Now()
 					s.state, s.listen = "已连接", listen
@@ -109,7 +120,7 @@ func (c *controller) connect(path string) {
 				}
 				c.updateStatus()
 			})
-		})
+		}, change)
 		c.app.Post(func() {
 			if c.sessions[path] == s {
 				c.finished(path, err)
@@ -139,6 +150,8 @@ func (c *controller) finished(path string, err error) {
 	}
 	reason := "已断开"
 	switch {
+	case s.pendingSwitch != nil && err == nil:
+		reason = "切换认证域"
 	case registration:
 		reason = "设备登记"
 	case err != nil && s.state == "正在断开":
@@ -157,6 +170,8 @@ func (c *controller) finished(path string, err error) {
 		if removing {
 			c.notice.Set("删除失败：" + err.Error())
 			c.open()
+		} else if s.switching != nil && s.state != "正在断开" && !registration {
+			c.showDomainError(path, primaryError(err), s.switching)
 		} else if !registration {
 			c.showSessionError(path, reason, primaryError(err))
 		}
@@ -164,6 +179,9 @@ func (c *controller) finished(path string, err error) {
 	}
 	if removing {
 		c.remove(path)
+	} else if s.pendingSwitch != nil {
+		// Manager.ConnectDomain has returned, including all deferred resource cleanup.
+		c.connectDomain(path, s.pendingSwitch)
 	}
 }
 

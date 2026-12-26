@@ -185,6 +185,7 @@ func runSSH(ctx context.Context, base *Config, path string, out io.Writer, recon
 		base.Password = cfg.Password
 		base.externalPassword = cfg.externalPassword
 		base.ATrustDomain = cfg.ATrustDomain
+		base.domainPinned = cfg.domainPinned
 		base.ATrustDeviceID = cfg.ATrustDeviceID
 		base.TopsecDeviceID = cfg.TopsecDeviceID
 		base.revision = cfg.revision
