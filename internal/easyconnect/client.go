@@ -425,7 +425,8 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 }
 
 func (c *Client) checkPasswordChange(reply map[string]string) error {
-	if code, parseErr := strconv.Atoi(reply["pwpErrorCode"]); parseErr == nil && code > 0 && code != 4 && reply["ErrorCode"] == "1" {
+	if requiresPasswordChange(reply) {
+		code, _ := strconv.Atoi(reply["pwpErrorCode"])
 		session := reply["TwfID"]
 		if session == "" {
 			session = c.session

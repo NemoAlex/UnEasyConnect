@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,6 +70,38 @@ func deviceAuthError(fields map[string]string) error {
 
 func hasNextAuth(fields map[string]string) bool {
 	return (fields["NextAuth"] != "" && fields["NextAuth"] != "-1") || strings.HasPrefix(fields["NextService"], "auth/")
+}
+
+// An explicit status takes precedence over translated or stale page text.
+// A next-action reply cannot finish authentication on its own.
+func authStepSucceeded(f map[string]string, legacy bool) bool {
+	next := hasNextAuth(f)
+	switch f["ErrorCode"] {
+	case "", "1", "20021":
+	case "2":
+		if !next {
+			return false
+		}
+	default:
+		return false
+	}
+	switch f["Result"] {
+	case "1":
+		return true
+	case "2":
+		return next
+	case "0":
+		return f["ErrorCode"] == "1" && (next || requiresPasswordChange(f))
+	case "":
+		return f["ErrorCode"] != "" || next || legacy
+	default:
+		return false
+	}
+}
+
+func requiresPasswordChange(f map[string]string) bool {
+	code, err := strconv.Atoi(f["pwpErrorCode"])
+	return err == nil && code > 0 && code != 4 && f["ErrorCode"] == "1"
 }
 
 func (c *Client) answer(ctx context.Context, ch Challenge) (string, error) {
@@ -153,13 +186,14 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		}
 		text := string(body)
 		success := false
+		validReply := parseErr == nil || !strings.Contains(text, "<")
 		switch {
 		case next == "2" || service == "auth/sms":
-			success = strings.Contains(text, "Auth sms suc") || strings.Contains(text, "欢迎访问")
+			success = validReply && authStepSucceeded(parsed, strings.Contains(text, "Auth sms suc") || strings.Contains(text, "欢迎访问"))
 		case next == "4" || service == "auth/hid":
 			success = parseErr == nil && hidStepSucceeded(stage, parsed)
 		case next == "7" || service == "auth/token":
-			success = strings.Contains(text, "Totp auth succ")
+			success = validReply && authStepSucceeded(parsed, strings.Contains(text, "Totp auth succ"))
 		case next == "0":
 			success = parsed["Result"] == "1" || strings.Contains(text, "Auth cert suc") || strings.Contains(text, "Login successfully")
 		}

@@ -283,3 +283,56 @@ func TestExternalTOTP(t *testing.T) {
 		t.Fatal("external TOTP", err)
 	}
 }
+
+func TestAuthStepResult(t *testing.T) {
+	for _, tt := range []struct {
+		code, result, next string
+		legacy, want       bool
+	}{
+		{"1", "1", "", false, true},
+		{"20021", "", "-1", false, true},
+		{"1", "2", "7", false, true},
+		{"2", "", "2", false, true},
+		{"2", "1", "-1", true, false},
+		{"1", "2", "", true, false},
+		{"20032", "1", "7", true, false},
+		{"0", "1", "", true, false},
+		{"1", "0", "", true, false},
+		{"", "", "", false, false},
+		{"", "", "", true, true},
+	} {
+		fields := map[string]string{"ErrorCode": tt.code, "Result": tt.result, "NextAuth": tt.next}
+		if got := authStepSucceeded(fields, tt.legacy); got != tt.want {
+			t.Errorf("%v legacy=%t got %t", fields, tt.legacy, got)
+		}
+	}
+}
+
+func TestSMSAndTokenStructuredReplies(t *testing.T) {
+	for _, code := range []string{"1", "20032"} {
+		c := &Client{session: "start", server: "test.invalid", challenge: func(context.Context, Challenge) (string, error) { return "123456", nil }}
+		c.http = &http.Client{Transport: smsTransport(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/por/login_sms.csp":
+				return smsResponse("<Auth><USER_PHONE>****1234</USER_PHONE></Auth>"), nil
+			case "/por/login_sms1.csp":
+				return smsResponse("<Auth><ErrorCode>2</ErrorCode><Result>2</Result><NextService>auth/token</NextService><TwfID>token</TwfID></Auth>"), nil
+			case "/por/login_token.csp":
+				if r.Header.Get("Cookie") != "TWFID=token" {
+					t.Fatal("stale session")
+				}
+				message := ""
+				if code != "1" {
+					message = "Totp auth succ"
+				}
+				return smsResponse("<Auth><ErrorCode>" + code + "</ErrorCode><Result>1</Result><Message>" + message + "</Message></Auth>"), nil
+			}
+			t.Fatal("unexpected endpoint")
+			return nil, nil
+		})}
+		_, err := c.additionalAuth(t.Context(), map[string]string{"NextAuth": "2"}, false)
+		if (err == nil) != (code == "1") {
+			t.Fatalf("code=%s err=%v", code, err)
+		}
+	}
+}
