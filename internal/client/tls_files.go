@@ -9,6 +9,9 @@ import (
 	"os"
 	"time"
 
+	"gitee.com/Trisia/gotlcp/tlcp"
+	"github.com/emmansun/gmsm/pkcs8"
+	"github.com/emmansun/gmsm/smx509"
 	"uneasyconnect/internal/easyconnect"
 )
 
@@ -55,6 +58,9 @@ func (cfg *Config) loadTLSFiles(opts *easyconnect.Options) ([]byte, error) {
 		return ca, loadPKCS12(cfg.ClientCert, opts)
 	}
 	if cfg.ClientCert != "" {
+		if cfg.Protocol == "topsec" {
+			return ca, loadTopsecPEM(cfg.ClientCert, cfg.ClientKey, opts)
+		}
 		pair, err := tls.LoadX509KeyPair(cfg.ClientCert, cfg.ClientKey)
 		if err != nil {
 			return nil, fmt.Errorf("请检查 客户端证书、私钥文件及其匹配关系：%w", err)
@@ -79,4 +85,45 @@ func checkCertificateDates(pair *tls.Certificate, now time.Time) error {
 	}
 
 	return nil
+}
+
+// TopSAP supports SM2 in addition to ordinary RSA key pairs. Reuse the
+// certificate challenge for encrypted PKCS#8 keys, without storing the PIN.
+func loadTopsecPEM(certPath, keyPath string, opts *easyconnect.Options) error {
+	cert, err := os.ReadFile(certPath)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(keyPath)
+	if err != nil {
+		return err
+	}
+	decode := func(data []byte) (*tls.Certificate, error) {
+		if pair, err := tls.X509KeyPair(cert, data); err == nil {
+			return &pair, nil
+		}
+		pair, err := tlcp.X509KeyPair(cert, data)
+		if err != nil {
+			return nil, errors.New("请检查 TopSAP 的 RSA 或 SM2 文件证书及配套私钥")
+		}
+		return &tls.Certificate{Certificate: pair.Certificate, PrivateKey: pair.PrivateKey}, nil
+	}
+	block, _ := pem.Decode(data)
+	if block != nil && block.Type == "ENCRYPTED PRIVATE KEY" {
+		opts.UnlockCert = func(password string) (*tls.Certificate, error) {
+			invalid := errors.New("无法解锁 TopSAP 私钥，请检查证书密码或软件 PIN")
+			key, err := pkcs8.ParsePKCS8PrivateKey(block.Bytes, []byte(password))
+			if err != nil {
+				return nil, invalid
+			}
+			der, err := smx509.MarshalPKCS8PrivateKey(key)
+			if err != nil {
+				return nil, invalid
+			}
+			return decode(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+		}
+		return nil
+	}
+	opts.Certificate, err = decode(data)
+	return err
 }

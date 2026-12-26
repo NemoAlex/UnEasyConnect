@@ -57,6 +57,7 @@ type Config struct {
 	Reconnect      bool
 	Hosts          map[string][]netip.Addr
 	ATrustMethod   string                      `json:"-" yaml:"-"`
+	TopsecMethod   string                      `json:"-" yaml:"-"`
 	ATrustDeviceID string                      `json:"atrust_device_id,omitempty" yaml:"atrust_device_id"`
 	TopsecDeviceID string                      `json:"topsec_device_id,omitempty" yaml:"topsec_device_id"`
 	CertLogin      bool                        `json:"-" yaml:"-"`
@@ -244,6 +245,30 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 			return c, errors.New("vpn.topsec requires protocol topsec")
 		}
 		c.TopsecDeviceID = raw.VPN.Topsec.DeviceID
+		t := raw.VPN.Topsec
+		switch t.LoginMethod {
+		case "", "password":
+		case "sms", "cert", "twofactor", "qrcode", "oauth2", "qywechat", "dingtalk":
+			c.TopsecMethod = t.LoginMethod
+			if c.TOTPSecret != "" || c.otpProvider() != nil {
+				return c, errors.New("TopSAP 仅账号密码登录支持 TOTP 配置")
+			}
+			if hasPassword && t.LoginMethod != "twofactor" || hasUser && t.LoginMethod != "twofactor" && t.LoginMethod != "sms" {
+				return c, errors.New("请清空当前 TopSAP 登录方式不使用的用户名或密码")
+			}
+		default:
+			return c, errors.New("vpn.topsec.login_method 仅支持 password、sms、cert、twofactor、qrcode、oauth2、qywechat 或 dingtalk")
+		}
+		if t.UsesCertificate() {
+			if diagnostic != "probe" {
+				c.ClientCert, c.ClientKey = t.Certificate.Cert, t.Certificate.Key
+				if c.ClientCert == "" {
+					return c, errors.New("请配置 vpn.topsec.client_certificate")
+				}
+			}
+		} else if t.Certificate.Cert != "" || t.Certificate.Key != "" {
+			return c, errors.New("vpn.topsec.client_certificate 需要选择 cert 或 twofactor 登录")
+		}
 		if c.TopsecDeviceID != "" {
 			if _, err := validateDeviceID(c.TopsecDeviceID); err != nil {
 				return c, errors.New("vpn.topsec.device_id 必须是 32 位十六进制字符串")
@@ -414,6 +439,9 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	}
 	c.Insecure = raw.Connection.TLS.Verify != nil && !*raw.Connection.TLS.Verify
 	c.CA = raw.Connection.TLS.CA
+	if c.Insecure && raw.VPN.Topsec.RequiresVerification() {
+		return c, errors.New("TopSAP 证书和第三方扫码登录需要开启网关证书验证")
+	}
 	pins, pinErr := easyconnect.ParseFingerprints(raw.Connection.TLS.Fingerprint)
 	if pinErr != nil {
 		return c, pinErr
@@ -477,7 +505,13 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	if c.Mode != "probe" && c.ATrustMethod == "sms" && !hasUser {
 		return c, errors.New("请在 vpn.username 填写手机号")
 	}
-	if c.Mode != "probe" && c.ATrustMethod == "" && !c.CertLogin && (!hasUser || !hasPassword) {
+	if c.Mode != "probe" && c.TopsecMethod == "sms" && !hasUser {
+		return c, errors.New("TopSAP 短信登录请在 vpn.username 填写用户名或手机号")
+	}
+	if c.Mode != "probe" && c.TopsecMethod == "twofactor" && !hasPassword {
+		return c, errors.New("TopSAP 证书加密码登录需要 vpn.password")
+	}
+	if c.Mode != "probe" && c.TopsecMethod == "" && c.ATrustMethod == "" && !c.CertLogin && (!hasUser || !hasPassword) {
 		return c, errors.New("vpn.username and vpn.password required")
 	}
 	if c.Mode == "socks" {
@@ -692,7 +726,24 @@ func parseTOTPSecret(input string) (string, error) {
 }
 
 type TopsecOptions struct {
-	DeviceID string `yaml:"device_id"`
+	DeviceID    string `yaml:"device_id"`
+	LoginMethod string `yaml:"login_method,omitempty"`
+	Certificate struct {
+		Cert string `yaml:"cert"`
+		Key  string `yaml:"key,omitempty"`
+	} `yaml:"client_certificate,omitempty"`
+}
+
+func (o *TopsecOptions) UsesCertificate() bool {
+	return o != nil && (o.LoginMethod == "cert" || o.LoginMethod == "twofactor")
+}
+
+func (o *TopsecOptions) RequiresVerification() bool {
+	return o.UsesCertificate() || o != nil && (o.LoginMethod == "qywechat" || o.LoginMethod == "dingtalk")
+}
+
+func (o *TopsecOptions) PasswordLogin() bool {
+	return o == nil || o.LoginMethod == "" || o.LoginMethod == "password"
 }
 
 type ATrustOptions struct {

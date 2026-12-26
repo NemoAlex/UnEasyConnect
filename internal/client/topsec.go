@@ -18,6 +18,12 @@ type topsecCLI struct {
 }
 
 func (c *topsecCLI) Login(ctx context.Context, user, password string) error {
+	if c.cfg != nil && c.cfg.TopsecMethod != "" {
+		if c.reconnecting {
+			return &stopReconnectError{errors.New("TopSAP 当前登录方式需要手动重新连接")}
+		}
+		return c.loginOnce(ctx, user, password)
+	}
 	if c.reconnecting {
 		// NonInteractive permits configured TOTP, never prompts or session takeover.
 		err := c.Client.Login(ctx, user, password, c.caPEM)

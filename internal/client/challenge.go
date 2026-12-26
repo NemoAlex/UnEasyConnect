@@ -188,7 +188,14 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		if !term.IsTerminal(int(os.Stderr.Fd())) {
 			return "", errors.New("请在交互式终端显示登录链接，不能重定向到文件")
 		}
-		if ch.Kind == "cas" && ch.OpenCAS != nil {
+		if ch.Kind == "topsec-sso" || ch.Kind == "oauth2" && ch.OpenCAS != nil {
+			fmt.Fprint(os.Stderr, "\033[?1049h\033[2J\033[H")
+			defer fmt.Fprint(os.Stderr, "\033[?1049l")
+		}
+		if ch.Kind == "topsec-sso" {
+			return terminalTopsecSSO(ch, hasGraphicalSession(), os.Stderr)
+		}
+		if ch.OpenCAS != nil {
 			if callback, err := terminalCAS(ctx, ch, hasGraphicalSession(), os.Stderr); err != nil || callback != "" {
 				return callback, err
 			}
@@ -226,7 +233,11 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "cert-password" {
-		fmt.Fprint(os.Stderr, "请输入 P12/PFX 证书密码（输入隐藏，仅本次使用）：")
+		label := "P12/PFX 证书密码"
+		if ch.Message != "" {
+			label = ch.Message
+		}
+		fmt.Fprintf(os.Stderr, "请输入%s（输入隐藏，仅本次使用）：", label)
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "spa" {
@@ -345,7 +356,11 @@ func waitForPhoneApproval(ch easyconnect.Challenge, out io.Writer) (string, erro
 	if ch.WaitForQR == nil {
 		return "", errors.New("缺少扫码登录状态查询")
 	}
-	fmt.Fprintln(out, "请用手机扫码确认，Ctrl+C 取消")
+	if ch.Message != "" {
+		fmt.Fprintln(out, "请用手机 TopSAP 扫码确认，Ctrl+C 取消")
+	} else {
+		fmt.Fprintln(out, "请用手机扫码确认，Ctrl+C 取消")
+	}
 	if err := ch.WaitForQR(func() {
 		fmt.Fprintln(out, "扫码成功，请在手机上确认登录。")
 	}); err != nil {
@@ -559,7 +574,11 @@ func printQR(out io.Writer, data []byte, title string) error {
 
 func terminalCAS(ctx context.Context, ch easyconnect.Challenge, gui bool, out io.Writer) (string, error) {
 	if gui {
-		fmt.Fprintln(out, "请核对独立浏览器窗口中的登录站点，完成 CAS 认证后将自动继续。关闭窗口可改用手动回调。")
+		label := "CAS 认证"
+		if ch.Kind == "oauth2" && ch.Message != "" {
+			label = ch.Message
+		}
+		fmt.Fprintln(out, "请核对独立浏览器窗口中的登录站点，完成 "+label+" 后将自动继续。关闭窗口可改用手动回调。")
 		callback, err := ch.OpenCAS(ctx)
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -567,7 +586,22 @@ func terminalCAS(ctx context.Context, ch easyconnect.Challenge, gui bool, out io
 		if err == nil && callback != "" {
 			return callback, nil
 		}
-		fmt.Fprintln(out, "未收到 CAS 自动回调，请改用手动登录（自动登录需要 Chrome、Edge 或 Chromium）。")
+		fmt.Fprintln(out, "未收到自动回调，请改用手动登录（自动登录需要 Chrome、Edge 或 Chromium）。")
 	}
 	return "", nil
+}
+
+func terminalTopsecSSO(ch easyconnect.Challenge, gui bool, out io.Writer) (string, error) {
+	if ch.WaitForQR == nil {
+		return "", errors.New("缺少 TopSAP 单点登录状态查询")
+	}
+	if !gui || openBrowserFunc(ch.LoginURL) != nil {
+		fmt.Fprintln(out, "请在浏览器中打开以下 TopSAP 登录链接，请勿分享。")
+		fmt.Fprintln(out, ch.LoginURL)
+	}
+	fmt.Fprintln(out, "请在浏览器中完成单点登录，认证后将自动继续。按 Ctrl+C 取消。")
+	if err := ch.WaitForQR(func() {}); err != nil {
+		return "", err
+	}
+	return "确认", nil
 }

@@ -326,7 +326,7 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 		if k == spaCodeKey {
 			continue
 		}
-		if diagnostic == "probe" && (isCredential(k) || strings.HasPrefix(k, "network.") || strings.HasSuffix(k, ".device_id") || strings.HasPrefix(k, "vpn.easyconnect.hid.")) {
+		if diagnostic == "probe" && (isCredential(k) || strings.HasPrefix(k, "vpn.topsec.client_certificate.") || strings.HasPrefix(k, "network.") || strings.HasSuffix(k, ".device_id") || strings.HasPrefix(k, "vpn.easyconnect.hid.")) {
 			continue
 		}
 		active[k] = s

@@ -16,7 +16,7 @@ import (
 
 func (cfg *Config) isPKCS12() bool {
 	ext := strings.ToLower(filepath.Ext(cfg.ClientCert))
-	return cfg.Protocol == "easyconnect" && (ext == ".p12" || ext == ".pfx")
+	return (cfg.Protocol == "easyconnect" || cfg.Protocol == "topsec") && (ext == ".p12" || ext == ".pfx")
 }
 
 func loadPKCS12(path string, opts *easyconnect.Options) error {

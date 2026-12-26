@@ -321,6 +321,10 @@ func (f *ProfileFile) ResolvePaths() {
 		resolve(&f.Connection.SSH.ConfigFile)
 	}
 	resolve(&f.Connection.TLS.CA)
+	if t := f.VPN.Topsec; t != nil {
+		resolve(&t.Certificate.Cert)
+		resolve(&t.Certificate.Key)
+	}
 	if ec := f.VPN.EasyConnect; ec != nil {
 		resolve(&ec.Certificate.Cert)
 		resolve(&ec.Certificate.Key)

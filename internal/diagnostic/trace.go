@@ -130,6 +130,10 @@ func Endpoint(path string) string {
 		"/public/manifest", "/v1/service/init", "/controller/v1/public/antiMITMRequest", "/controller/v1/public/reportEnv", "/controller/v1/public/endpointStrategy", "/controller/v1/public/policyInfo", "/controller/v1/user/clientResource",
 		"/auth/token", "/por/login_radius.csp", "/por/logout.csp",
 		"/por/changepwd.csp", "/por/conf.csp", "/por/hardid.csp", "/por/login_auth.csp", "/por/login_cert.csp", "/por/login_hid.csp", "/por/login_psw.csp", "/por/login_sms.csp", "/por/login_sms1.csp", "/por/login_token.csp", "/por/perinfo.csp", "/por/post_sms.csp", "/por/rand_code.csp", "/por/rclist.csp", "/por/submithid.csp", "/por/timequery.csp",
+		"/vone/login/send_sms", "/vone/login/sms", "/vone/login/sms_r", "/vone/login/qrcode", "/vone/login/qrcode_auth_status", "/vone/login/qrcode_get_session_id",
+		"/vone/login/get_sso_random", "/vone/login/query_sso_random_status", "/vone/login/oauth2", "/vone/login/get_config_info",
+		"/vone/login/cert", "/vone/login/cert_r", "/vone/login/cert_auth_step3", "/vone/login/cert_auth_step3_r",
+		"/vone/login/twofactor", "/vone/login/twofactor_r", "/vone/login/twofactor_auth_step3", "/vone/login/twofactor_auth_step3_r",
 		"/vone/chg_pwd", "/vone/login/auth_param", "/vone/login/gid", "/vone/login/logout", "/vone/login/user_pswd", "/vone/login/user_pswd_r", "/vone/portal/res_list":
 		return path
 	case "":

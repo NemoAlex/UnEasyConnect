@@ -153,7 +153,7 @@ func connect(ctx context.Context, cfg Config, path string, out io.Writer, observ
 		return err
 	}
 	attempt := 0
-	return superviseSessions(ctx, cfg.ATrustMethod == "" && !cfg.CertLogin && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
+	return superviseSessions(ctx, cfg.TopsecMethod == "" && cfg.ATrustMethod == "" && !cfg.CertLogin && cfg.Reconnect && (cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web"), out,
 		func(ctx context.Context, reconnecting bool, ready func()) (result error) {
 			defer func() { result = cfg.maskSourceError(result) }()
 			if reconnecting && cfg.session != nil {
@@ -254,7 +254,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		fmt.Fprintln(os.Stderr, "Gateway TLS certificate verification disabled (connection.tls.verify: false).")
 	}
 	if cfg.Protocol == "topsec" && *mode == "probe" {
-		c, err := topsec.New(opts)
+		c, err := topsec.NewWithMethod(opts, cfg.TopsecMethod)
 		if err != nil {
 			return err
 		}
@@ -271,7 +271,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 		opts.NonInteractive = reconnecting || headless
 		var tc *topsec.Client
 		var id string
-		tc, err = topsec.New(opts)
+		tc, err = topsec.NewWithMethod(opts, cfg.TopsecMethod)
 		if err == nil {
 			id, err = persistentDeviceID(cfg.TopsecDeviceID, configPath, ".topsec-device-id")
 			if err == nil {
@@ -370,6 +370,9 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	password := cfg.Password
 	loginStart := time.Now()
 	method := "password"
+	if cfg.TopsecMethod != "" {
+		method = cfg.TopsecMethod
+	}
 	if cfg.CertLogin {
 		method = "cert"
 	}
