@@ -6,10 +6,16 @@ vpn:
   totp_secret: ""  # 可选，已绑定账号的 Base32 密钥或 otpauth://totp/ 链接
   # totp_code: {env: VPN_TOTP_CODE}  # 也可按需读取六位动态口令，与 totp_secret 二选一
   topsec:
+    login_method: password  # password / sms / cert / twofactor / qrcode / oauth2 / qywechat / dingtalk
+    # 短信登录只填用户名或手机号。扫码和浏览器单点登录请清空用户名、密码及 TOTP。
+    # 证书登录使用 cert，证书加密码使用 twofactor。两者都需开启网关证书验证。
+    # client_certificate:
+    #   cert: "certs/user.pem"  # RSA 支持 PEM、P12、PFX，SM2 使用 PEM
+    #   key: "certs/user.key"  # P12 或 PFX 请省略此项
     device_id: ""  # 可选，32 位十六进制字符串，留空自动生成并保存
 
 connection:  # 可选
-  reconnect: true  # 可选，默认 true；断线后自动重新登录并恢复 TUN 或 SOCKS5
+  reconnect: true  # 可选，默认 true，仅账号密码登录生效
   timeout: 15s  # 可选，默认 15s
   # 使用系统 OpenSSH 时取消下两行注释，保持 use_proxy 为 false、proxy_url 为空
   # transport: ssh
