@@ -382,11 +382,13 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 				var f client.ProfileFile
 				f.VPN.Protocol = protocol.Get()
 				f.Network.Mode = mode.Get()
-				if mode.Get() == "socks" {
+				f.Network.DNS.Mode = defaultDNSMode(f.Network.Mode)
+				if f.Network.Mode == "socks" {
 					f.Network.SocksListen = "127.0.0.1:1081"
 				}
 				f.Connection.Timeout = "15s"
 				c.add(name, f)
+				c.rulesDraft.dnsFollowsMode = true
 			}
 			closeDialog()
 		}

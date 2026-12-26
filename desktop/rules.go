@@ -17,6 +17,14 @@ type hostRow struct{ name, ip string }
 type networkDraft struct {
 	include, exclude, servers, domains, pins []string
 	hosts                                    []hostRow
+	dnsFollowsMode                           bool
+}
+
+func defaultDNSMode(mode string) string {
+	if mode == "socks" || mode == "unified_socks" {
+		return "auto"
+	}
+	return "disabled"
 }
 
 func (c *controller) resetRules() {
