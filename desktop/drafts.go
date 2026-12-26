@@ -11,6 +11,7 @@ import (
 // Only the active protocol and login method are part of the saved profile.
 type gatewayDrafts struct {
 	protocols map[string]client.ProfileFile
+	topsec    map[string]client.ProfileFile
 	spaCodes  map[string]string
 	methods   map[string]loginDraft
 	web       bool
@@ -92,7 +93,7 @@ func (c *controller) switchProtocol(next string) {
 	if !ok {
 		dst.VPN.Protocol = next
 		// Preserve shared credentials on first use, except SMS and non-password methods.
-		if v.ATrust == nil || v.ATrust.LoginMethod == "" || v.ATrust.LoginMethod == "password" {
+		if v.Topsec.PasswordLogin() && (v.ATrust == nil || v.ATrust.LoginMethod == "" || v.ATrust.LoginMethod == "password") {
 			dst.VPN.Username, dst.VPN.Password = v.Username, v.Password
 			dst.VPN.TOTPCode, dst.VPN.TOTPSecret = v.TOTPCode, v.TOTPSecret
 			dst.Sources = client.Sources{}
@@ -146,7 +147,7 @@ func (c *controller) handoff() bool {
 
 func (c *controller) verificationRequired() bool {
 	a := c.file.VPN.ATrust
-	return c.easyConnectCert() || a != nil && (a.LoginMethod == "cert" || c.handoff())
+	return c.file.VPN.Topsec.RequiresVerification() || c.easyConnectCert() || a != nil && (a.LoginMethod == "cert" || c.handoff())
 }
 
 func (c *controller) requireVerification() bool {
@@ -189,5 +190,46 @@ func (c *controller) switchEasyConnectMethod(next string) {
 		delete(c.drafts.methods, "easyconnect/password")
 	}
 	v.EasyConnect.LoginMethod = next
+	c.requireVerification()
+}
+
+// Keep only active credentials in the saved file. The two certificate
+// methods share the same certificate selection but never share passwords.
+func (c *controller) switchTopsecMethod(method, next string) {
+	v := &c.file.VPN
+	if method == next {
+		return
+	}
+	if c.drafts.topsec == nil {
+		c.drafts.topsec = map[string]client.ProfileFile{}
+	}
+	drafts := c.drafts.topsec
+	var prev client.ProfileFile
+	prev.VPN.Username, prev.VPN.Password = v.Username, v.Password
+	prev.VPN.TOTPCode, prev.VPN.TOTPSecret = v.TOTPCode, v.TOTPSecret
+	prev.Sources = c.takeSources(func(k string) bool {
+		return k == "vpn.username" || k == "vpn.password" || k == "vpn.totp_code" || k == "vpn.totp_secret"
+	})
+	drafts[method] = prev
+	dst := drafts[next]
+	delete(drafts, next)
+	v.Username, v.Password = dst.VPN.Username, dst.VPN.Password
+	v.TOTPCode, v.TOTPSecret = dst.VPN.TOTPCode, dst.VPN.TOTPSecret
+	c.restoreSources(dst.Sources)
+	wasCert := v.Topsec.UsesCertificate()
+	v.Topsec.LoginMethod = next
+	if wasCert && !v.Topsec.UsesCertificate() {
+		var files client.ProfileFile
+		files.VPN.Topsec = &client.TopsecOptions{Certificate: v.Topsec.Certificate}
+		files.Sources = c.takeSources(func(k string) bool { return strings.HasPrefix(k, "vpn.topsec.client_certificate.") })
+		drafts["files"] = files
+		v.Topsec.Certificate = client.TopsecOptions{}.Certificate
+	} else if !wasCert && v.Topsec.UsesCertificate() {
+		if files, ok := drafts["files"]; ok {
+			v.Topsec.Certificate = files.VPN.Topsec.Certificate
+			c.restoreSources(files.Sources)
+			delete(drafts, "files")
+		}
+	}
 	c.requireVerification()
 }

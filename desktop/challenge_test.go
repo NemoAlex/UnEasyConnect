@@ -217,3 +217,114 @@ network: {mode: socks, socks_listen: '127.0.0.1:0'}
 		}
 	}
 }
+
+func TestTopsecLoginEditor(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses in-process editor")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "demo.yaml")
+	data := `vpn: {protocol: topsec, server: 'https://vpn.example.com', username: demo, password: secret, totp_secret: JBSWY3DPEHPK3PXP}
+network: {mode: tun}
+`
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := app.Surface("title:UnEasyConnect")
+	w.Press("配置")
+	w.Press("短信登录")
+	if w.Exists("id:密码") || w.Exists("id:TOTP 密钥") || w.Exists("id:自动重连") {
+		t.Fatal("password controls in SMS")
+	}
+	w.Type("id:用户名或手机号", "13800000000")
+	w.Press("保存配置")
+	f, err := client.OpenProfile(path)
+	if err != nil || f.VPN.Topsec.LoginMethod != "sms" || f.VPN.Username != "13800000000" || f.VPN.Password != "" || f.VPN.TOTPSecret != "" {
+		t.Fatal("bad SMS profile", err)
+	}
+	w.Press("高级设置")
+	w.Press("证书")
+	w.Find("text:客户端证书")
+	if w.Enabled("id:忽略网关证书错误") || w.Exists("id:密码") {
+		t.Fatal("insecure certificate login")
+	}
+	w.Press("证书加密码")
+	w.Type("id:密码", "different")
+	for _, step := range []struct{ label, method string }{{"扫码", "qrcode"}, {"企业微信", "qywechat"}, {"钉钉", "dingtalk"}, {"浏览器", "oauth2"}} {
+		w.Press(step.label)
+		if w.Exists("id:用户名") || w.Exists("id:密码") || w.Exists("id:TOTP 密钥") || w.Exists("id:自动重连") {
+			t.Fatal("unexpected credential controls")
+		}
+		w.Press("保存配置")
+		f, err = client.OpenProfile(path)
+		if err != nil || f.VPN.Username != "" || f.VPN.Password != "" || f.VPN.Topsec.LoginMethod != step.method || f.VPN.TOTPSecret != "" {
+			t.Fatal(step.method, err)
+		}
+	}
+	w.Press("账号")
+	w.Press("保存配置")
+	f, err = client.OpenProfile(path)
+	if err != nil || f.VPN.Username != "demo" || f.VPN.Password != "secret" || f.VPN.TOTPSecret == "" {
+		t.Fatal("lost draft", err)
+	}
+}
+
+func TestTopsecApprovalWindow(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses in-process controller")
+	}
+	for _, kind := range []string{"qrcode", "topsec-sso", "oauth2"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			result := make(chan string, 1)
+			done := make(chan struct{})
+			var c *controller
+			ch := easyconnect.Challenge{Kind: kind, WaitForQR: func(func()) error {
+				select {
+				case <-done:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}}
+			title, want := "TopSAP 单点登录", "确认"
+			switch kind {
+			case "qrcode":
+				title = "扫码登录"
+				var buf bytes.Buffer
+				_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 41, 41)))
+				ch.Image, ch.Message = buf.Bytes(), "手机 TopSAP 扫码登录"
+			case "topsec-sso":
+				ch.LoginURL = "https://vpn.example/login"
+			case "oauth2":
+				title, want = "企业微信扫码登录", "https://vpn.example/vone/login/oauth2?code=demo"
+				ch.Message, ch.LoginURL = title, "https://vpn.example/login"
+				ch.OpenCAS = func(context.Context) (string, error) { <-done; return want, nil }
+			}
+			dir := t.TempDir()
+			app := nsgotest.StartApp(t, func(cx *core.Scope) {
+				c = start(cx, dir)
+				c.sessions["demo"] = &connection{state: "连接中", cancel: cancel}
+				go func() { v, _ := c.PromptChallenge(ctx, "demo", ch); result <- v }()
+			}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			app.WaitUntil(time.Second, func() bool { return c.sessions["demo"].state == "等待验证" })
+			win := app.Surface("title:" + title + " · demo")
+			if kind == "topsec-sso" {
+				win.Find("text:前往浏览器登录")
+				win.Find("text:复制登录链接")
+			}
+			if kind == "oauth2" {
+				win.Find("text:改用手动回调")
+			}
+			win.Find("text:取消")
+			close(done)
+			app.WaitUntil(time.Second, func() bool { return len(result) != 0 })
+			if <-result != want {
+				t.Fatal("missing approval")
+			}
+			app.Post(func() { delete(c.sessions, "demo") })
+		})
+	}
+}

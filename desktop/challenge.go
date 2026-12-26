@@ -67,12 +67,21 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 	}
 	if ch.Kind == "cert-password" {
 		label = "P12/PFX 证书密码"
+		if ch.Message != "" {
+			label = ch.Message
+		}
 	}
 	if ch.Kind == "domain" && ch.Message != "" {
 		label = "选择登录入口"
 	}
 	if ch.Kind == "device-apply" {
 		label = "申请添加可信设备"
+	}
+	if ch.Kind == "topsec-sso" {
+		if ch.LoginURL == "" {
+			return "", errors.New("缺少 TopSAP 登录地址")
+		}
+		label = "TopSAP 单点登录"
 	}
 	if ch.Kind == "topsec-kick" {
 		label = "TopSAP 登录冲突"
@@ -102,14 +111,14 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			return "", errors.New("验证码图片无效或尺寸过大")
 		}
 	}
-	if ch.Kind == "bind-totp" {
+	if ch.Kind == "bind-totp" || ch.Kind == "qrcode" && ch.Message != "" {
 		var err error
 		ch.Image, err = displayBindingQR(ch.Image)
 		if err != nil {
 			return "", err
 		}
 	}
-	if ch.Kind == "qrcode" && ch.WaitForQR == nil {
+	if (ch.Kind == "qrcode" || ch.Kind == "topsec-sso") && ch.WaitForQR == nil {
 		return "", errors.New("缺少扫码登录状态查询")
 	}
 	result := make(chan string, 1)
@@ -278,8 +287,12 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			if probe || ch.Kind == "spa" {
 				body.Children = append(body.Children, text("接入 "+ch.Message+"，安全码仅本次使用。", "text-sm"))
 			}
-			if ch.Kind == "qrcode" {
-				hint := core.NewSignal(cx, "请用手机扫码并确认登录，确认后将自动继续。")
+			if ch.Kind == "qrcode" || ch.Kind == "topsec-sso" {
+				message := "请用手机扫码并确认登录，确认后将自动继续。"
+				if ch.Message != "" {
+					message = "请用手机 TopSAP 扫码并确认登录。"
+				}
+				hint := core.NewSignal(cx, message)
 				go func() {
 					err := ch.WaitForQR(func() {
 						cx.Post(func() { hint.Set("扫码成功，请在手机上确认登录。") })
@@ -296,6 +309,15 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 						win.Close()
 					})
 				}()
+				if ch.Kind == "topsec-sso" {
+					login, _ := url.Parse(ch.LoginURL)
+					return box("flex-1 bg-background p-5 gap-4 justify-center",
+						text("请在浏览器中完成 TopSAP 单点登录", "text-base font-semibold"),
+						text(login.Host, "text-sm font-semibold"),
+						text("认证后将自动继续连接。请勿分享本次登录链接。", "text-sm"),
+						box("flex-row gap-2", button("前往浏览器登录", true, nil, func() { cx.OpenURL(ch.LoginURL, nil) }), button("复制登录链接", false, nil, func() { cx.SetClipboard(ch.LoginURL) })),
+						box("flex-row justify-end", button("取消", false, nil, cancel)))
+				}
 				return box("flex-1 bg-background p-5 gap-4 justify-center",
 					core.Text{Class: "text-sm", ContentFunc: hint.Get},
 					core.Image{Class: "h-64 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain},
@@ -389,7 +411,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				return strings.TrimSpace(input.Get()) == ""
 			}, submit))
 			body.Children = append(body.Children, actions)
-			if ch.Kind == "cas" && ch.OpenCAS != nil {
+			if ch.OpenCAS != nil {
 				return casChallenge(cx, ctx, ch, body, cancel, func(callback string) {
 					answer = callback
 					win.Close()

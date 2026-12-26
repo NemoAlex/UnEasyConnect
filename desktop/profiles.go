@@ -152,7 +152,7 @@ func (c *controller) importFile(path string) {
 	f.Path = ""
 	c.add(name, f)
 	// The CLI's example files can be imported before credentials are filled in.
-	if len(f.Sources) > 0 || f.VPN.ATrust.BrowserLogin() || (f.VPN.ATrust != nil && (f.VPN.ATrust.LoginMethod == "cert" || f.VPN.ATrust.LoginMethod == "qrcode")) || f.VPN.Username != "" && (f.VPN.Password != "" || (f.VPN.ATrust != nil && f.VPN.ATrust.LoginMethod == "sms")) {
+	if len(f.Sources) > 0 || !f.VPN.Topsec.PasswordLogin() || f.VPN.ATrust.BrowserLogin() || (f.VPN.ATrust != nil && (f.VPN.ATrust.LoginMethod == "cert" || f.VPN.ATrust.LoginMethod == "qrcode")) || f.VPN.Username != "" && (f.VPN.Password != "" || (f.VPN.ATrust != nil && f.VPN.ATrust.LoginMethod == "sms")) {
 		if c.save() && len(f.Sources) > 0 {
 			c.notice.Set("此配置使用外部来源。检测或连接前请核对网关、文件和命令。")
 		}

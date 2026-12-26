@@ -288,10 +288,19 @@ func gatewayHint(message string) core.Node {
 	return box("px-3 py-2", text(message, "text-xs text-text-muted"))
 }
 
-var aTrustLoginGroups = []struct {
+type loginGroup struct {
 	label   string
 	methods []string
-}{
+}
+
+var topsecLoginGroups = []loginGroup{
+	{"账号", []string{"password", "账号密码", "sms", "短信登录"}},
+	{"证书", []string{"cert", "文件证书", "twofactor", "证书加密码"}},
+	{"扫码", []string{"qrcode", "手机 TopSAP", "qywechat", "企业微信", "dingtalk", "钉钉"}},
+	{"浏览器", []string{"oauth2", "单点登录"}},
+}
+
+var aTrustLoginGroups = []loginGroup{
 	{"常规", []string{"password", "账号密码", "sms", "手机号短信", "cert", "证书", "qrcode", "扫码"}},
 	{"浏览器登录", []string{"cas", "CAS", "oauth2", "OAuth2", "https_oauth2", "HTTPS OAuth2"}},
 	{"第三方登录", []string{"dingtalk", "钉钉", "govDingtalk", "浙政钉", "qywechat", "企业微信", "feishu", "飞书"}},
@@ -340,11 +349,20 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 			}, c.locked, "password", "账号密码", "cert", "客户端证书"))
 		}
 	}
-	if v.Protocol == "atrust" {
-		if v.ATrust == nil {
-			v.ATrust = &client.ATrustOptions{}
+	if v.Protocol == "atrust" || v.Protocol == "topsec" {
+		var method string
+		groups, change := aTrustLoginGroups, c.switchMethod
+		if v.Protocol == "topsec" {
+			if v.Topsec == nil {
+				v.Topsec = &client.TopsecOptions{}
+			}
+			method, groups, change = v.Topsec.LoginMethod, topsecLoginGroups, c.switchTopsecMethod
+		} else {
+			if v.ATrust == nil {
+				v.ATrust = &client.ATrustOptions{}
+			}
+			method = v.ATrust.LoginMethod
 		}
-		method := v.ATrust.LoginMethod
 		if method == "" {
 			method = "password"
 		}
@@ -352,7 +370,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 			if next == method {
 				return
 			}
-			c.switchMethod(method, next)
+			change(method, next)
 			c.changed()
 			c.redraw()
 		}
@@ -360,7 +378,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		// category from the profile so both rows always reflect the same choice.
 		var categories, methods []string
 		var category string
-		for _, group := range aTrustLoginGroups {
+		for _, group := range groups {
 			categories = append(categories, group.methods[0], group.label)
 			for i := 0; i < len(group.methods); i += 2 {
 				if group.methods[i] == method {
@@ -369,7 +387,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 				}
 			}
 		}
-		if c.external("vpn.atrust.login_method") {
+		if c.external("vpn." + v.Protocol + ".login_method") {
 			authGroup.Children = append(authGroup.Children, yamlRow("登录方式"))
 		} else {
 			authGroup.Children = append(authGroup.Children,
@@ -378,6 +396,21 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		}
 	}
 	switch {
+	case v.Protocol == "topsec" && v.Topsec.LoginMethod == "sms":
+		authGroup.Children = append(authGroup.Children, c.sourceField(cx, "vpn.username", "用户名或手机号", &v.Username, "接收短信的账号", false))
+	case v.Protocol == "topsec" && v.Topsec.UsesCertificate():
+		if v.Topsec.LoginMethod == "twofactor" {
+			authGroup.Children = append(authGroup.Children,
+				c.sourceField(cx, "vpn.username", "用户名", &v.Username, "网关从证书识别时可留空", false),
+				c.sourceField(cx, "vpn.password", "密码", &v.Password, "VPN 登录密码", true))
+		}
+		authGroup.Children = append(authGroup.Children, gatewayHint("请在高级设置中选择文件证书。需要解锁时，连接过程中会提示输入证书密码或软件 PIN。"))
+	case v.Protocol == "topsec" && v.Topsec.LoginMethod == "qrcode":
+		authGroup.Children = append(authGroup.Children, gatewayHint("请用手机 TopSAP 扫描连接时显示的二维码并确认登录。"))
+	case v.Protocol == "topsec" && v.Topsec.LoginMethod == "oauth2":
+		authGroup.Children = append(authGroup.Children, gatewayHint("连接时打开网关登录页，在浏览器完成认证后将自动继续。"))
+	case v.Protocol == "topsec" && !v.Topsec.PasswordLogin():
+		authGroup.Children = append(authGroup.Children, gatewayHint("连接时在独立浏览器窗口扫码。确认登录后将自动继续，也可手动粘贴网关回调地址。"))
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "sms":
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.username", "手机号", &v.Username, "手机号或区号-手机号"))
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "qrcode":
@@ -399,7 +432,9 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 			c.sourceField(cx, "vpn.username", "用户名", &v.Username, "VPN 账号", false),
 			c.sourceField(cx, "vpn.password", "密码", &v.Password, "输入密码", true))
 	}
-	authGroup.Children = append(authGroup.Children, c.totpField(cx))
+	if v.Topsec.PasswordLogin() {
+		authGroup.Children = append(authGroup.Children, c.totpField(cx))
+	}
 	switch v.Protocol {
 	case "atrust":
 		if !c.handoff() {
@@ -427,9 +462,6 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		}})
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.atrust.device_id", "设备 ID", &v.ATrust.DeviceID, "留空自动生成并复用"))
 	case "topsec":
-		if v.Topsec == nil {
-			v.Topsec = &client.TopsecOptions{}
-		}
 		authGroup.Children = append(authGroup.Children, c.yamlField(cx, "vpn.topsec.device_id", "设备 ID", &v.Topsec.DeviceID, "留空自动生成并复用"))
 	}
 
@@ -437,7 +469,7 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	switch {
 	case v.Protocol == "atrust" && v.ATrust.LoginMethod == "sms":
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("手机号登录需要手动输入短信验证码，断线后请手动连接。"))
-	case c.easyConnectCert(), v.Protocol == "atrust" && (v.ATrust.BrowserLogin() || v.ATrust.LoginMethod == "cert" || v.ATrust.LoginMethod == "qrcode"):
+	case !v.Topsec.PasswordLogin(), c.easyConnectCert(), v.Protocol == "atrust" && (v.ATrust.BrowserLogin() || v.ATrust.LoginMethod == "cert" || v.ATrust.LoginMethod == "qrcode"):
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("断线后请手动重新连接。"))
 	case c.external("connection.reconnect"):
 		policyGroup.Children = append(policyGroup.Children, yamlRow("断线后自动重连"))
@@ -560,6 +592,12 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 		form.Children = append(form.Children,
 			c.yamlFileField(cx, "vpn.atrust.client_certificate.cert", "客户端证书", "选择客户端证书", "", &cert.Cert, "PEM 文件"),
 			c.yamlFileField(cx, "vpn.atrust.client_certificate.key", "证书私钥", "选择证书私钥", "", &cert.Key, "与证书同时填写"))
+	}
+	if v.Topsec.UsesCertificate() {
+		cert := &v.Topsec.Certificate
+		form.Children = append(form.Children,
+			c.yamlFileField(cx, "vpn.topsec.client_certificate.cert", "客户端证书", "选择客户端证书", "", &cert.Cert, "RSA 或 SM2，PEM、P12 或 PFX 文件"),
+			c.yamlFileField(cx, "vpn.topsec.client_certificate.key", "证书私钥", "选择证书私钥", "", &cert.Key, "使用 P12/PFX 时留空"))
 	}
 	if v.EasyConnect != nil {
 		ec := v.EasyConnect
