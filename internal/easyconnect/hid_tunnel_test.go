@@ -31,11 +31,17 @@ func (d *enrollmentDialer) DialContext(ctx context.Context, network, _ string) (
 // Exercise the real login and tunnel handshake against two loopback listeners.
 // The final HTTPS resource response switches subsequent dials to the L3 server.
 func TestHIDEnrollmentToTunnel(t *testing.T) {
-	t.Run("accepted", func(t *testing.T) { testEnrollmentTunnel(t, false) })
-	t.Run("expired then accepted", func(t *testing.T) { testEnrollmentTunnel(t, true) })
+	t.Run("accepted", func(t *testing.T) { testEnrollmentTunnel(t, false, false) })
+	t.Run("expired then accepted", func(t *testing.T) { testEnrollmentTunnel(t, true, false) })
 }
 
-func testEnrollmentTunnel(t *testing.T, rejectFirst bool) {
+// A TCP-only resource list does not imply that the gateway will allocate
+// an L3 address. Exercise the case in which the gateway does grant one.
+func TestTCPOnlyResourcesWithL3(t *testing.T) {
+	testEnrollmentTunnel(t, false, true)
+}
+
+func testEnrollmentTunnel(t *testing.T, rejectFirst, tcpOnly bool) {
 	p := newTLSTestPKI(t)
 	cert := p.leaf(t, "vpn.example", false, false)
 	listener, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
@@ -96,7 +102,11 @@ func testEnrollmentTunnel(t *testing.T, rejectFirst bool) {
 			if r.URL.Path == "/por/rclist.csp" {
 				d.dataMode.Store(true)
 			}
-			fmt.Fprint(w, `<Resource><Rcs><Rc type="2" host="192.0.2.0/24"/><Rc type="1" proto="0" host="198.51.100.7:" port="443~443"/></Rcs></Resource>`)
+			l3 := `<Rc type="2" host="192.0.2.0/24"/>`
+			if tcpOnly {
+				l3 = ""
+			}
+			fmt.Fprint(w, `<Resource><Rcs>`+l3+`<Rc type="1" proto="0" host="198.51.100.7:" port="443~443"/></Rcs></Resource>`)
 		default:
 			t.Errorf("unexpected request %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -127,6 +137,16 @@ func testEnrollmentTunnel(t *testing.T, rejectFirst bool) {
 		t.Fatal(err)
 	}
 	defer tun.Close()
+	if tcpOnly {
+		res, err := c.Resources()
+		if err != nil || len(res.Routes) != 1 || res.Routes[0].String() != "198.51.100.7/32" {
+			t.Fatal("unexpected route", res, err)
+		}
+		match := tun.Policy.TCPMatcher()
+		if !match("198.51.100.7", 443) || match("198.51.100.7", 80) || match("192.0.2.11", 443) || tun.AllowsPacket(policyPacket("198.51.100.8", 6, 443)) {
+			t.Fatal("unexpected TCP resource scope")
+		}
+	}
 	if tun.heartbeatIP.String() != "192.0.2.1" {
 		t.Fatal("missing data heartbeat endpoint from IP allocation")
 	}
