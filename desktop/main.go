@@ -220,6 +220,16 @@ func start(app *core.Scope, dir string) *controller {
 	})
 	var pool elevate.Pool
 	c.manager.AcquireTUN = pool.Acquire
+	c.manager.OnDomainSaved = func(apply func(*client.ProfileFile) bool) {
+		app.Post(func() {
+			if c.dirty || !apply(&c.file) {
+				return
+			}
+			c.editorRevision++
+			c.notice.Set("已记住认证域")
+			c.redraw()
+		})
+	}
 	c.manager.OnProfile = func(path, protocol, server string) {
 		u, err := url.Parse(server)
 		if err != nil {

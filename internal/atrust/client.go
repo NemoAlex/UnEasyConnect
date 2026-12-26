@@ -50,6 +50,7 @@ func (c *Client) SetTunnelFingerprints(pins map[string]easyconnect.Fingerprints)
 
 type Client struct {
 	ConfirmTunnelCertificates func(context.Context, error) error
+	AllowRememberDomain       bool
 
 	captchaType     string
 	AllowWebCaptcha bool // Permit image challenges only during non-interactive login.
@@ -60,6 +61,7 @@ type Client struct {
 	opts            easyconnect.Options
 	method          string
 	domain          string
+	rememberDomain  bool
 	host            string
 	port            int
 	d               *transport
@@ -230,6 +232,9 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 		if label == "" {
 			label = "默认入口"
 		}
+		if c.AllowRememberDomain && key.domain == "" {
+			label += "（仅本次）"
+		}
 		labels = append(labels, displayLabel(label))
 	}
 	if auth.BrowserLogin(kind) {
@@ -273,7 +278,13 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 			}
 		}
 	}
-	answer, err := c.opts.ChallengeHandler(ctx, easyconnect.Challenge{Kind: "domain", Choices: labels, Required: 1, Message: message})
+	ch := easyconnect.Challenge{Kind: "domain", Choices: labels, Required: 1, Message: message}
+	// Multiple browser entries can share a single domain.
+	if c.AllowRememberDomain && slices.ContainsFunc(domains[1:], func(d loginTarget) bool { return d.domain != domains[0].domain }) {
+		c.rememberDomain = true
+		ch.RememberDomain = &c.rememberDomain
+	}
+	answer, err := c.opts.ChallengeHandler(ctx, ch)
 	if err != nil {
 		return loginTarget{}, err
 	}
@@ -364,6 +375,10 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 
 func (c *Client) LoginUsername() string { return c.login.Username }
 func (c *Client) LoginDomain() string   { return c.domain }
+
+func (c *Client) ShouldRememberDomain() bool {
+	return c.rememberDomain && c.domain != ""
+}
 
 func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if c.session == nil || c.login.SID == "" {

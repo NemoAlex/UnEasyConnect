@@ -43,6 +43,8 @@ type Manager struct {
 	AcquireTUN func(context.Context) (systemtun.Backend, func(), error)
 	// OnProfile reports the gateway configured for this connection.
 	OnProfile func(path, protocol, server string)
+	// OnDomainSaved applies just the saved domain to a matching editor revision.
+	OnDomainSaved func(apply func(*ProfileFile) bool)
 	// OnTunnel receives the initial network and subsequent successful route additions.
 	// It must enqueue the update without blocking or calling back into Manager.
 	OnTunnel func(path string, info TunnelInfo)

@@ -398,8 +398,12 @@ func promptSelection(ch easyconnect.Challenge, out io.Writer, read func() (strin
 	for i, label := range ch.Choices {
 		fmt.Fprintf(out, "%d) %s\n", i+1, label)
 	}
+	prompt := "输入编号（多个用英文逗号分隔，留空取消）："
+	if ch.RememberDomain != nil {
+		prompt = "输入编号并在登录成功后记住认证域（!编号仅本次使用，留空取消）："
+	}
 	for {
-		fmt.Fprint(out, "输入编号（多个用英文逗号分隔，留空取消）：")
+		fmt.Fprint(out, prompt)
 		line, err := read()
 		if err != nil {
 			return "", err
@@ -407,6 +411,10 @@ func promptSelection(ch easyconnect.Challenge, out io.Writer, read func() (strin
 		line = strings.TrimSpace(line)
 		if line == "" {
 			return "", context.Canceled
+		}
+		if ch.RememberDomain != nil {
+			*ch.RememberDomain = !strings.HasPrefix(line, "!")
+			line = strings.TrimSpace(strings.TrimPrefix(line, "!"))
 		}
 		seen := map[int]bool{}
 		var labels []string

@@ -81,6 +81,7 @@ type Challenge struct {
 	Image            []byte
 	Choices          []string // Ordered labels. Return one-based indices separated by commas.
 	Required         int
+	RememberDomain   *bool // Optional preference returned with an interactive domain selection.
 }
 type ChallengeHandler func(context.Context, Challenge) (string, error)
 type Options struct {

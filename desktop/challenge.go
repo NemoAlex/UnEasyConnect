@@ -400,6 +400,14 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 		variant = ui.ButtonDanger
 	}
 	selected := core.NewSignalFunc(cx, []int{}, slices.Equal[[]int])
+	footer := box("flex-row justify-end gap-2")
+	var remember *core.Signal[bool]
+	if ch.Kind == "domain" && ch.RememberDomain != nil {
+		remember = core.NewSignal(cx, *ch.RememberDomain)
+		footer.Children = append(footer.Children, ui.Checkbox{
+			TestID: "记住认证域", Text: "记住认证域", Checked: remember.Get, OnChange: remember.Set,
+		}, box("flex-1"))
+	}
 	rows := box("gap-3")
 	for i, label := range ch.Choices {
 		id := "option-" + strconv.Itoa(i+1)
@@ -428,8 +436,12 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 			numbers = append(numbers, strconv.Itoa(n+1))
 		}
 		if len(numbers) == ch.Required {
+			if remember != nil {
+				*ch.RememberDomain = remember.GetUntracked()
+			}
 			submit(strings.Join(numbers, ","))
 		}
 	}}
-	return box("flex-1 bg-background p-5 gap-4", text(title, "text-sm"), core.Scroll{Class: "flex-1", Children: []core.Node{rows}}, box("flex-row justify-end gap-2", button("取消", false, nil, cancel), confirm))
+	footer.Children = append(footer.Children, button("取消", false, nil, cancel), confirm)
+	return box("flex-1 bg-background p-5 gap-4", text(title, "text-sm"), core.Scroll{Class: "flex-1", Children: []core.Node{rows}}, footer)
 }

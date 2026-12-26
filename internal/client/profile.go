@@ -3,6 +3,8 @@ package client
 import (
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,6 +107,47 @@ func (f *ProfileFile) Save(path string) error {
 type profileEdit struct {
 	keys []string
 	edit func(string) string
+}
+
+func (cfg *Config) canRememberDomain() bool {
+	// Diagnostic commands and dynamic gateways must not pin a selection
+	// to a profile that could belong to another gateway on its next use.
+	return cfg.Protocol == "atrust" && cfg.ATrustDomain == "" && cfg.profilePath != "" &&
+		(cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web") &&
+		!cfg.sources["vpn.atrust.auth_domain"].present() && !cfg.sources["vpn.server"].present() &&
+		!cfg.sources["vpn.protocol"].present() && !cfg.sources["vpn.atrust.login_method"].present()
+}
+
+func (cfg *Config) saveLoginDomain(out io.Writer) {
+	domain := cfg.ATrustDomain
+	before := cfg.revision
+	edit := profileEdit{[]string{"vpn", "atrust", "auth_domain"}, func(string) string { return domain }}
+	file, err := cfg.updateProfileFields([]profileEdit{edit}, func(saved Config) error {
+		if saved.ATrustDomain != domain || saved.Server != cfg.Server || saved.ATrustMethod != cfg.ATrustMethod {
+			return errors.New("认证域与当前登录配置不匹配")
+		}
+		return nil
+	})
+	if err != nil {
+		fmt.Fprintln(out, "认证域仅用于本次连接，未能保存。请检查配置文件是否可写或已被修改。")
+		return
+	}
+	fmt.Fprintln(out, "已记住认证域")
+	if cfg.session != nil && cfg.session.manager.OnDomainSaved != nil {
+		path, after := file.Path, file.revision
+		cfg.session.manager.OnDomainSaved(func(editor *ProfileFile) bool {
+			// Never advance a stale editor past unrelated changes on disk.
+			if editor.Path != path || editor.revision != before {
+				return false
+			}
+			if editor.VPN.ATrust == nil {
+				editor.VPN.ATrust = &ATrustOptions{}
+			}
+			editor.VPN.ATrust.AuthDomain = domain
+			editor.revision = after
+			return true
+		})
+	}
 }
 
 // Apply related changes (such as a new username and password) to a single

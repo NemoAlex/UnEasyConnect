@@ -8,7 +8,7 @@ vpn:
     login_method: password  # password、sms、qrcode、cert 等，完整列表见 CONFIGURATION.md
     captcha_type: auto  # auto 按图片比例预选，text 优先输入字符，click 优先点选
     # client_certificate: {cert: "/path/to/client.pem", key: "/path/to/client.key"}
-    auth_domain: ""  # 留空自动获取，多个认证域时交互选择，也可指定 loginDomain
+    auth_domain: ""  # 留空自动获取，多域时选择并在登录成功后记住。清空可重新选择
     device_id: ""  # 留空自动生成并复用，或填写 32 位十六进制设备 ID
 
 connection:  # 可选

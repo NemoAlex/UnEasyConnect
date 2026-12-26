@@ -299,6 +299,7 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 				}
 			}
 			ac.SetLoginMethod(cfg.ATrustMethod)
+			ac.AllowRememberDomain = !reconnecting && cfg.canRememberDomain()
 			ac.SetCaptchaType(cfg.ATrustCaptcha)
 			ac.AllowWebCaptcha = opts.NonInteractive && !reconnecting && !useTerminalCaptcha(ctx)
 			if cfg.ATrustMethod == "" && !reconnecting && !opts.NonInteractive {
@@ -379,10 +380,13 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		return err
 	}
 	if ac, ok := c.(*atrust.Client); ok {
-		// Reuse the selected domain only for the lifetime of this connection.
+		// Reconnects reuse the selected domain even if saving was declined.
 		cfg.ATrustDomain = ac.LoginDomain()
 		if cfg.unified != nil && ac.LoginUsername() != cfg.Username {
 			return &stopReconnectError{errors.New("统一入口账号与网关返回的账号不一致")}
+		}
+		if ac.ShouldRememberDomain() && ctx.Err() == nil {
+			cfg.saveLoginDomain(out)
 		}
 	}
 	if *mode == "apps" || *mode == "web" {
