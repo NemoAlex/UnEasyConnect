@@ -3,6 +3,8 @@ vpn:
   server: "https://vpn.example.com:10443"  # HTTPS 网关地址
   username: ""
   password: ""
+  totp_secret: ""  # 可选，已绑定账号的 Base32 密钥或 otpauth://totp/ 链接
+  # totp_code: {env: VPN_TOTP_CODE}  # 也可按需读取六位动态口令，与 totp_secret 二选一
   topsec:
     device_id: ""  # 可选，32 位十六进制字符串，留空自动生成并保存
 
