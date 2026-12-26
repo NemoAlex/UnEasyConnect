@@ -14,7 +14,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -340,6 +339,20 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return errors.New("missing or invalid authentication session")
 	}
 	c.session = auth["TwfID"]
+	methods, err := gatewayMethods(auth)
+	if err != nil {
+		return err
+	}
+	if methods.PasswordDisabled {
+		return errors.New("EasyConnect 网关已禁用普通账号密码登录，请检测网关并选择其他登录方式")
+	}
+	if !methods.PasswordAuth {
+		return errors.New("EasyConnect 未确认账号密码登录入口，请检测网关并核对登录方式")
+	}
+	key, err := passwordKey(auth)
+	if err != nil {
+		return err
+	}
 	captcha := ""
 	if auth["RndImg"] == "1" {
 		if c.nonInteractive || verifyOnly {
@@ -360,22 +373,11 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 			break
 		}
 	}
-	modulus, ok := new(big.Int).SetString(auth["RSA_ENCRYPT_KEY"], 16)
-	if !ok || modulus.BitLen() < 1024 || modulus.BitLen() > 8192 {
-		return errors.New("invalid VPN RSA key")
-	}
-	exponent := 65537
-	if s := auth["RSA_ENCRYPT_EXP"]; s != "" {
-		exponent, err = strconv.Atoi(s)
-		if err != nil || exponent < 3 || exponent%2 == 0 || exponent > 2147483647 {
-			return errors.New("invalid VPN RSA exponent")
-		}
-	}
 	secret := password
 	if code := auth["CSRF_RAND_CODE"]; code != "" {
 		secret += "_" + code
 	}
-	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, &rsa.PublicKey{N: modulus, E: exponent}, []byte(secret))
+	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(secret))
 	if err != nil {
 		return errors.New("cannot encrypt password using gateway key")
 	}
@@ -442,24 +444,4 @@ func (c *Client) checkPasswordChange(reply map[string]string) error {
 		return &PasswordChangeRequired{Code: code}
 	}
 	return nil
-}
-
-// Probe reads only the public pre-authentication endpoint. Session identifiers
-// and cryptographic material are deliberately excluded from the result.
-type ProbeResult struct {
-	Version         string `json:"version"`
-	PasswordAuth    bool   `json:"password_auth"`
-	CaptchaRequired bool   `json:"captcha_required"`
-}
-
-func (c *Client) Probe(ctx context.Context) (ProbeResult, error) {
-	fields, err := c.request(ctx, "GET", "/por/login_auth.csp?apiversion=1", nil)
-	if err != nil {
-		return ProbeResult{}, err
-	}
-	n, ok := new(big.Int).SetString(fields["RSA_ENCRYPT_KEY"], 16)
-	if !validSession(fields["TwfID"]) || !ok || n.BitLen() < 1024 || n.BitLen() > 8192 {
-		return ProbeResult{}, errors.New("endpoint did not return valid EasyConnect password authentication fields")
-	}
-	return ProbeResult{Version: fields["VPNVERSION"], PasswordAuth: true, CaptchaRequired: fields["RndImg"] == "1"}, nil
 }

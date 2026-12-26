@@ -132,9 +132,27 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 	}
 	switch p := result.(type) {
 	case easyconnect.ProbeResult:
-		b.WriteString("EasyConnect · 支持账号密码登录\n")
+		b.WriteString("EasyConnect · 网关公布的登录方式\n")
+		methods := map[string]string{"password": "账号密码", "cert": "客户端证书", "usb_key": "USB-Key", "anonymous": "匿名", "wechat": "微信扫码", "domain_sso": "域单点登录", "dingding": "钉钉", "enterprise_wechat": "企业微信"}
+		if p.Preferred != "" {
+			fmt.Fprintf(&b, "首选入口  %s\n", methods[p.Preferred])
+		}
+		switch {
+		case p.PasswordDisabled:
+			b.WriteString("普通账号密码登录已禁用\n")
+		case p.PasswordAuth:
+			b.WriteString("支持账号密码登录\n")
+		default:
+			b.WriteString("未确认账号密码登录入口\n")
+		}
+		for _, method := range p.OtherMethods {
+			fmt.Fprintf(&b, "其他入口  %s（尚未接入）\n", methods[method])
+		}
 		if p.Version != "" {
 			fmt.Fprintf(&b, "版本  %s\n", probeLabel(p.Version))
+		}
+		if !p.PasswordAuth {
+			break
 		}
 		if p.CaptchaRequired {
 			b.WriteString("需要图形验证码\n")
