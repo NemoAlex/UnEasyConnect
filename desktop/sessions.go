@@ -15,10 +15,13 @@ import (
 	"uneasyconnect/internal/client"
 	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/resourceinfo"
 )
 
 // The app thread owns the map and all connection display state.
 type connection struct {
+	resources         []resourceinfo.Entry
+	resourceWindow    *core.Window
 	domains           *client.DomainState
 	pendingSwitch     *client.DomainSwitch // waiting for old session cleanup
 	switching         *client.DomainSwitch // authenticating the selected domain
@@ -55,6 +58,7 @@ func (c *controller) updateStatus() {
 func (c *controller) stop(path string) {
 	if s := c.sessions[path]; s != nil {
 		s.pendingSwitch = nil
+		s.clearResources()
 		s.state = "正在断开"
 		s.cancel()
 		c.updateStatus()
@@ -115,6 +119,7 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 					s.connectedAt = c.app.Now()
 					s.state, s.listen = "已连接", listen
 				} else {
+					s.clearResources()
 					s.tunnel = client.TunnelInfo{}
 					s.routeNotice = ""
 				}
@@ -136,6 +141,7 @@ func (c *controller) finished(path string, err error) {
 		s.state = "正在断开"
 		err = nil
 	}
+	s.clearResources()
 	delete(c.sessions, path)
 	removing := c.pendingDelete == path
 	if removing {

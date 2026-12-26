@@ -75,5 +75,6 @@ func tunnelPolicy(ctx context.Context, data []byte) (*ResourcePolicy, error) {
 		}
 	}
 	p.counts = n
+	p.entries = catalog(doc, p)
 	return p, nil
 }

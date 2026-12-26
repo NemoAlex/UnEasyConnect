@@ -142,6 +142,9 @@ func testEnrollmentTunnel(t *testing.T, rejectFirst, tcpOnly bool) {
 		if err != nil || len(res.Routes) != 1 || res.Routes[0].String() != "198.51.100.7/32" {
 			t.Fatal("unexpected route", res, err)
 		}
+		if len(tun.ResourceInfo) != 1 || tun.ResourceInfo[0].Type != "TCP" || tun.ResourceInfo[0].Address != "198.51.100.7" || tun.ResourceInfo[0].Reason != "" {
+			t.Fatal("missing TCP resource on connected tunnel")
+		}
 		match := tun.Policy.TCPMatcher()
 		if !match("198.51.100.7", 443) || match("198.51.100.7", 80) || match("192.0.2.11", 443) || tun.AllowsPacket(policyPacket("198.51.100.8", 6, 443)) {
 			t.Fatal("unexpected TCP resource scope")

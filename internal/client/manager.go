@@ -16,6 +16,7 @@ import (
 	"time"
 
 	diag "uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/resourceinfo"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -32,6 +33,7 @@ type WebApplication struct{ Name, Address string }
 // Manager owns reservations for the full lifetime of each Connect call,
 // including intervals between attempts. Its zero value is ready to use.
 type Manager struct {
+	OnResources         func(string, []resourceinfo.Entry)
 	GatewaySettingsPath string
 	ConfirmSource       ConfirmSource
 	OnWebApps           func(string, []WebApplication)

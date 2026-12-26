@@ -203,11 +203,15 @@ func (c *Client) requestUsing(ctx context.Context, client *http.Client, method, 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &HTTPStatusError{Status: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
 	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, (1<<20)+1))
+	limit := 1 << 20
+	if path == "/por/rclist.csp" {
+		limit = 4 << 20
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > 1<<20 {
+	if len(b) > limit {
 		return nil, errors.New("VPN response too large")
 	}
 	return b, nil

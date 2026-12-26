@@ -385,7 +385,11 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 		})
 	}
 	const secondary = "opacity-60 hover:opacity-100 focus-within:opacity-100"
-	row.Children = append(row.Children, box("flex-1"),
+	row.Children = append(row.Children, box("flex-1"))
+	if s.state == "已连接" && s.resources != nil {
+		row.Children = append(row.Children, ui.Button{Text: "资源信息", Variant: ui.ButtonOutline, OnPress: func() { c.showResourceInfo(path, s) }})
+	}
+	row.Children = append(row.Children,
 		box(secondary, iconAction("配置", lucide.Settings, func() { c.editProfile(cx, path) })),
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),

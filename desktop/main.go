@@ -17,6 +17,7 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/desktop/internal/elevate"
 	"uneasyconnect/internal/client"
+	"uneasyconnect/internal/resourceinfo"
 )
 
 //go:embed assets/Icon.png
@@ -250,6 +251,14 @@ func start(app *core.Scope, dir string) *controller {
 		app.Post(func() {
 			if s := c.sessions[path]; s != nil {
 				s.protocol, s.gateway = protocolName(protocol), u.Host
+				c.changes.Set(c.changes.GetUntracked() + 1)
+			}
+		})
+	}
+	c.manager.OnResources = func(path string, entries []resourceinfo.Entry) {
+		app.Post(func() {
+			if s := c.sessions[path]; s != nil && s.state != "正在断开" {
+				s.resources = entries
 				c.changes.Set(c.changes.GetUntracked() + 1)
 			}
 		})

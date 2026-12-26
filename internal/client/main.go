@@ -21,6 +21,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/resourceinfo"
 	"uneasyconnect/internal/socks5"
 	"uneasyconnect/internal/systemtun"
 	"uneasyconnect/internal/topsec"
@@ -31,21 +32,25 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 	diagnostic := ""
 	if len(args) > 0 && args[0] == "debug" {
 		if len(args) < 2 {
-			return errors.New("usage: uneasyconnect debug {probe|login|apps|routes|check} -config FILE")
+			return errors.New("usage: uneasyconnect debug {probe|login|apps|resources|routes|check} -config FILE")
 		}
 		diagnostic = args[1]
 		args = args[2:]
 		switch diagnostic {
-		case "probe", "login", "apps", "routes", "check":
+		case "probe", "login", "apps", "resources", "routes", "check":
 		default:
-			return errors.New("unknown debug command; use probe, login, routes or check")
+			return errors.New("unknown debug command; use probe, login, apps, resources, routes or check")
 		}
 	}
 	f := flag.NewFlagSet("uneasyconnect", flag.ContinueOnError)
 	f.SetOutput(out)
 	f.Usage = func() {
-		fmt.Fprintln(out, "Usage: uneasyconnect -config FILE [-config FILE ...]\n       uneasyconnect debug {probe|login|apps|routes|check} -config FILE")
+		fmt.Fprintln(out, "Usage: uneasyconnect -config FILE [-config FILE ...]\n       uneasyconnect debug {probe|login|apps|resources|routes|check} -config FILE")
 		f.PrintDefaults()
+	}
+	var search string
+	if diagnostic == "resources" {
+		f.StringVar(&search, "search", "", "filter gateway resources by keyword")
 	}
 	var summary bool
 	if diagnostic == "probe" {
@@ -120,6 +125,7 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 		return err
 	}
 	cfg.probeSummary = summary
+	cfg.resourceSearch = search
 	err = connect(ctx, cfg, paths[0], out, nil)
 	diag.Printf(ctx, "session.end result=%s", diag.Result(err))
 	return err
@@ -418,6 +424,19 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		cfg.domainPinned = !ac.ReusedLogin()
 		ready = cfg.domainReady(ctx, ac, out, reconnecting, ready)
 	}
+	if *mode == "resources" {
+		provider, ok := c.(interface {
+			ResourceCatalog(context.Context) ([]resourceinfo.Entry, error)
+		})
+		if !ok {
+			return errors.New("当前协议不支持查询资源目录")
+		}
+		items, err := provider.ResourceCatalog(ctx)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(resourceinfo.Filter(items, cfg.resourceSearch))
+	}
 	if *mode == "apps" || *mode == "web" {
 		ac, ok := c.(*atrust.Client)
 		if !ok {
@@ -476,6 +495,9 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		}
 	}
 	diag.Printf(ctx, "tunnel.connected")
+	if cfg.session != nil && cfg.session.manager.OnResources != nil && tunnel.ResourceInfo != nil {
+		cfg.session.manager.OnResources(cfg.profilePath, tunnel.ResourceInfo)
+	}
 	defer func() {
 		tunnel.Close()
 		// A data channel can fail concurrently with a server logout. Keep

@@ -21,6 +21,7 @@ import (
 
 	utls "github.com/refraction-networking/utls"
 	diag "uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/resourceinfo"
 )
 
 // Legacy data-channel handshake follows zju-connect's documented L3IP wire
@@ -143,6 +144,7 @@ var ErrStreamUnhandled = errors.New("stream dialer declined")
 type StreamDialFunc func(ctx context.Context, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (net.Conn, error)
 
 type Tunnel struct {
+	ResourceInfo    []resourceinfo.Entry // Optional read-only display data from the active protocol.
 	Policy          *ResourcePolicy
 	PacketConn      io.ReadWriteCloser // Packet-oriented transport supplied by other VPN protocols.
 	StreamDial      StreamDialFunc
@@ -362,7 +364,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (t *Tunnel, err error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	t = &Tunnel{Policy: policy, controlToken: tok, dialControl: func(ctx context.Context) (net.Conn, error) {
+	t = &Tunnel{ResourceInfo: policy.entries, Policy: policy, controlToken: tok, dialControl: func(ctx context.Context) (net.Conn, error) {
 		return c.tunnelTLS(ctx)
 	}}
 	t.ctx, t.cancel = context.WithCancel(sessionCtx)

@@ -17,6 +17,7 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 	diag "uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/resourceinfo"
 )
 
 type ResourceRule struct {
@@ -30,6 +31,9 @@ type domainGrant struct {
 	expires time.Time
 }
 type policyRecord struct {
+	Name    string `xml:"name,attr"`
+	Group   string `xml:"rc_grp_id,attr"`
+	Attr    string `xml:"attr,attr"`
 	ID      string `xml:"id,attr"`
 	Type    string `xml:"type,attr"`
 	Host    string `xml:"host,attr"`
@@ -39,7 +43,11 @@ type policyRecord struct {
 }
 
 type ResourcePolicy struct {
-	counts resourceCounts
+	entries []resourceinfo.Entry
+	// Per-record metadata for display only. Never used to authorize traffic.
+	included []bool
+	excluded map[string]bool
+	counts   resourceCounts
 	// Immutable after parsing. A limit can veto a grant, never create one.
 	limits map[netip.Addr]map[uint16]bool
 	view   *Resources
@@ -56,8 +64,9 @@ func parsePolicy(data []byte) (*ResourcePolicy, error) {
 }
 
 type resourceDocument struct {
-	XMLName xml.Name       `xml:"Resource"`
-	Records []policyRecord `xml:"Rcs>Rc"`
+	Groups  []resourceGroup `xml:"RcGroups>Group"`
+	XMLName xml.Name        `xml:"Resource"`
+	Records []policyRecord  `xml:"Rcs>Rc"`
 }
 
 func readResourceDocument(data []byte) (resourceDocument, error) {
@@ -88,7 +97,7 @@ func compilePolicy(ctx context.Context, data []byte, doc resourceDocument) (appl
 		diag.Printf(ctx, "easyconnect.policy result=failed reason=selection")
 		return nil, err
 	}
-	p := &ResourcePolicy{dns: r.DNS, grants: map[netip.Addr][]domainGrant{}}
+	p := &ResourcePolicy{included: make([]bool, len(doc.Records)), excluded: excluded, dns: r.DNS, grants: map[netip.Addr][]domainGrant{}}
 	var endpoints policyEndpointLog
 	// Later selection and DNS checks can still reject the entire policy.
 	defer func() { endpoints.emit(ctx, applied) }()
@@ -214,6 +223,7 @@ func compilePolicy(ctx context.Context, data []byte, doc resourceDocument) (appl
 		if excluded[record.ID] {
 			p.rules = p.rules[:start]
 		}
+		p.included[index] = len(p.rules) > start
 		if firstConflict != 0 {
 			endpoints.collect(index+1, protocol, record.Service, hosts, ports)
 			if !p.limitRecord(record, hosts, ports, p.rules[start:]) {

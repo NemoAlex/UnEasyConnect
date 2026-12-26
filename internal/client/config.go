@@ -30,6 +30,8 @@ type SSHOptions struct {
 }
 
 type Config struct {
+	resourceSearch string
+
 	domainPinned         bool
 	spaAddress, spaCode  string
 	certificateConfirmed bool // At most one certificate approval per manual connection.
@@ -451,6 +453,11 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	}
 	switch diagnostic {
 	case "":
+	case "resources":
+		if c.Protocol != "easyconnect" {
+			return c, errors.New("debug resources 当前仅支持 EasyConnect")
+		}
+		c.Mode = diagnostic
 	case "apps":
 		if c.Protocol != "atrust" {
 			return c, errors.New("debug apps requires aTrust")
