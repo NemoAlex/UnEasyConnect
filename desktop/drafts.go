@@ -45,6 +45,7 @@ func (c *controller) switchProtocol(next string) {
 	if v.Protocol == next {
 		return
 	}
+	previousMode := c.file.Network.Mode
 	d := &c.drafts
 	if d.protocols == nil {
 		d.protocols = map[string]client.ProfileFile{}
@@ -90,6 +91,9 @@ func (c *controller) switchProtocol(next string) {
 	c.restoreSources(dst.Sources)
 	if next == "atrust" && d.web && c.file.Network.Mode == "socks" {
 		c.file.Network.Mode = "web"
+	}
+	if previousMode != c.file.Network.Mode {
+		c.ensureSocksListen()
 	}
 	c.requireVerification()
 }

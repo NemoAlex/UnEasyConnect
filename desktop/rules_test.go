@@ -165,3 +165,49 @@ func TestEditorKeepsScroll(t *testing.T) {
 		t.Fatal("new tab inherited scroll offset")
 	}
 }
+
+func TestTopSAPFromUnifiedSocksSavesWithoutOpeningAccessTab(t *testing.T) {
+	dir := t.TempDir()
+	opts := []nsgotest.Option{nsgotest.Storage(map[string]string{})}
+	if nsgotest.Target() == "" {
+		opts = append(opts, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	}
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, opts...)
+	w := app.Surface("title:UnEasyConnect")
+	w.Press("id:添加配置")
+	w.Type("id:配置名称", "office")
+	w.Press("统一 SOCKS5 网关")
+	w.Press("确定")
+	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:用户名", "demo")
+	w.Type("id:密码", "example")
+	w.Press("TopSAP")
+	w.Press("保存配置")
+
+	f, err := client.OpenProfile(filepath.Join(dir, "office.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := f.Network
+	if f.VPN.Protocol != "topsec" || n.Mode != "socks" || n.SocksListen != "127.0.0.1:1081" || n.DNS.Mode != "auto" {
+		t.Fatalf("protocol=%q mode=%q listen=%q dns=%q", f.VPN.Protocol, n.Mode, n.SocksListen, n.DNS.Mode)
+	}
+}
+
+func TestProtocolSwitchPreservesSocksListen(t *testing.T) {
+	for _, external := range []bool{false, true} {
+		var c controller
+		c.file.VPN.Protocol = "easyconnect"
+		c.file.Network.Mode = "unified_socks"
+		want := "127.0.0.1:12345"
+		if external {
+			c.file.Sources = client.Sources{"network.socks_listen": {}}
+			want = ""
+		}
+		c.file.Network.SocksListen = want
+		c.switchProtocol("topsec")
+		if got := c.file.Network.SocksListen; got != want || c.external("network.socks_listen") != external {
+			t.Fatalf("external=%v listen=%q, want %q", external, got, want)
+		}
+	}
+}

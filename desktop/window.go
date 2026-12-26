@@ -546,6 +546,15 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 	return form.Children
 }
 
+func (c *controller) ensureSocksListen() bool {
+	n := &c.file.Network
+	if n.Mode != "socks" || n.SocksListen != "" || c.external("network.socks_listen") {
+		return false
+	}
+	n.SocksListen = "127.0.0.1:1081"
+	return true
+}
+
 func accessModes(protocol string) []string {
 	modes := []string{"socks", "独立 SOCKS5"}
 	if protocol != "topsec" {
@@ -571,8 +580,7 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 			return []ui.FormSection{form}
 		}
 		if n.Mode == "socks" {
-			if n.SocksListen == "" && !c.external("network.socks_listen") {
-				n.SocksListen = "127.0.0.1:1081"
+			if c.ensureSocksListen() {
 				c.draftSummary.Set(summarizeProfile(c.file))
 			}
 			form.Children = append(form.Children, c.yamlField(cx, "network.socks_listen", "本地监听地址", &n.SocksListen, "127.0.0.1:1081"))
