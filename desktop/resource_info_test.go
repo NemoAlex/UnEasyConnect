@@ -66,7 +66,7 @@ func TestConnectedResourceInfo(t *testing.T) {
 	app.Post(func() { delete(c.sessions, path); c.updateStatus() })
 }
 
-func TestResourceButtonBesideRoutes(t *testing.T) {
+func TestResourceButtonAfterOnlineTime(t *testing.T) {
 	if nsgotest.Target() != "" {
 		t.Skip("uses in-process session")
 	}
@@ -84,13 +84,24 @@ func TestResourceButtonBesideRoutes(t *testing.T) {
 	w.WaitFor("text:资源信息", time.Second)
 	for _, width := range []core.Points{940, 1020} {
 		w.Resize(width, 550)
-		top := w.Find("text:" + info.Routes[1].String()).Parent.Bounds()
-		bottom := w.Find("text:" + info.Routes[3].String()).Parent.Bounds()
+		clock := w.Find("text:在线时长").Parent.Bounds()
 		action := w.Find("text:资源信息").Parent.Bounds()
+		routes := w.Find("text:系统路由").Bounds()
 		center := action.Origin.Y + action.Size.Height/2
-		if action.Origin.X < top.Origin.X+top.Size.Width || center < top.Origin.Y || center > bottom.Origin.Y+bottom.Size.Height {
-			t.Fatalf("button not beside both route rows at width %v: %v %v %v", width, top, bottom, action)
+		if action.Origin.X < clock.Origin.X+clock.Size.Width+12 || center < clock.Origin.Y || center > clock.Origin.Y+clock.Size.Height ||
+			action.Origin.Y+action.Size.Height > routes.Origin.Y || action.Origin.X+action.Size.Width > width {
+			t.Fatalf("expected a separate resource column after the clock at width %v: %v %v %v", width, clock, action, routes)
 		}
+	}
+	w.Resize(940, 550)
+	info.DNS = []netip.Addr{netip.MustParseAddr("192.168.120.253"), netip.MustParseAddr("192.168.120.254")}
+	c.manager.OnTunnel(path, info)
+	w.WaitFor("text:192.168.120.254", time.Second)
+	dns := w.Find("text:192.168.120.254").Bounds()
+	clock := w.Find("text:在线时长").Parent.Bounds()
+	action := w.Find("text:资源信息").Parent.Bounds()
+	if dns.Origin.X+dns.Size.Width > clock.Origin.X || clock.Origin.X+clock.Size.Width >= action.Origin.X {
+		t.Fatalf("overlapping DNS, clock and resource button: %v %v %v", dns, clock, action)
 	}
 	w.Press("资源信息")
 	app.Surface("title:资源信息 · 远程接入").Find("text:网关未下发可显示的资源")

@@ -172,7 +172,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 						body.Children = append(body.Children, info)
 					}
 					if s.tunnel.IP.IsValid() {
-						body.Children = append(body.Children, c.tunnelDetails(cx, path, s))
+						body.Children = append(body.Children, tunnelDetails(cx, s))
 					}
 				}
 				card := core.View{
@@ -521,8 +521,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		cells = append(cells, clock)
 	}
 
-	// Proxy connections and tunnels without routes have no address grid.
-	if s.resources != nil && (!s.tunnel.IP.IsValid() || len(s.tunnel.Routes) == 0) {
+	if s.resources != nil {
 		cells = append(cells, c.resourceButton(path, s))
 	}
 	details := box("px-4 pb-2 gap-1.5")
@@ -576,7 +575,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	return details
 }
 
-func (c *controller) tunnelDetails(cx *core.Scope, path string, s *connection) core.Node {
+func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 	routes := s.tunnel.Routes
 	const limit = 6
 	const chipLimit = 30
@@ -634,11 +633,10 @@ func (c *controller) tunnelDetails(cx *core.Scope, path string, s *connection) c
 			Children:  []core.Node{heading},
 		}
 		if n > 0 {
-			var grid core.View
 			if n <= chipLimit {
-				grid = routeChips(cx, routes[:n])
+				details.Children = append(details.Children, routeChips(cx, routes[:n]))
 			} else {
-				grid = core.View{
+				details.Children = append(details.Children, core.View{
 					Style: core.Style{
 						Padding: core.Symmetric(5, 12), CornerRadius: 8, BorderWidth: 1,
 					},
@@ -646,16 +644,8 @@ func (c *controller) tunnelDetails(cx *core.Scope, path string, s *connection) c
 						return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
 					},
 					Children: []core.Node{routeGrid(routes[:n])},
-				}
+				})
 			}
-			if s.resources != nil {
-				align := "items-center"
-				if n > limit {
-					align = "items-start"
-				}
-				grid = box("flex-row gap-3 "+align, box("flex-1 min-w-0", grid), c.resourceButton(path, s))
-			}
-			details.Children = append(details.Children, grid)
 		}
 		return details
 	})

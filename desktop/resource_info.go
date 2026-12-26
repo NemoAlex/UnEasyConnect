@@ -22,7 +22,7 @@ func (s *connection) clearResources() {
 func (c *controller) resourceButton(path string, s *connection) ui.Button {
 	return ui.Button{
 		Text: "资源信息", Variant: ui.ButtonOutline,
-		Style:   core.Style{FlexShrink: core.NoShrink},
+		Style:   core.Style{MinWidth: core.Pt(88), FlexShrink: core.NoShrink},
 		OnPress: func() { c.showResourceInfo(path, s) },
 	}
 }
