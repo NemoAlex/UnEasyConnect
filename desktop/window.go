@@ -31,6 +31,7 @@ func section(rows ...core.Node) ui.FormSection { return ui.FormSection{Children:
 func (c *controller) changed() {
 	c.editorRevision++
 	c.dirty = true
+	c.draftSummary.Set(summarizeProfile(c.file))
 	c.notice.Set("有未保存的修改")
 }
 
@@ -563,6 +564,7 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 		if n.Mode == "socks" {
 			if n.SocksListen == "" && !c.external("network.socks_listen") {
 				n.SocksListen = "127.0.0.1:1081"
+				c.draftSummary.Set(summarizeProfile(c.file))
 			}
 			form.Children = append(form.Children, c.yamlField(cx, "network.socks_listen", "本地监听地址", &n.SocksListen, "127.0.0.1:1081"))
 			form.Footer = "端口填 0 可自动分配，例如 127.0.0.1:0。"

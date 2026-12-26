@@ -178,41 +178,27 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 							c.refresh.Get()
 							return !c.overview.Get() && c.path == p
 						}
-						return core.View{
+						summary := core.NewMemo(itemScope, func() string {
+							c.changes.Get()
+							return summaries()[p].listLabel(c.sessions[p])
+						})
+						// Reserve the menu button's height even when the item isn't selected.
+						title := core.View{
 							Style: core.Style{
-								FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
 								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
-								Padding: core.Symmetric(6, 0),
+								MinHeight: core.Pt(24),
 							},
 							Children: []core.Node{
-								core.View{
-									Style:    core.Style{Width: core.Pt(16), AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter, FlexShrink: core.NoShrink},
-									Children: []core.Node{statusDot(itemScope, stateOf)},
+								core.Text{
+									ContentFunc: func() string { c.refresh.Get(); return c.name(p) },
+									MaxLines:    1,
+									Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 13, LineHeight: 18},
+									StyleFunc:   ui.Colored(colors.Text),
 								},
-								core.View{
-									Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
-									Children: []core.Node{
-										core.Text{
-											ContentFunc: func() string { c.refresh.Get(); return c.name(p) },
-											MaxLines:    1,
-											Style:       core.Style{FontSize: 13, LineHeight: 18},
-											StyleFunc:   ui.Colored(colors.Text),
-										},
-										core.Text{
-											ContentFunc: func() string {
-												c.changes.Get()
-												return summaries()[p].label(c.sessions[p])
-											},
-											MaxLines:  1,
-											Style:     core.Style{FontSize: 11.5, LineHeight: 15},
-											StyleFunc: ui.Colored(colors.Muted),
-										},
-									},
-								},
+								statusDot(itemScope, stateOf),
 								core.Dynamic(func(*core.Scope) core.Node {
-									c.changes.Get()
-									if s := c.sessions[p]; s != nil && s.state != "已连接" {
-										return ui.Text(s.state, 11, ui.Medium, colors.Warn)
+									if state := stateOf(); state != "" && state != "已连接" {
+										return ui.Text(state, 11, ui.Medium, colors.Warn)
 									}
 									return nil
 								}),
@@ -234,6 +220,25 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 												},
 											},
 										}
+									},
+								},
+							},
+						}
+						return core.View{
+							Style: core.Style{
+								FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
+								Padding: core.Symmetric(4, 0),
+							},
+							Children: []core.Node{
+								title,
+								ui.Tooltip{
+									TextFunc: summary.Get,
+									Trigger: core.Text{
+										ContentFunc: summary.Get,
+										MaxLines:    1, EllipsizeMode: core.EllipsizeHead,
+										AdjustsFontSizeToFit: true, MinimumFontScale: 0.85,
+										Style:     core.Style{FontSize: 11.5, LineHeight: 15},
+										StyleFunc: ui.Colored(colors.Muted),
 									},
 								},
 							},

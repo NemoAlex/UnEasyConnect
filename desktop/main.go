@@ -72,6 +72,7 @@ type controller struct {
 	proxy                     proxyForm
 	app                       *core.Scope
 	file                      client.ProfileFile
+	draftSummary              *core.Signal[profileSummary]
 	path, dir, pendingDelete  string
 	dialogPath                string
 	rulesDraft                networkDraft
@@ -202,6 +203,7 @@ func start(app *core.Scope, dir string) *controller {
 		sshAdvanced:   core.NewSignal(app, false),
 		pinChanged:    core.NewSignal(app, 0),
 		refresh:       core.NewSignal(app, 0),
+		draftSummary:  core.NewSignal(app, profileSummary{}),
 		overview:      core.NewSignal(app, true),
 		status:        core.NewSignal(app, "未连接"),
 		notice:        core.NewSignal(app, ""),
@@ -400,7 +402,10 @@ func (c *controller) open() {
 	c.openWindow(opts, c.window)
 }
 
-func (c *controller) redraw() { c.refresh.Set(c.refresh.GetUntracked() + 1) }
+func (c *controller) redraw() {
+	c.draftSummary.Set(summarizeProfile(c.file))
+	c.refresh.Set(c.refresh.GetUntracked() + 1)
+}
 
 func (c *controller) locked() bool { c.changes.Get(); return c.sessions[c.path] != nil }
 

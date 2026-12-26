@@ -73,22 +73,37 @@ func (s savedSummary) updated(path string) savedSummary {
 // live, and check other files for external edits when returning to the overview.
 func (c *controller) profileSummaries(cx *core.Scope) func() map[string]profileSummary {
 	var saved map[string]savedSummary
+	// All unified profiles share one address, independent of their YAML files.
+	gatewayListen := core.NewMemo(cx, func() string {
+		c.refresh.Get()
+		c.overview.Get()
+		settings, err := client.LoadGatewaySettings(c.manager.GatewaySettingsPath)
+		if err != nil {
+			return ""
+		}
+		return settings.Listen
+	})
 	return core.NewMemoFunc(cx, func() map[string]profileSummary {
 		c.refresh.Get()
 		overview := c.overview.Get()
 		next := make(map[string]savedSummary, len(c.paths))
 		summaries := make(map[string]profileSummary, len(c.paths))
 		for _, path := range c.paths {
+			var summary profileSummary
 			if path == c.path {
-				summaries[path] = summarizeProfile(c.file)
-				continue
+				summary = c.draftSummary.Get()
+			} else {
+				item, ok := saved[path]
+				if !ok || overview {
+					item = item.updated(path)
+				}
+				next[path] = item
+				summary = item.summary
 			}
-			item, ok := saved[path]
-			if !ok || overview {
-				item = item.updated(path)
+			if summary.unified {
+				summary.listen = gatewayListen.Get()
 			}
-			next[path] = item
-			summaries[path] = item.summary
+			summaries[path] = summary
 		}
 		saved = next
 		return summaries
@@ -213,28 +228,50 @@ func stateBadge(cx *core.Scope, state string) core.Node {
 }
 
 func subtlePill(cx *core.Scope, label string) core.Node {
+	return pillView(cx, ui.Text(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted))
+}
+
+func listPill(cx *core.Scope, label string) core.View {
+	value := ui.Text(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted)
+	// Keep the port or interface suffix visible when space is tight.
+	value.MaxLines, value.EllipsizeMode = 1, core.EllipsizeHead
+	value.AdjustsFontSizeToFit, value.MinimumFontScale = true, 0.85
+	pill := pillView(cx, ui.Tooltip{Text: label, Trigger: value})
+	pill.Style.MaxWidth = core.Pct(60)
+	return pill
+}
+
+func pillView(cx *core.Scope, content core.Node) core.View {
 	colors := ui.ColorsOf(cx)
 	return core.View{
 		Style: core.Style{
 			Padding: core.Symmetric(2, 7), CornerRadius: 6, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink,
 		},
 		StyleFunc: ui.Filled(colors.Inset),
-		Children:  []core.Node{ui.Text(label, 11.5, ui.Regular, colors.Muted)},
+		Children:  []core.Node{content},
 	}
 }
 
-type profileSummary struct{ protocol, mode, gateway string }
+type profileSummary struct {
+	protocol, mode, gateway, listen string
+	unified                         bool
+}
 
 func summarizeProfile(f client.ProfileFile) profileSummary {
 	var host string
 	if u, err := url.Parse(f.VPN.Server); err == nil {
 		host = u.Host
 	}
-	return profileSummary{
+	p := profileSummary{
 		protocol: protocolName(f.VPN.Protocol),
 		mode:     map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5 网关", "tun": "TUN", "web": "网页应用"}[f.Network.Mode],
 		gateway:  host,
+		unified:  f.Network.Mode == "unified_socks",
 	}
+	if f.Network.Mode == "socks" {
+		p.listen = f.Network.SocksListen
+	}
+	return p
 }
 
 func (p profileSummary) label(s *connection) string {
@@ -256,6 +293,43 @@ func (p profileSummary) label(s *connection) string {
 	return p.protocol + " · " + p.mode
 }
 
+func (p profileSummary) listLabel(s *connection) string {
+	if s != nil {
+		connected := s.state == "已连接"
+		switch {
+		case connected && s.listen != "":
+			return socksLabel(p.label(s), s.listen)
+		case s.tunnel.Interface != "" || s.tunnel.IP.IsValid():
+			// A closing tunnel can outlive a change to the saved SOCKS5 profile.
+			p.mode = "TUN"
+			label := p.label(s)
+			if connected && s.tunnel.Interface != "" {
+				return label + " · " + s.tunnel.Interface
+			}
+			return label
+		case connected && len(s.webApps) > 0:
+			p.mode = "网页应用"
+			return p.label(s)
+		}
+	}
+	label := p.label(s)
+	if p.listen != "" {
+		return socksLabel(label, p.listen)
+	}
+	return label
+}
+
+func socksLabel(label, listen string) string {
+	addr, err := netip.ParseAddrPort(listen)
+	if err != nil || !addr.Addr().IsLoopback() {
+		return label
+	}
+	if addr.Port() == 0 {
+		return label + " · 自动"
+	}
+	return fmt.Sprintf("%s · %d", label, addr.Port())
+}
+
 func (c *controller) profileActions(cx *core.Scope, path string) core.Node {
 	ref := &core.Ref{}
 	label := c.name(path) + "的更多操作"
@@ -275,10 +349,14 @@ const primaryActionWidth core.Points = 78
 
 func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profileSummary, s *connection) core.View {
 	row := box("flex-row items-center px-4 py-2 gap-2",
-		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-base font-semibold", Style: core.Style{FlexShrink: core.Shrink(1)}},
+		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-base font-semibold", Style: core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(56)}},
 		stateBadge(cx, s.state))
-	if label := summary.label(s); label != "" {
-		row.Children = append(row.Children, subtlePill(cx, label))
+	if label := summary.listLabel(s); label != "" {
+		// Active rows also have a status badge, gateway and disconnect button.
+		pill := listPill(cx, label)
+		pill.Style.FlexShrink = core.Shrink(1)
+		pill.Style.MinWidth = core.Pt(80)
+		row.Children = append(row.Children, pill)
 	}
 	if s.gateway != "" {
 		colors := ui.ColorsOf(cx)
@@ -307,8 +385,8 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 	colors := ui.ColorsOf(cx)
 	titleRow := box("flex-row items-center gap-2 min-w-0",
 		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-sm font-medium", Style: core.Style{FlexShrink: core.Shrink(1)}})
-	if label := summary.label(nil); label != "" {
-		titleRow.Children = append(titleRow.Children, subtlePill(cx, label))
+	if label := summary.listLabel(nil); label != "" {
+		titleRow.Children = append(titleRow.Children, listPill(cx, label))
 	}
 	identity := box("flex-1 min-w-0 gap-0.5", titleRow)
 	if summary.gateway != "" {
