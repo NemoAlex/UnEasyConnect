@@ -5,17 +5,23 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"encoding/json"
 	"fmt"
-	"github.com/boombuler/barcode"
-	"github.com/boombuler/barcode/qr"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+
+	"github.com/boombuler/barcode"
+	"github.com/boombuler/barcode/qr"
+	"uneasyconnect/internal/resourceinfo"
 )
 
 func TestWebOnlyATrust(t *testing.T) {
+	var reads atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/passport/v1/public/authConfig":
@@ -26,7 +32,11 @@ func TestWebOnlyATrust(t *testing.T) {
 		case "/passport/v1/user/logout":
 			fmt.Fprint(w, `{"code":0}`)
 		case "/controller/v1/user/clientResource":
-			fmt.Fprint(w, `{"code":0,"data":{"appList":{"data":{"appInfo":[{"apps":[{"accessModel":"WEB","name":"Site","accessAddress":"https://site.test/?token=hidden"}]}]}}}}`)
+			body, err := io.ReadAll(r.Body)
+			if err != nil || reads.Add(1) == 2 && string(body) != `{"resourceType":{"appList":{}}}` {
+				t.Error("unexpected application query")
+			}
+			fmt.Fprint(w, `{"code":0,"data":{"appList":{"data":{"appInfo":[{"groupName":"研发","apps":[{"accessModel":"WEB","name":"Site","accessAddress":"https://site.test/office?token=hidden"},{"accessModel":"L3VPN","name":"Database","addressList":[{"host":"db.test","port":"3306","protocol":"tcp"}]}]}]}}}}`)
 		default:
 			t.Error("unexpected tunnel request", r.URL.Path)
 		}
@@ -37,16 +47,35 @@ func TestWebOnlyATrust(t *testing.T) {
 	if err := Run(t.Context(), []string{"debug", "apps", "-config", path}, &out); err != nil || !strings.Contains(out.String(), "site.test") || strings.Contains(out.String(), "hidden") {
 		t.Fatal(err, out.String())
 	}
+	out.Reset()
+	if err := Run(t.Context(), []string{"debug", "resources", "-config", path, "-search", "DB.TEsT"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var catalog []resourceinfo.Entry
+	if err := json.Unmarshal(out.Bytes(), &catalog); err != nil || len(catalog) != 1 || catalog[0].Port != "3306" || catalog[0].Group != "研发" {
+		t.Fatal("unexpected resource output", err, out.String())
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var got []WebApplication
-	manager := Manager{OnWebApps: func(_ string, apps []WebApplication) { got = apps }}
+	manager := Manager{
+		OnWebApps:   func(_ string, apps []WebApplication) { got = apps },
+		OnResources: func(_ string, entries []resourceinfo.Entry) { catalog = entries },
+	}
 	if err := manager.Connect(ctx, path, &out, func(ready bool, _ string) {
 		if ready {
 			cancel()
 		}
-	}); err != nil || len(got) != 1 || got[0].Address != "https://site.test/" {
+	}); err != nil || len(got) != 1 || got[0].Address != "https://site.test/office" {
 		t.Fatal(err, got)
+	}
+	if reads.Load() != 3 || len(catalog) != 1 || catalog[0].BrowserURL != got[0].Address || catalog[0].Address != "site.test" || catalog[0].Group != "研发" {
+		t.Fatal("expected one web-only snapshot, no extra request", reads.Load(), catalog)
+	}
+	var cli bytes.Buffer
+	showWebApps(&Config{session: &session{manager: &Manager{}}}, catalog, &cli, true)
+	if !strings.Contains(cli.String(), "https://site.test/office") {
+		t.Fatal("CLI web output missing")
 	}
 }
 

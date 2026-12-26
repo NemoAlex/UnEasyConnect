@@ -189,6 +189,9 @@ func TestSPATwoTunnelGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tunnel.PacketConn.Close()
+	if items := tunnel.ResourceInfo; len(items) != 1 || items[0].Address != "198.51.100.5" || items[0].Port != "443" || items[0].Protocol != "TCP" {
+		t.Fatal("missing aTrust tunnel catalog", items)
+	}
 	if tunnel.IP.String() != "192.0.2.8" || a.vip.Load() != 1 || backup.vip.Load() != 1 || b.vip.Load() != 0 || len(c.d.spaNodes) != 3 {
 		t.Fatal("wrong VIP or node set")
 	}

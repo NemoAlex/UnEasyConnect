@@ -482,8 +482,8 @@ func normalizeProfile(raw Profile, refs Sources, path, diagnostic, target string
 	switch diagnostic {
 	case "":
 	case "resources":
-		if c.Protocol != "easyconnect" {
-			return c, errors.New("debug resources 当前仅支持 EasyConnect")
+		if c.Protocol != "easyconnect" && c.Protocol != "atrust" {
+			return c, errors.New("debug resources 当前仅支持 EasyConnect 和 aTrust")
 		}
 		c.Mode = diagnostic
 	case "apps":

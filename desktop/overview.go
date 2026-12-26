@@ -549,26 +549,6 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	if s.resources != nil {
 		details.Children = append(details.Children, c.resourcePanel(cx, path, s))
 	}
-	if len(s.webApps) > 0 && s.state == "已连接" {
-		show := core.NewSignal(cx, false)
-		details.Children = append(details.Children, core.Dynamic(func(cx *core.Scope) core.Node {
-			list := box("gap-1", ui.Button{
-				Text: fmt.Sprintf("网页应用 · %d", len(s.webApps)), Variant: ui.ButtonGhost,
-				Style:   core.Style{AlignSelf: core.AlignStart},
-				OnPress: func() { show.Set(!show.GetUntracked()) },
-			})
-			if show.Get() {
-				for _, app := range s.webApps {
-					a := app
-					list.Children = append(list.Children, box("flex-row items-center gap-2 px-1",
-						text(a.Name, "text-sm font-semibold"),
-						core.Text{Content: a.Address, Class: "flex-1 text-xs font-mono text-text-muted", MaxLines: 1, Selectable: core.SelectableOn},
-						button("浏览器打开", false, nil, func() { cx.OpenURL(a.Address, nil) })))
-				}
-			}
-			return list
-		}))
-	}
 	if len(details.Children) == 0 {
 		return nil
 	}

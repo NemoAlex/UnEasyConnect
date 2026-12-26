@@ -66,7 +66,6 @@ type Client struct {
 	captchaType     string
 	AllowWebCaptcha bool // Permit image challenges only during non-interactive login.
 	PasswordChange  *auth.PasswordChange
-	webApps         []Application
 	sessionMu       sync.Mutex
 	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
 	closed          bool
@@ -418,13 +417,8 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	apps, parseErr := parseApplications(resource)
+	apps, entries, parseErr := parseApplications(resource)
 	diagnostic.Printf(ctx, "atrust.resources bytes=%d apps=%d parse=%s", len(resource), len(apps), diagnostic.Result(parseErr))
-	for _, app := range apps {
-		if app.Address != "" {
-			c.webApps = append(c.webApps, app)
-		}
-	}
 	// The resource response can rotate or revoke the SID before tunnel setup.
 	snapshot, err := c.session.Snapshot()
 	if err != nil {
@@ -469,7 +463,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: newStreamDial(c.core)}, nil
+	return &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: newStreamDial(c.core), ResourceInfo: entries}, nil
 }
 func (c *Client) Resources() (easyconnect.Resources, error) {
 	var r easyconnect.Resources

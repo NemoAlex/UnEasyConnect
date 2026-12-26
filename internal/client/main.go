@@ -445,14 +445,14 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		if !ok {
 			return errors.New("网页应用仅适用于 aTrust")
 		}
-		apps, err := ac.Applications()
+		apps, entries, err := ac.Applications()
 		if err != nil {
 			return err
 		}
 		if *mode == "apps" {
 			return json.NewEncoder(out).Encode(apps)
 		}
-		if showWebApps(cfg, apps, out, true) == 0 {
+		if showWebApps(cfg, entries, out, true) == 0 {
 			return errors.New("网关没有可用的 HTTPS 网页应用")
 		}
 		fmt.Fprintln(out, "网页应用会话已连接，未启动 TUN 或 SOCKS5。浏览器可能需要单独登录。")
@@ -512,8 +512,8 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	if ec, ok := c.(*easyconnect.Client); ok && (*mode == "connect" || *mode == "socks" || *mode == "unified_socks") {
 		ec.StartKeepAlive(tunnel)
 	}
-	if ac, ok := c.(*atrust.Client); ok {
-		showWebApps(cfg, ac.WebApplications(), out, false)
+	if _, ok := c.(*atrust.Client); ok {
+		showWebApps(cfg, tunnel.ResourceInfo, out, false)
 	}
 	restricted := tunnel.Policy != nil && tunnel.Policy.Restricted()
 	if !restricted {
@@ -703,21 +703,31 @@ type vpnClient interface {
 	Resources() (easyconnect.Resources, error)
 }
 
-func showWebApps(cfg *Config, entries []atrust.Application, out io.Writer, list bool) int {
-	var apps []WebApplication
-	for _, a := range entries {
-		if a.Address != "" {
-			apps = append(apps, WebApplication{a.Name, a.Address})
+func showWebApps(cfg *Config, entries []resourceinfo.Entry, out io.Writer, webOnly bool) int {
+	var links []resourceinfo.Entry
+	for _, e := range entries {
+		if e.Type == "WEB" && e.BrowserURL != "" {
+			links = append(links, e)
 		}
 	}
-	if cfg.session != nil && cfg.session.manager.OnWebApps != nil {
-		cfg.session.manager.OnWebApps(cfg.profilePath, apps)
-	} else if list {
-		for _, app := range apps {
-			fmt.Fprintf(out, "%s  %s\n", app.Name, app.Address)
+	if cfg.session != nil && (cfg.session.manager.OnResources != nil || cfg.session.manager.OnWebApps != nil) {
+		m := cfg.session.manager
+		if webOnly && m.OnResources != nil {
+			m.OnResources(cfg.profilePath, links)
 		}
-	} else if len(apps) > 0 {
-		fmt.Fprintf(out, "网关下发了 %d 个 HTTPS 应用，可通过 debug apps 查看。\n", len(apps))
+		if m.OnWebApps != nil {
+			apps := make([]WebApplication, 0, len(links))
+			for _, e := range links {
+				apps = append(apps, WebApplication{e.Name, e.BrowserURL})
+			}
+			m.OnWebApps(cfg.profilePath, apps)
+		}
+	} else if webOnly {
+		for _, e := range links {
+			fmt.Fprintf(out, "%s  %s\n", e.Name, e.BrowserURL)
+		}
+	} else if len(links) > 0 {
+		fmt.Fprintf(out, "网关下发了 %d 个 HTTPS 应用，可通过 debug apps 查看。\n", len(links))
 	}
-	return len(apps)
+	return len(links)
 }
