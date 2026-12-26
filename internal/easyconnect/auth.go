@@ -5,12 +5,9 @@ import (
 	"crypto/tls"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/pquerna/otp/totp"
 )
 
 // HIDRegistrationStatus ends login without requiring an immediate user action.
@@ -148,18 +145,7 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			body, stage, err = c.authenticateHID(ctx, !verifyOnly && !c.nonInteractive)
 			hidSubmitted = stage == hidEnrollment
 		case next == "7" || service == "auth/token":
-			var code string
-			if c.totpProvider != nil {
-				code, err = c.totpProvider(ctx)
-			} else if c.totpSecret != "" {
-				code, err = totp.GenerateCode(c.totpSecret, time.Now())
-			} else {
-				code, err = c.answer(ctx, Challenge{Kind: "totp"})
-			}
-			if err != nil {
-				return nil, err
-			}
-			body, err = c.requestRaw(ctx, "POST", "/por/login_token.csp", url.Values{"svpn_inputtoken": {code}})
+			body, err = c.authenticateToken(ctx, fields)
 		case next == "0":
 			if c.certificate == nil {
 				return nil, errors.New("EasyConnect 要求客户端证书，请配置 vpn.easyconnect.client_certificate 下的 cert 和 key")
