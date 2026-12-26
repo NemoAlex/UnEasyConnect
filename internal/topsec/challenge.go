@@ -20,6 +20,8 @@ import (
 	"uneasyconnect/internal/easyconnect"
 )
 
+const reloginPath = "/vone/login/user_pswd_r"
+
 func (c *Client) prompt(ctx context.Context, ae *AuthError, ch easyconnect.Challenge) (string, error) {
 	if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
 		return "", ae
@@ -173,4 +175,29 @@ func bindingQR(body []byte) ([]byte, error) {
 		return nil, invalid
 	}
 	return buf.Bytes(), nil
+}
+
+func (c *Client) confirmRelogin(ctx context.Context, ae *AuthError) error {
+	if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
+		return ae
+	}
+	// KickTheCurrentUserOffImmediately requires the pending login identity.
+	// Only proceed if a cookie will actually be sent to the relogin endpoint.
+	u := *c.authEndpoint
+	u.Path = reloginPath
+	for _, cookie := range c.authHTTP.Jar.Cookies(&u) {
+		if (cookie.Name == "sv_un" || cookie.Name == "topsecsvkkk") && cookie.Value != "" {
+			answer, err := c.prompt(ctx, ae, easyconnect.Challenge{
+				Kind: "topsec-kick", Message: "此账号已在其他设备登录。继续登录会断开旧会话，正在使用的连接也会中断。",
+			})
+			if err != nil {
+				return err
+			}
+			if answer != "确认" {
+				return context.Canceled
+			}
+			return nil
+		}
+	}
+	return errors.New("TopSAP 缺少登录冲突凭据，未结束旧会话，请重新连接")
 }

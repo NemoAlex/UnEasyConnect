@@ -32,6 +32,7 @@ func TestChallengeWindow(t *testing.T) {
 		{"spa", "SPA 安全码", "example-code"}, {"spa", "SPA 安全码", ""},
 		{"device-apply", "申请添加可信设备", "office-computer"},
 		{"device-apply", "申请添加可信设备", ""},
+		{"topsec-kick", "TopSAP 登录冲突", "确认"}, {"topsec-kick", "TopSAP 登录冲突", ""},
 		{"cas", "CAS 登录", "https://gateway.example/callback"}, {"oauth2", "HTTPS OAuth2 登录", "https://gateway.example/callback"}, {"captcha", "图形验证码", "Ab12"}, {"captcha", "图形验证码", "refresh"}, {"click-captcha", "点选验证码", "refresh"}, {"sms", "短信验证码", "123456"}, {"totp", "动态口令", "654321"}, {"custom-token", "自定义令牌码", "654321"}, {"bind-totp", "绑定动态口令", "123456"}, {"totp", "动态口令", "/rebind"}, {"radius", "RADIUS 口令", "abc123"}, {"domain", "选择认证域", "2"}, {"secondary", "选择二次认证方式", "2"}, {"device", "解绑可信设备", "2,1"}, {"device", "解绑可信设备", ""}, {"sms", "短信验证码", ""},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
@@ -59,6 +60,9 @@ func TestChallengeWindow(t *testing.T) {
 					if tc.kind == "device-apply" {
 						ch.Message = "填写申请理由"
 					}
+					if tc.kind == "topsec-kick" {
+						ch.Message = "继续会断开旧会话"
+					}
 					if tc.kind == "sms" {
 						ch.Recipient = "****5678"
 					}
@@ -81,6 +85,10 @@ func TestChallengeWindow(t *testing.T) {
 				win.Find("text:请输入令牌显示的口令")
 			}
 			switch tc.kind {
+			case "topsec-kick":
+				win.Find("text:继续会断开旧会话")
+				win.Find("text:取消")
+				win.Find("text:结束旧会话并登录")
 			case "spa":
 				if !win.Find("id:" + tc.label).Input.Masked {
 					t.Fatal("unmasked SPA input")
@@ -122,6 +130,8 @@ func TestChallengeWindow(t *testing.T) {
 				win.Press("重新绑定")
 			} else if tc.want == "" {
 				win.Close()
+			} else if tc.kind == "topsec-kick" {
+				win.Press("结束旧会话并登录")
 			} else if tc.kind == "domain" || tc.kind == "secondary" {
 				win.Press("id:option-2")
 				win.Press("继续登录")

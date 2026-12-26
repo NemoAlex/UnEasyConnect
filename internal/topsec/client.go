@@ -121,6 +121,6 @@ func (c *Client) Probe(ctx context.Context) (ProbeResult, error) {
 		result.CipherSuite = tls.CipherSuiteName(res.TLS.CipherSuite)
 	}
 	result.LoginSupported = result.LoginPolicyError() == nil
-	result.Limitation = "Experimental: NG password/captcha login; TLS or TLCP data tunnel requires NG, SM4 and compression off. IPv4 split ACL routes only; full-tunnel modes are unsupported."
+	result.Limitation = "Experimental: NG password login with captcha, SMS, RADIUS or TOTP; TLS or TLCP data tunnel requires NG, SM4 and compression off. IPv4 split ACL routes only; full-tunnel modes are unsupported."
 	return result, nil
 }

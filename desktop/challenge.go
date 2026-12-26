@@ -68,6 +68,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 	if ch.Kind == "device-apply" {
 		label = "申请添加可信设备"
 	}
+	if ch.Kind == "topsec-kick" {
+		label = "TopSAP 登录冲突"
+	}
 	if ch.CanSwitchCaptcha && ch.Kind == "captcha" {
 		label = "字符验证码"
 	}
@@ -130,7 +133,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				opts.Height, opts.Constraints.MinHeight = 264, 252
 			}
 		}
-		if !ch.CodeExpiresAt.IsZero() {
+		if ch.Kind == "topsec-kick" || !ch.CodeExpiresAt.IsZero() {
 			opts.Height, opts.Constraints.MinHeight = 214, 210
 		}
 		if ch.LoginURL != "" {
@@ -183,6 +186,17 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				switchMode = func() { action = easyconnect.ErrSwitchCaptcha; win.Close() }
 			}
 			cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, cancel)
+			if ch.Kind == "topsec-kick" {
+				confirm := ui.Button{Text: "结束旧会话并登录", Variant: ui.ButtonDanger, OnPress: func() {
+					if ctx.Err() == nil {
+						answer = "确认"
+					}
+					win.Close()
+				}}
+				return box("flex-1 bg-background p-5 gap-4 justify-center",
+					text(ch.Message, "text-sm"),
+					box("flex-row justify-end gap-2", button("取消", false, nil, cancel), confirm))
+			}
 			if selection {
 				return selectionForm(cx, ch, cancel, func(v string) {
 					if ctx.Err() == nil {

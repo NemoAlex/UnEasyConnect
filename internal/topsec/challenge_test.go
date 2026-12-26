@@ -149,6 +149,41 @@ func TestNGCodeExpiry(t *testing.T) {
 	})
 }
 
+func TestNGReloginSequence(t *testing.T) {
+	var kinds []string
+	opts := easyconnect.Options{ChallengeHandler: func(_ context.Context, ch easyconnect.Challenge) (string, error) {
+		kinds = append(kinds, ch.Kind)
+		return map[string]string{"sms": "1234", "topsec-kick": "确认"}[ch.Kind], nil
+	}}
+	c, count := challengeClient(t, opts, func(n int, w http.ResponseWriter, r *http.Request) {
+		switch n {
+		case 1:
+			w.Header().Add("Set-Cookie", "sv_un=server-id; Path=/vone/login; Secure")
+			fmt.Fprint(w, `{"Ret":-40077}`)
+		case 2, 3:
+			if v, err := r.Cookie("sv_un"); err != nil || v.Value != "server-id" || r.URL.Path != "/vone/login/user_pswd_r" {
+				t.Error("incorrect relogin context")
+			}
+			if n == 2 {
+				if r.FormValue("P") != "cGFzcw==" || r.PostForm.Has("SMS") {
+					t.Error("invalid confirmed relogin")
+				}
+				fmt.Fprint(w, `{"Ret":-40039}`)
+				return
+			}
+			if r.FormValue("SMS") != "1234" || r.PostForm.Has("P") {
+				t.Error("invalid follow-up SMS")
+			}
+			fmt.Fprint(w, loginOK)
+		default:
+			t.Error("replayed takeover")
+		}
+	})
+	if err := c.Login(t.Context(), "admin", "pass", nil); err != nil || count.Load() != 3 || strings.Join(kinds, ",") != "topsec-kick,sms" {
+		t.Fatal("relogin failed", kinds, err)
+	}
+}
+
 func TestNGConfiguredTOTP(t *testing.T) {
 	for _, source := range []string{"provider", "secret"} {
 		t.Run(source, func(t *testing.T) {
@@ -188,6 +223,10 @@ func TestNGChallengeStops(t *testing.T) {
 		{"no attempts", `{"Ret":-40039}`, "topsecsvfff=0", "", "", false, 0},
 		{"invalid binding", `{"Ret":-40190,"otp":"test|sensitive&issuer=other"}`, "", "", "", false, 0},
 		{"invalid TOTP", `{"Ret":-40192}`, "", "123abc", "", false, 1},
+		{"cancel", `{"Ret":-40077}`, "sv_un=sensitive", "yes", "", false, 1},
+		{"missing token", `{"Ret":-40077}`, "", "确认", "", false, 0},
+		{"wrong token path", `{"Ret":-40077}`, "sv_un=sensitive; Path=/vone/login/user_pswd", "确认", "", false, 0},
+		{"repeated takeover", `{"Ret":-40077}`, "topsecsvkkk=sensitive", "确认", `{"Ret":-40077}`, false, 1},
 		{"repeated SMS", `{"Ret":-40039}`, "", "123456", `{"Ret":-40039}`, false, 1},
 		{"rejected RADIUS", `{"Ret":-40039}`, "Challenge_state=sensitive", "123456", `{"Ret":-40045}`, false, 1},
 		{"repeated TOTP", `{"Ret":-40192}`, "", "123456", `{"Ret":-40192}`, false, 1},
@@ -198,6 +237,7 @@ func TestNGChallengeStops(t *testing.T) {
 		{"background RADIUS", `{"Ret":-40039}`, "Challenge_state=sensitive", "", "", true, 0},
 		{"background binding", `{"Ret":-40190,"otp":"test|JBSWY3DPEHPK3PXP"}`, "", "", "", true, 0},
 		{"background TOTP", `{"Ret":-40192}`, "", "", "", true, 0},
+		{"background conflict", `{"Ret":-40077}`, "sv_un=sensitive", "确认", "", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			prompts := 0

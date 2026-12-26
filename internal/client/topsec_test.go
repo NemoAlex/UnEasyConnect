@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/easyconnect"
 )
 
 func TestPrivateTopsecConfigParity(t *testing.T) {
@@ -124,5 +127,85 @@ func TestTopsecTOTPSourceCLI(t *testing.T) {
 	var out strings.Builder
 	if err := Run(t.Context(), []string{"debug", "login", "-config", path}, &out); err != nil || posts.Load() != 2 || strings.Contains(out.String(), "001234") {
 		t.Fatal("configured CLI TOTP failed", err)
+	}
+}
+
+func TestTopsecChallengeUI(t *testing.T) {
+	policy, err := os.ReadFile("../topsec/testdata/auth_param.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var posts atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/vone/login/auth_param":
+			io.WriteString(w, strings.ReplaceAll(string(policy), `protocol:"1"`, `protocol:"0"`))
+		case "/":
+		case "/vone/login/user_pswd":
+			switch posts.Add(1) {
+			case 1:
+				io.WriteString(w, `{"Ret":-40190,"otp":"demo|JBSWY3DPEHPK3PXP"}`)
+			case 2:
+				if r.FormValue("SMS") != "012345" {
+					t.Error("missing enrollment answer")
+				}
+				w.Header().Add("Set-Cookie", "topsecsvkkk=private-value; Secure")
+				io.WriteString(w, `{"Ret":-40077}`)
+			default:
+				t.Error("unexpected retry")
+			}
+		case "/vone/login/user_pswd_r":
+			if posts.Add(1) != 3 || r.FormValue("SMS") != "" {
+				t.Error("unexpected takeover or reused TOTP")
+			}
+			io.WriteString(w, `{"Ret":0,"topafasfasfassession_id":"test-session"}`)
+		case "/vone/login/logout":
+			io.WriteString(w, `{"Ret":0}`)
+		default:
+			t.Error("unexpected request")
+		}
+	}))
+	defer srv.Close()
+	data := fmt.Sprintf("vpn: {protocol: topsec, server: '%s', username: demo, password: example, totp_code: {file: missing}}\nconnection: {tls: {verify: false}}\nnetwork: {mode: tun}\n", srv.URL)
+	path := writeConfig(t, data)
+	cfg, err := loadCommandConfig(path, "login", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompts []string
+	m := Manager{ChallengeUI: challengePromptFunc(func(ch easyconnect.Challenge) (string, error) {
+		prompts = append(prompts, ch.Kind)
+		switch ch.Kind {
+		case "bind-totp":
+			if len(ch.Image) == 0 {
+				t.Error("missing QR")
+			}
+			return "012345", nil
+		case "topsec-kick":
+			return "确认", nil
+		default:
+			return "", context.Canceled
+		}
+	})}
+	cfg.session, err = m.acquire(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cfg.session.release()
+	var log strings.Builder
+	ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(line string) { log.WriteString(line) }), "topsec")
+	if err := runConfigured(ctx, &cfg, path, io.Discard, false, func() {}); err != nil || posts.Load() != 3 || strings.Join(prompts, ",") != "bind-totp,topsec-kick" {
+		t.Fatal("unexpected UI result", prompts, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || string(after) != data {
+		t.Fatal("enrollment overwrote profile")
+	}
+	if !strings.Contains(log.String(), "topsec-kick") {
+		t.Fatal("missing challenge diagnostics")
+	}
+	for _, secret := range []string{"private-value", "JBSWY3DPEHPK3PXP", "012345", "test-session", "otpauth:"} {
+		if strings.Contains(log.String(), secret) {
+			t.Fatal("sensitive authentication material in diagnostics")
+		}
 	}
 }

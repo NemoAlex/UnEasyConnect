@@ -79,7 +79,7 @@ var authErrorReasons = map[int]string{
 	-40062: "新密码需要包含符号",
 	-40063: "新密码不能包含用户名",
 	-40064: "账号不允许修改密码",
-	-40077: "不允许同时在多处登录",
+	-40077: "账号已在其他设备登录，请手动连接并确认是否结束旧会话",
 	-40078: "原密码错误，无法修改密码",
 	-40079: "网关不允许密码认证",
 	-40080: "用户名或密码错误",
@@ -181,8 +181,8 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 			return err
 		}
 		diag.Printf(ctx, "topsec.response code=%d", ae.Code)
-		// Each continuation is single-use. Never replay a code or captcha
-		// automatically, even when the gateway repeats the same status.
+		// Each continuation is single-use. Never replay a code, a captcha or a
+		// confirmed takeover, even when the gateway repeats the same status.
 		switch {
 		case ae.Code == -40039 && !submittedCode:
 			submittedCode = true
@@ -190,13 +190,20 @@ func (c *Client) login(ctx context.Context, user, password, answer string, caPEM
 		case (ae.Code == -40190 || ae.Code == -40192) && !submittedTOTP:
 			submittedTOTP = true
 			form, err = c.totpForm(ctx, ae, user, password, b)
+		case ae.Code == -40077 && path != reloginPath:
+			if err := c.confirmRelogin(ctx, ae); err != nil {
+				return err
+			}
+			path = reloginPath
+			form = passwordForm(user, password)
+			continue
 		default:
 			if ae.RequiresPasswordChange() && !c.passwordChangeAttempted {
 				c.passwordChangePending = true
 				c.passwordChangeCredential = credentialDigest(user, password)
 			}
 			// Only the initial password submission may request a missing image.
-			if answer == "" && !submittedCode && !submittedTOTP &&
+			if answer == "" && !submittedCode && !submittedTOTP && path != reloginPath &&
 				(ae.Code == -40016 || (c.captchaAutomatic && ae.Code == -40026)) {
 				c.captchaRequired = true
 				c.attempted = false

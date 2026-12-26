@@ -217,7 +217,7 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 			b.WriteString("网关提供证书认证，本客户端未接入\n")
 		}
 		if p.TwoFactor == "on" {
-			b.WriteString("网关启用了双因素认证选项，具体方式需登录后确认\n")
+			b.WriteString("网关启用了双因素认证选项，支持密码后的短信、RADIUS 和 TOTP 验证，实际方式需登录后确认\n")
 		}
 		protocol := map[string]string{"0": "TLS", "1": "TLCP"}
 		fmt.Fprintf(&b, "认证通道  %s    数据通道  %s\n", protocol[p.AuthProtocol], protocol[p.DataProtocol])

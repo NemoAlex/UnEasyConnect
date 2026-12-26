@@ -21,7 +21,7 @@ func TestTopsecReconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	policy := strings.NewReplacer(`auth_protocol:"1"`, `auth_protocol:"0"`, `data_protocol:"1"`, `data_protocol:"0"`).Replace(string(fixture))
-	for _, result := range []string{"success", "-40026", "-40024", "-40025", "-40039", "-40190", "-40192", "lost-response"} {
+	for _, result := range []string{"success", "-40026", "-40024", "-40025", "-40039", "-40077", "-40190", "-40192", "lost-response"} {
 		t.Run(result, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 			defer cancel()

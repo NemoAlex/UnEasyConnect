@@ -170,6 +170,13 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		}
 		return promptDeviceReason(ch, os.Stderr, func() (string, error) { return prompt.read(ctx, fd) })
 	}
+	if ch.Kind == "topsec-kick" {
+		if !term.IsTerminal(int(os.Stderr.Fd())) {
+			return "", errors.New("请在交互式终端查看 TopSAP 登录冲突提示")
+		}
+		fmt.Fprintf(os.Stderr, "%s\n输入“确认”结束旧会话并登录，其他输入取消：", policyText(ch.Message))
+		return prompt.read(ctx, fd)
+	}
 	if ch.Kind == "one_key" || ch.Kind == "portal" {
 		fmt.Fprintf(os.Stderr, "请确认本机官方客户端已登录 %s，核对账号后输入“确认”授权交接：", ch.LoginURL)
 		return prompt.read(ctx, fd)
