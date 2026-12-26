@@ -39,6 +39,7 @@ type policyRecord struct {
 }
 
 type ResourcePolicy struct {
+	counts resourceCounts
 	// Immutable after parsing. A limit can veto a grant, never create one.
 	limits map[netip.Addr]map[uint16]bool
 	view   *Resources
@@ -54,14 +55,29 @@ func parsePolicy(data []byte) (*ResourcePolicy, error) {
 	return parsePolicyWithContext(context.Background(), data)
 }
 
-func parsePolicyWithContext(ctx context.Context, data []byte) (applied *ResourcePolicy, err error) {
-	var doc struct {
-		Records []policyRecord `xml:"Rcs>Rc"`
+type resourceDocument struct {
+	XMLName xml.Name       `xml:"Resource"`
+	Records []policyRecord `xml:"Rcs>Rc"`
+}
+
+func readResourceDocument(data []byte) (resourceDocument, error) {
+	var doc resourceDocument
+	if xml.Unmarshal(data, &doc) != nil {
+		return doc, errors.New("invalid VPN resource XML")
 	}
-	if err := xml.Unmarshal(data, &doc); err != nil {
+	return doc, nil
+}
+
+func parsePolicyWithContext(ctx context.Context, data []byte) (*ResourcePolicy, error) {
+	doc, err := readResourceDocument(data)
+	if err != nil {
 		diag.Printf(ctx, "easyconnect.policy result=failed reason=invalid_xml")
-		return nil, errors.New("invalid VPN resource XML")
+		return nil, err
 	}
+	return compilePolicy(ctx, data, doc)
+}
+
+func compilePolicy(ctx context.Context, data []byte, doc resourceDocument) (applied *ResourcePolicy, err error) {
 	r, err := parseResources(data)
 	if err != nil {
 		diag.Printf(ctx, "easyconnect.policy result=failed reason=invalid_resources")

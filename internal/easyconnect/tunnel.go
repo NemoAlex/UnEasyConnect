@@ -351,7 +351,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (t *Tunnel, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("obtain L3 token: %w", err)
 	}
-	policy, err := parsePolicyWithContext(ctx, c.resources)
+	policy, err := tunnelPolicy(ctx, c.resources)
 	if err != nil {
 		return nil, err
 	}
@@ -384,15 +384,15 @@ func (c *Client) OpenTunnel(ctx context.Context) (t *Tunnel, err error) {
 	}
 	if _, err = t.control.Write(message); err != nil {
 		clear()
-		return nil, err
+		return nil, policy.counts.allocationError(err)
 	}
 	reply, err := readAllocation(ctx, t.control)
 	clear()
 	if err != nil {
-		return nil, fmt.Errorf("allocate VPN IP: %w", err)
+		return nil, policy.counts.allocationError(err)
 	}
 	if reply[0] != 0 {
-		return nil, fmt.Errorf("IP allocation rejected (code %d)", reply[0])
+		return nil, policy.counts.allocationError(fmt.Errorf("网关拒绝分配，代码 %d", reply[0]))
 	}
 	t.IP = netip.AddrFrom4([4]byte{reply[4], reply[5], reply[6], reply[7]})
 	t.heartbeatIP = netip.AddrFrom4([4]byte(reply[12:16]))
@@ -400,7 +400,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (t *Tunnel, err error) {
 		return nil, fmt.Errorf("VPN 分配的 IP 地址 %s 与需要访问的地址相同。请联系管理员检查 VPN 设置。", t.IP)
 	}
 	if t.IP.IsUnspecified() || t.IP.IsMulticast() {
-		return nil, errors.New("gateway returned invalid virtual IP")
+		return nil, policy.counts.allocationError(errors.New("网关返回的虚拟 IP 无效"))
 	}
 	for _, step := range []struct {
 		command, want byte
