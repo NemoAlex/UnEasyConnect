@@ -142,6 +142,9 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 		return nil, err
 	}
 	cfg := smsAuthFields(body)
+	if err := loginPolicyError(cfg["ErrorCode"]); err != nil {
+		return nil, err
+	}
 	unbound := cfg["ErrorCode"] == "20016" && cfg["USER_PHONE"] == ""
 	if unbound && !c.allowBindSMS {
 		return nil, errors.New("网关未绑定短信接收号码，请联系管理员")
@@ -278,6 +281,9 @@ func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendSta
 		}
 	} else if err == nil {
 		fields := smsAuthFields(body)
+		if err := loginPolicyError(fields["ErrorCode"]); err != nil {
+			return SMSResendStatus{}, false, err
+		}
 		wait = smsInterval(fields["SmsSendInterval"])
 		if wait == 0 {
 			wait = smsInterval(fields["SmsIsStillValid"])

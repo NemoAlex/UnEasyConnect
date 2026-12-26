@@ -146,6 +146,9 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 			return "", err
 		}
 		f.Close()
+		if ch.Kind == "captcha" && ch.Message != "" {
+			fmt.Fprintln(os.Stderr, policyText(ch.Message))
+		}
 		fmt.Fprintln(os.Stderr, "请打开验证码图片", f.Name(), "（输入 /refresh 换一张）")
 		if ch.CanSwitchCaptcha {
 			if ch.Kind == "captcha" {

@@ -531,10 +531,13 @@ func TestCaptchaServerConcurrentFinishAndMFAHandoff(t *testing.T) {
 	img := makeTestCaptchaPNG(t, 80, 40)
 	resCh := make(chan captchaOutcome, 1)
 	go func() {
-		a, e := cs.prompt(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img})
+		a, e := cs.prompt(t.Context(), easyconnect.Challenge{Kind: "captcha", Image: img, Message: "请核对原密码"})
 		resCh <- captchaOutcome{a, e}
 	}()
 	st := waitReady(t, cs.URL())
+	if st.Message != "请核对原密码" {
+		t.Fatal("missing password retry notice")
+	}
 
 	// Submit captcha, then transition to SMS step before finishing login.
 	r := postAction(t, cs.URL()+"action", captchaActionRequest{Seq: st.Seq, Action: "submit", Code: "ab12"}, nil)

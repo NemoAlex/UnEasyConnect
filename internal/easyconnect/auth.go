@@ -181,6 +181,9 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		}
 		parsed, parseErr := parseXML(body)
 		if parseErr == nil {
+			if err := loginPolicyError(parsed["ErrorCode"]); err != nil {
+				return nil, err
+			}
 			if err := radiusError(parsed); err != nil {
 				return nil, err
 			}

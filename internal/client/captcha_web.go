@@ -297,7 +297,7 @@ func (cs *captchaServer) prompt(ctx context.Context, ch easyconnect.Challenge) (
 	}
 	cs.seq++
 	cs.status = captchaStatusReady
-	cs.message = ""
+	cs.message = ch.Message
 	cs.kind = ch.Kind
 	cs.width = cfg.Width
 	cs.height = cfg.Height
@@ -334,7 +334,7 @@ func (cs *captchaServer) notifyTerminalStep(kind string) {
 
 func terminalStepMessage(kind string) string {
 	switch kind {
-	case "sms":
+	case "sms", "sms-phone", "bind-phone":
 		return "请返回终端继续完成短信验证码验证。"
 	case "radius":
 		return "请返回终端输入 RADIUS 口令。"

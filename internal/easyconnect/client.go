@@ -325,8 +325,8 @@ func (c *Client) updateAuthSession(fields map[string]string) error {
 	return nil
 }
 
-// Login is intentionally single-attempt: MFA and incorrect credentials must
-// never cause unattended retries that could lock an account.
+// Password failures never trigger unattended retries. Only an explicit
+// CAPTCHA submission can continue a password attempt in the same session.
 func (c *Client) Login(ctx context.Context, username, password string) error {
 	return c.login(ctx, username, password, false)
 }
@@ -347,6 +347,9 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	}
 	auth, err := c.request(ctx, "GET", "/por/login_auth.csp?apiversion=1", nil)
 	if err != nil {
+		return err
+	}
+	if err := loginPolicyError(auth["ErrorCode"]); err != nil {
 		return err
 	}
 	if !validSession(auth["TwfID"]) {
@@ -377,51 +380,28 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	if !methods.PasswordAuth {
 		return errors.New("EasyConnect 未确认账号密码登录入口，请检测网关并核对登录方式")
 	}
-	key, err := passwordKey(auth)
+	reply, err := c.submitPassword(ctx, auth, username, password, verifyOnly, "")
 	if err != nil {
 		return err
 	}
-	captcha := ""
-	if auth["RndImg"] == "1" {
-		if c.nonInteractive || verifyOnly {
-			return errors.New("captcha authentication required; reconnect manually")
+	if auth["RndImg"] != "1" && newCaptchaRequired(reply) {
+		if verifyOnly || c.nonInteractive || c.challenge == nil {
+			return errors.New("EasyConnect 网关已启用图形验证码，请核对账号密码后手动连接")
 		}
-		for {
-			image, e := c.requestRaw(ctx, "GET", "/por/rand_code.csp?apiversion=1", nil)
-			if e != nil {
-				return e
+		if err := c.updateAuthSession(reply); err != nil {
+			return err
+		}
+		for _, k := range []string{"CSRF_RAND_CODE", "RSA_ENCRYPT_KEY", "RSA_ENCRYPT_EXP"} {
+			if v := reply[k]; v != "" {
+				auth[k] = v
 			}
-			captcha, e = c.answer(ctx, Challenge{Kind: "captcha", Image: image})
-			if errors.Is(e, ErrRefreshCaptcha) {
-				continue
-			}
-			if e != nil {
-				return e
-			}
-			break
+		}
+		reply, err = c.submitPassword(ctx, auth, username, password, false, "上次登录未通过。提交验证码会用原密码再试一次，密码有误请取消。")
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrCaptchaInterrupted, err)
 		}
 	}
-	secret := password
-	if code := auth["CSRF_RAND_CODE"]; code != "" {
-		secret += "_" + code
-	}
-	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(secret))
-	if err != nil {
-		return errors.New("cannot encrypt password using gateway key")
-	}
-	c.session = auth["TwfID"]
-	// Headers are written before the form body. Once that starts, a failed
-	// write or a lost reply cannot prove the gateway did not process the form.
-	// Dial and TLS errors before this point retain their usual handling.
-	var started atomic.Bool
-	postCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
-		WroteHeaders: func() { started.Store(true) },
-	})
-	reply, err := c.request(postCtx, "POST", "/por/login_psw.csp?anti_replay=1&encrypt=1&type=cs&dev="+clientDevice(), url.Values{"svpn_name": {username}, "svpn_password": {hex.EncodeToString(encrypted)}, "svpn_rand_code": {captcha}, "svpn_req_randcode": {auth["CSRF_RAND_CODE"]}, "mitm": {""}})
-	if err != nil {
-		if started.Load() {
-			return fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
-		}
+	if err := loginPolicyError(reply["ErrorCode"]); err != nil {
 		return err
 	}
 	if err := radiusError(reply); err != nil {
@@ -464,6 +444,57 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return errors.New("VPN rejected username/password authentication")
 	}
 	return nil
+}
+
+func (c *Client) submitPassword(ctx context.Context, auth map[string]string, username, password string, verifyOnly bool, notice string) (map[string]string, error) {
+	key, err := passwordKey(auth)
+	if err != nil {
+		return nil, err
+	}
+	captcha := ""
+	if auth["RndImg"] == "1" || notice != "" {
+		if c.nonInteractive || verifyOnly {
+			return nil, errors.New("captcha authentication required; reconnect manually")
+		}
+		for {
+			image, e := c.requestRaw(ctx, "GET", "/por/rand_code.csp?apiversion=1", nil)
+			if e != nil {
+				return nil, e
+			}
+			captcha, e = c.answer(ctx, Challenge{Kind: "captcha", Image: image, Message: notice})
+			if errors.Is(e, ErrRefreshCaptcha) {
+				continue
+			}
+			if e != nil {
+				return nil, e
+			}
+			break
+		}
+	}
+	secret := password
+	if code := auth["CSRF_RAND_CODE"]; code != "" {
+		secret += "_" + code
+	}
+	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(secret))
+	if err != nil {
+		return nil, errors.New("cannot encrypt password using gateway key")
+	}
+
+	// Headers are written before the form body. Once that starts, a failed
+	// write or a lost reply cannot prove the gateway did not process the form.
+	// Dial and TLS errors before this point retain their usual handling.
+	var started atomic.Bool
+	postCtx := httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+		WroteHeaders: func() { started.Store(true) },
+	})
+	reply, err := c.request(postCtx, "POST", "/por/login_psw.csp?anti_replay=1&encrypt=1&type=cs&dev="+clientDevice(), url.Values{"svpn_name": {username}, "svpn_password": {hex.EncodeToString(encrypted)}, "svpn_rand_code": {captcha}, "svpn_req_randcode": {auth["CSRF_RAND_CODE"]}, "mitm": {""}})
+	if err != nil {
+		if started.Load() {
+			return nil, fmt.Errorf("%w: %w", ErrLoginUnconfirmed, err)
+		}
+		return nil, err
+	}
+	return reply, nil
 }
 
 func (c *Client) checkPasswordChange(reply map[string]string) error {

@@ -389,7 +389,7 @@
     els.modeBadge.textContent = isClick ? '点选验证码' : '字符验证码';
     els.hint.textContent = isClick
       ? '请按图片提示依次点选，完成后点击「提交」。'
-      : '请输入图中的字符，完成后点击「提交」。';
+      : next.message || '请输入图中的字符，完成后点击「提交」。';
     els.imgWrap.classList.toggle('clickable', isClick);
     els.clickControls.classList.toggle('hidden', !isClick);
     els.textForm.classList.toggle('hidden', isClick);

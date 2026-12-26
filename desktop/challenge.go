@@ -157,6 +157,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			opts.Width, opts.Height = 520, 220+20*core.Points(len([]rune(ch.Message))/28)
 			opts.Constraints = desktop.WindowConstraints{MinWidth: 480, MinHeight: opts.Height}
 		}
+		if ch.Kind == "captcha" && ch.Message != "" {
+			opts.Height, opts.Constraints.MinHeight = 372, 352
+		}
 		if ch.Kind == "click-captcha" {
 			opts.Width, opts.Height = 500, 490
 			opts.Constraints = desktop.WindowConstraints{MinWidth: opts.Width, MinHeight: opts.Height}
@@ -253,6 +256,9 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				}
 			}
 			if ch.Kind == "captcha" {
+				if ch.Message != "" {
+					body.Children = append(body.Children, text(ch.Message, "text-sm"))
+				}
 				body.Children = append(body.Children, core.Image{Class: "h-20 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain})
 			}
 			if ch.Recipient != "" {
