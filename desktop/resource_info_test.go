@@ -25,7 +25,11 @@ func TestConnectedResourceInfo(t *testing.T) {
 	for i := 1; i <= 32; i++ {
 		items = append(items, resourceinfo.Entry{Name: fmt.Sprintf("办公系统 %d", i), Group: "办公", Type: "L3", Address: "app.example", Port: "443"})
 	}
-	items = append(items, resourceinfo.Entry{Name: "内部主页", Group: "信息部", Type: "WebVPN", Address: "portal.example", Reason: "需要 WebVPN 门户"})
+	const target = "https://office.example:8443/index.html?lang=zh#/home"
+	items = append(items,
+		resourceinfo.Entry{Name: "内部主页", Group: "信息部", Type: "WebVPN", Address: "portal.example", Reason: "需要 WebVPN 门户"},
+		resourceinfo.Entry{Name: "网页办公", Group: "信息部", Type: "TCP", Address: "office.example:8443", BrowserURL: target},
+	)
 	app.Post(func() { c.sessions[path] = s; c.updateStatus() })
 	c.manager.OnResources(path, items)
 	app.WaitUntil(time.Second, func() bool { return s.resources != nil })
@@ -57,6 +61,13 @@ func TestConnectedResourceInfo(t *testing.T) {
 	win.Find("text:portal.example")
 	if win.Exists("text:办公系统 31") {
 		t.Fatal("incorrect group filter")
+	}
+	if len(app.OpenedURLs) != 0 {
+		t.Fatal("opening, paging or searching the catalog launched a browser")
+	}
+	win.Press("office.example:8443")
+	if len(app.OpenedURLs) != 1 || app.OpenedURLs[0] != target {
+		t.Fatal("click did not open the exact web resource")
 	}
 	main.Press("断开连接")
 	app.WaitUntil(time.Second, func() bool { return s.resourceWindow == nil && s.resources == nil })

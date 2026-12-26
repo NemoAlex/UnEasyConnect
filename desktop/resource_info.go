@@ -92,7 +92,9 @@ func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	if len(tags) > 0 {
 		row.Children = append(row.Children, text(strings.Join(tags, "  ·  "), "text-xs text-text-muted"))
 	}
-	if e.Address != "" {
+	if e.Reason == "" && e.Address != "" && (strings.HasPrefix(e.BrowserURL, "https://") || strings.HasPrefix(e.BrowserURL, "http://")) {
+		row.Children = append(row.Children, ui.Link{Text: e.Address, Href: e.BrowserURL})
+	} else if e.Address != "" {
 		row.Children = append(row.Children, core.Text{Content: e.Address, Class: "text-sm font-mono", Selectable: core.SelectableOn})
 	}
 	if e.Port != "" {

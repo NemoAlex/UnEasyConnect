@@ -3,7 +3,9 @@ package easyconnect
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -85,6 +87,103 @@ func displayHosts(raw string) string {
 	return strings.Join(hosts, "; ")
 }
 
+// Use the original record: displayHosts can collapse multiple targets and
+// intentionally removes the scheme, path and parameters from the display.
+func (p *ResourcePolicy) browserURL(r policyRecord) string {
+	raw := strings.TrimSuffix(strings.TrimSpace(r.Host), ";")
+	if raw == "" || strings.ContainsAny(raw, ";\\") || displayValue(raw) != raw || r.Proto == "1" || r.Proto == "2" {
+		return ""
+	}
+	if !strings.Contains(raw, "://") {
+		service := strings.ToLower(r.Service)
+		if service != "http" && service != "https" {
+			return ""
+		}
+		if _, err := netip.ParsePrefix(raw); err == nil {
+			return ""
+		}
+		raw = service + "://" + raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.User != nil || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" || privateLinkParams(u) {
+		return ""
+	}
+	host := u.Hostname()
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if !ValidHostIP(ip) {
+			return ""
+		}
+	} else if _, err := NormalizeHost(host); err != nil {
+		return ""
+	}
+	defaultPort := uint16(80)
+	if u.Scheme == "https" {
+		defaultPort = 443
+	}
+	port := defaultPort
+	if u.Port() != "" {
+		n, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil {
+			return ""
+		}
+		port = uint16(n)
+	}
+	if r.Port != "" {
+		lo, hi, ok := policyPortRange(strings.TrimSuffix(r.Port, ";"))
+		if !ok {
+			return ""
+		}
+		if u.Port() == "" {
+			if lo != hi {
+				return ""
+			}
+			port = lo
+		} else if port < lo || port > hi {
+			return ""
+		}
+	}
+	if !p.AllowsTCPResource(host, port) {
+		return ""
+	}
+	if u.Port() == "" {
+		u.Host = host
+		if port != defaultPort {
+			u.Host = net.JoinHostPort(host, strconv.Itoa(int(port)))
+		}
+	}
+	return u.String()
+}
+
+// Don't hand gateway sign-in parameters or redirect targets to another app.
+func privateLinkParams(u *url.URL) bool {
+	fragment := u.Fragment
+	if _, query, ok := strings.Cut(fragment, "?"); ok {
+		fragment = query
+	}
+	for _, raw := range []string{u.RawQuery, fragment} {
+		if raw == "" {
+			continue
+		}
+		params, err := url.ParseQuery(raw)
+		if err != nil {
+			return true
+		}
+		for key := range params {
+			key = strings.ToLower(key)
+			for _, marker := range []string{"token", "ticket", "password", "passwd", "secret", "session", "twfid", "cookie", "auth", "redirect"} {
+				if strings.Contains(key, marker) {
+					return true
+				}
+			}
+			switch key {
+			case "sid", "code", "key", "api_key", "apikey", "pwd":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func catalog(doc resourceDocument, p *ResourcePolicy) []resourceinfo.Entry {
 	groups := map[string]string{}
 	for _, g := range doc.Groups {
@@ -124,6 +223,8 @@ func catalog(doc resourceDocument, p *ResourcePolicy) []resourceinfo.Entry {
 			item.Reason = "暂不支持该协议"
 		case !p.included[i]:
 			item.Reason = "没有可用的 IPv4 规则"
+		default:
+			item.BrowserURL = p.browserURL(r)
 		}
 		entries = append(entries, item)
 	}

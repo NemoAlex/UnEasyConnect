@@ -13,6 +13,9 @@ type Entry struct {
 	Port     string `json:"port,omitempty"`
 	Service  string `json:"service,omitempty"`
 	Reason   string `json:"unavailable_reason,omitempty"`
+	// BrowserURL is an optional launch target for a single web resource.
+	// Keep paths and URL parameters out of catalog exports and search.
+	BrowserURL string `json:"-"`
 }
 
 // Filter leaves the connection's original ordering and entries untouched.
