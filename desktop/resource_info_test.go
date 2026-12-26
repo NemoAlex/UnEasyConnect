@@ -28,7 +28,9 @@ func TestConnectedResourceInfo(t *testing.T) {
 	const target = "https://office.example:8443/index.html?lang=zh#/home"
 	items = append(items,
 		resourceinfo.Entry{Name: "内部主页", Group: "信息部", Type: "WebVPN", Address: "portal.example", Reason: "需要 WebVPN 门户"},
-		resourceinfo.Entry{Name: "网页办公", Group: "信息部", Type: "TCP", Address: "office.example:8443", BrowserURL: target},
+		resourceinfo.Entry{Name: "网页办公", Group: "信息部", Type: "TCP", Address: "office.example", Port: "8443", BrowserURL: target},
+		resourceinfo.Entry{Name: "示例网页", Group: "信息部", Type: "TCP", Address: "example.com:443", Port: "443", BrowserURL: "https://example.com:443/"},
+		resourceinfo.Entry{Name: "内网网站", Group: "信息部", Type: "TCP", Address: "web.example:80", Port: "80", BrowserURL: "http://web.example:80/home"},
 	)
 	app.Post(func() { c.sessions[path] = s; c.updateStatus() })
 	c.manager.OnResources(path, items)
@@ -54,11 +56,19 @@ func TestConnectedResourceInfo(t *testing.T) {
 		t.Fatal("unexpected resource panel explanation")
 	}
 	win.Find(`text:"办公系统 1"`)
+	if !win.Exists("text:端口  443") {
+		t.Fatal("missing non-web resource port")
+	}
 	win.Press("下一页")
 	win.Find("text:内部主页")
 	win.Find("text:不可用 · 需要 WebVPN 门户")
 	win.Type("id:搜索资源", "信息部")
 	win.Find("text:portal.example")
+	win.Find(`text:"example.com"`)
+	win.Find(`text:"web.example"`)
+	if win.Exists("text:端口  ") {
+		t.Fatal("web resources should not have a separate port line")
+	}
 	if win.Exists("text:办公系统 31") {
 		t.Fatal("incorrect group filter")
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -78,6 +79,24 @@ func resourceInfoView(cx *core.Scope, entries []resourceinfo.Entry) core.Node {
 		}))
 }
 
+func resourceLinkLabel(e resourceinfo.Entry) string {
+	if e.Reason != "" || e.BrowserURL == "" {
+		return ""
+	}
+	u, err := url.Parse(e.BrowserURL)
+	if err != nil || u.User != nil || u.Hostname() == "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "https":
+		return strings.TrimSuffix(u.Host, ":443")
+	case "http":
+		return strings.TrimSuffix(u.Host, ":80")
+	default:
+		return ""
+	}
+}
+
 func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	colors := ui.ColorsOf(cx)
 	row := core.View{Style: core.Style{Padding: core.Symmetric(10, 12), Gap: 5, CornerRadius: 8, BorderWidth: 1}, StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Line(), Background: colors.Inset()} }}
@@ -92,13 +111,15 @@ func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	if len(tags) > 0 {
 		row.Children = append(row.Children, text(strings.Join(tags, "  ·  "), "text-xs text-text-muted"))
 	}
-	if e.Reason == "" && e.Address != "" && (strings.HasPrefix(e.BrowserURL, "https://") || strings.HasPrefix(e.BrowserURL, "http://")) {
-		row.Children = append(row.Children, ui.Link{Text: e.Address, Href: e.BrowserURL})
-	} else if e.Address != "" {
-		row.Children = append(row.Children, core.Text{Content: e.Address, Class: "text-sm font-mono", Selectable: core.SelectableOn})
-	}
-	if e.Port != "" {
-		row.Children = append(row.Children, core.Text{Content: "端口  " + e.Port, Class: "text-xs font-mono", Selectable: core.SelectableOn})
+	if label := resourceLinkLabel(e); label != "" {
+		row.Children = append(row.Children, ui.Link{Text: label, Href: e.BrowserURL})
+	} else {
+		if e.Address != "" {
+			row.Children = append(row.Children, core.Text{Content: e.Address, Class: "text-sm font-mono", Selectable: core.SelectableOn})
+		}
+		if e.Port != "" {
+			row.Children = append(row.Children, core.Text{Content: "端口  " + e.Port, Class: "text-xs font-mono", Selectable: core.SelectableOn})
+		}
 	}
 	if e.Reason != "" {
 		row.Children = append(row.Children, text("不可用 · "+e.Reason, "text-xs text-danger"))
