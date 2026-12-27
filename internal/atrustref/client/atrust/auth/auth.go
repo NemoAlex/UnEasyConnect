@@ -171,6 +171,10 @@ func NewSessionContext(ctx context.Context, server string, tlsKeyLogWriter io.Wr
 }
 
 func (s *Session) request(req *http.Request) (*http.Response, error) {
+	return s.requestWithClient(s.client, req)
+}
+
+func (s *Session) requestWithClient(client *http.Client, req *http.Request) (*http.Response, error) {
 	// Remember the actual gateway socket, including reused connections and
 	// custom dialers. A separate route probe could choose a different interface.
 	if req.URL.Host == s.baseHost {
@@ -180,10 +184,6 @@ func (s *Session) request(req *http.Request) (*http.Response, error) {
 		}}
 		req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
 	}
-	return s.requestWithClient(s.client, req)
-}
-
-func (s *Session) requestWithClient(client *http.Client, req *http.Request) (*http.Response, error) {
 	ctx, cancel := context.WithCancel(req.Context())
 	stop := context.AfterFunc(s.ctx, cancel)
 

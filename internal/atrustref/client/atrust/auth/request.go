@@ -290,58 +290,6 @@ func (s *Session) performAntiMITMRequestContext(ctx context.Context, data antiMI
 	return nil
 }
 
-// reportBrowserEnv is the original nested browser layout, kept as a fallback.
-func (s *Session) reportBrowserEnv(ticket string) error {
-	log.Println("Perform POST /controller/v1/public/reportEnv")
-
-	u := s.baseURL + "/controller/v1/public/reportEnv"
-
-	if ticket == "" {
-		return fmt.Errorf("ticket is empty")
-	}
-
-	payload := map[string]interface{}{
-		"ticket":   ticket,
-		"deviceId": s.deviceID,
-		"env": map[string]interface{}{
-			"endpoint": map[string]interface{}{
-				"device_id": s.deviceID,
-				"device": map[string]interface{}{
-					"type": "browser",
-				},
-				"mac_addresses": s.macAddresses,
-			},
-		},
-	}
-	body, _ := json.Marshal(payload)
-
-	req, _ := http.NewRequest("POST", u+"?"+WithSharedParams(nil).Encode(), bytes.NewReader(body))
-	req.Header.Set("User-Agent", UserAgent)
-	req.Header.Set("Content-Type", "application/json;charset=utf-8")
-	req.Header.Set("x-csrf-token", s.csrfToken)
-	req.Header.Set("x-sdp-traceid", s.randSdpId())
-	req.Header.Set("X-Request-Sig", sangforHMAC(s.signKey, append([]byte("/controller/v1/public/reportEnv?"+WithSharedParams(nil).Encode()), body...)))
-
-	resp, err := s.request(req)
-	if err != nil {
-		return err
-	}
-	defer func(Body io.ReadCloser) {
-		_ = Body.Close()
-	}(resp.Body)
-	if resp.StatusCode != http.StatusOK {
-		return &easyconnect.HTTPStatusError{Status: resp.StatusCode}
-	}
-	var re struct{ Code *int }
-	if err := json.NewDecoder(resp.Body).Decode(&re); err != nil || re.Code == nil {
-		return fmt.Errorf("aTrust 环境上报响应无效")
-	}
-	if *re.Code != 0 {
-		return fmt.Errorf("reportEnv failed with code %d", *re.Code)
-	}
-	return nil
-}
-
 type smsMode uint8
 
 const (

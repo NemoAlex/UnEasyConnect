@@ -3,11 +3,12 @@ package auth
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
-	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
 )
@@ -27,6 +28,34 @@ type endpointStrategyData struct {
 	Env []endpointStrategyItem `json:"env"`
 }
 
+// Both requests carry a ticket. Never follow a redirect or expose the query
+// in a transport error. Reconnect logic still needs the method and cause.
+func (s *Session) envRequest(req *http.Request) (*http.Response, error) {
+	client := *s.client
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := s.requestWithClient(&client, req)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return nil, &url.Error{Op: ue.Op, URL: req.URL.Path, Err: ue.Err}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		resp.Body.Close()
+		return nil, &easyconnect.HTTPStatusError{Status: resp.StatusCode}
+	}
+	return resp, nil
+}
+
+func envRequestError(stage string, err error) error {
+	var status *easyconnect.HTTPStatusError
+	if errors.As(err, &status) && (status.Status == http.StatusNotFound || status.Status == http.StatusMethodNotAllowed) {
+		return fmt.Errorf("aTrust %s失败（%w），请使用官方客户端或联系管理员确认接入方式", stage, err)
+	}
+	return fmt.Errorf("aTrust %s失败（%w）", stage, err)
+}
+
 func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData, error) {
 	params := WithSharedParams(nil)
 	params.Set("timing", timing)
@@ -34,20 +63,17 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 	pathAndQuery := "/controller/v1/public/endpointStrategy?" + params.Encode()
 	req, err := http.NewRequestWithContext(s.ctx, http.MethodGet, s.baseURL+pathAndQuery, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("aTrust 终端策略请求地址无效")
 	}
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("X-Request-Sig", sangforHMAC(s.signKey, []byte(pathAndQuery)))
 	req.Header.Set("x-sdp-traceid", s.randSdpId())
-	resp, err := s.request(req)
+	resp, err := s.envRequest(req)
 	if err != nil {
-		return nil, err
+		return nil, envRequestError("终端策略查询", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, &easyconnect.HTTPStatusError{Status: resp.StatusCode}
-	}
 	var re struct {
 		Code *int                 `json:"code"`
 		Data endpointStrategyData `json:"data"`
@@ -56,7 +82,7 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 		return nil, fmt.Errorf("aTrust 终端策略响应无效")
 	}
 	if *re.Code != 0 {
-		return nil, fmt.Errorf("endpointStrategy failed with code %d", *re.Code)
+		return nil, fmt.Errorf("aTrust 终端策略查询失败（网关错误码 %d）", *re.Code)
 	}
 	return &re.Data, nil
 }
@@ -119,29 +145,22 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Request-Sig", sangforHMAC(s.signKey, append([]byte(pathAndQuery), body...)))
 	req.Header.Set("x-sdp-traceid", s.randSdpId())
-	// Never replay the terminal report to a redirect target.
-	client := *s.client
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := s.requestWithClient(&client, req)
+	resp, err := s.envRequest(req)
 	if err != nil {
-		return err
+		return envRequestError("环境上报", err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return &easyconnect.HTTPStatusError{Status: resp.StatusCode}
-	}
 	var re struct{ Code *int }
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&re); err != nil || re.Code == nil {
 		return fmt.Errorf("aTrust 环境上报响应无效")
 	}
 	if *re.Code != 0 {
-		return fmt.Errorf("client env report failed with code %d", *re.Code)
+		return fmt.Errorf("aTrust 环境上报失败（网关错误码 %d）", *re.Code)
 	}
 	return nil
 }
 
-// reportEnv submits the desktop-client layout and falls back to the browser
-// layout for gateways that only accept the older nested structure.
+// Policy and report errors are terminal. Never retry under a different client identity.
 func (s *Session) reportEnv(ticket string) error {
 	if ticket == "" {
 		return fmt.Errorf("ticket is empty")
@@ -150,19 +169,20 @@ func (s *Session) reportEnv(ticket string) error {
 	if s.envTicket != "" {
 		var err error
 		strategy, err = s.endpointStrategy("pre-login", s.envTicket)
-		checks := 0
-		if strategy != nil {
-			checks = len(strategy.Env)
+		if err != nil {
+			diag.Printf(s.ctx, "atrust.env strategy=%s", diag.Result(err))
+			return err
 		}
-		diag.Printf(s.ctx, "atrust.env strategy=%s checks=%d", diag.Result(err), checks)
+		// The list describes checks, not permission to switch to web login.
+		state := "present"
+		if strategy.Env == nil {
+			state = "unspecified"
+		} else if len(strategy.Env) == 0 {
+			state = "empty"
+		}
+		diag.Printf(s.ctx, "atrust.env strategy=ok checks=%d env=%s", len(strategy.Env), state)
 	}
 	err := s.reportClientEnv(ticket, strategy)
 	diag.Printf(s.ctx, "atrust.env format=client result=%s", diag.Result(err))
-	if err == nil {
-		return nil
-	}
-	log.Printf("Client env report failed, falling back to browser env report: %v", err)
-	err = s.reportBrowserEnv(ticket)
-	diag.Printf(s.ctx, "atrust.env format=browser result=%s", diag.Result(err))
 	return err
 }
