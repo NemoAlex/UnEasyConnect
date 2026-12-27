@@ -149,6 +149,7 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 			// Never pair a new SID with a stale key after a failed rotation.
 			if s.tunnelKey != "" {
 				s.tunnelKey = ""
+				diag.Printf(s.ctx, "atrust.gateway_check result=%s action=invalidate", diag.Result(err))
 				return 0, nil, fmt.Errorf("%w: aTrust signing context verification failed", ErrSessionInvalid)
 			}
 			// Official desktop and Android clients report this through their
@@ -254,40 +255,52 @@ func (s *Session) performAntiMITMRequestContext(ctx context.Context, data antiMI
 		return fmt.Errorf("aTrust anti-MITM request failed: %w", err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("aTrust anti-MITM request failed with HTTP status %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("aTrust anti-MITM request failed: %w", err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("aTrust anti-MITM request failed with HTTP status %d", resp.StatusCode)
+	endpoint := diag.Endpoint(req.URL.Path)
+	logResult := func(result string) {
+		diag.Printf(s.ctx, "atrust.response endpoint=%s result=%s", endpoint, result)
 	}
 
+	// Rejections can omit the nonce or use a different data shape. Only
+	// the numeric code is useful for diagnostics, never the server message.
 	var result struct {
-		Code    int    `json:"code"`
-		Message string `json:"message"`
-		Data    struct {
-			Nonce          string `json:"nonce"`
-			AntiMITMEnable int    `json:"antiMITMEnable"`
-		} `json:"data"`
+		Code *int            `json:"code"`
+		Data json.RawMessage `json:"data"`
 	}
-	if err := json.Unmarshal(body, &result); err != nil {
-		return fmt.Errorf("aTrust anti-MITM request failed: invalid response: %w", err)
+	if json.Unmarshal(body, &result) != nil || result.Code == nil {
+		logResult("invalid_response")
+		return fmt.Errorf("aTrust anti-MITM request failed: invalid response")
 	}
-	if result.Data.Nonce != nonce {
+	if *result.Code != 0 {
+		diag.Printf(s.ctx, "atrust.response endpoint=%s result=rejected code=%d", endpoint, *result.Code)
+		return fmt.Errorf("aTrust anti-MITM request failed with code %d", *result.Code)
+	}
+	var reply struct {
+		Nonce          string `json:"nonce"`
+		AntiMITMEnable int    `json:"antiMITMEnable"`
+	}
+	if json.Unmarshal(result.Data, &reply) != nil || reply.Nonce == "" {
+		logResult("invalid_response")
+		return fmt.Errorf("aTrust anti-MITM request failed: invalid response data")
+	}
+	if reply.Nonce != nonce {
+		logResult("nonce_mismatch")
 		return fmt.Errorf("aTrust anti-MITM request nonce mismatch")
-	}
-	if result.Code == 10000004 {
-		return fmt.Errorf("aTrust anti-MITM request denied: session not found")
-	}
-	if result.Code == 10000008 {
-		return fmt.Errorf("aTrust anti-MITM request detected a MITM attack")
 	}
 
 	expected := sangforHMAC(sangforSignatureKey(data), body)
 	actual := strings.ToUpper(resp.Header.Get("X-Response-Sig"))
 	if subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) != 1 {
+		logResult("signature_mismatch")
 		return fmt.Errorf("aTrust anti-MITM response signature mismatch")
 	}
+	logResult("ok")
 	return nil
 }
 
