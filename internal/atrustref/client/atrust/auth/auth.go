@@ -103,6 +103,7 @@ func (i ServerVersionInfo) TCPTunnelZeroRTT() bool {
 type Session struct {
 	reusedLogin     bool
 	spaEnabled      bool
+	activation      *spaActivation
 	spaPins         easyconnect.Fingerprints
 	ctx             context.Context
 	client          *http.Client

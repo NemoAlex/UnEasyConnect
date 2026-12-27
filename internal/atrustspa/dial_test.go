@@ -66,12 +66,12 @@ func TestSPAConcurrentKnocks(t *testing.T) {
 	if err := d.KnockContext(t.Context(), a); !errors.Is(err, failed) {
 		t.Fatal("failed write throttled retry", err)
 	}
-	first := d.knocks[b]
-	if err := d.KnockContext(other, b); err != nil || d.knocks[b] != first {
+	first := d.current.Load().knocks[b]
+	if err := d.KnockContext(other, b); err != nil || d.current.Load().knocks[b] != first {
 		t.Fatal("duplicate knock within throttle window", err)
 	}
 	first.until = time.Now().Add(-time.Second)
-	if err := d.KnockContext(other, b); err != nil || d.knocks[b] == first {
+	if err := d.KnockContext(other, b); err != nil || d.current.Load().knocks[b] == first {
 		t.Fatal("throttle did not expire", err)
 	}
 }

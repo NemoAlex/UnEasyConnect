@@ -691,7 +691,8 @@ func (s *Session) ClientResource() ([]byte, error) {
 }
 
 // RefreshAppList only requests the authenticated resource snapshot. In
-// particular, never repeat the login action or request a credential exchange.
+// particular, never repeat the login action. Pending activations may still
+// receive their first replacement on an app list update.
 func (s *Session) RefreshAppList(ctx context.Context) ([]byte, error) {
 	return s.clientResource(ctx, map[string]any{"appList": struct{}{}}, true)
 }
@@ -699,6 +700,13 @@ func (s *Session) RefreshAppList(ctx context.Context) ([]byte, error) {
 func (s *Session) clientResource(ctx context.Context, modules map[string]any, refresh bool) ([]byte, error) {
 	log.Println("Perform POST /controller/v1/user/clientResource")
 	u := s.baseURL + clientResourcePath
+	requested := s.activation != nil
+	if requested {
+		if _, err := s.Snapshot(); err != nil {
+			return nil, err
+		}
+		modules["spaSeed"] = map[string]string{"seedID": s.activation.id}
+	}
 	bdy, err := json.Marshal(map[string]any{"resourceType": modules})
 	if err != nil {
 		return nil, err
@@ -741,8 +749,10 @@ func (s *Session) clientResource(ctx context.Context, modules map[string]any, re
 	if bytes.Contains(body, []byte(`"udpSpa"`)) {
 		s.inspectResourceSPA(body, refresh, peer, origin)
 	}
-	if bytes.Contains(body, []byte(`"spaSeed"`)) {
-		diag.Printf(s.ctx, "atrust.spa resource_seed=%s exchange=unsupported", spaResourceSeedStatus(body))
+	if requested || bytes.Contains(body, []byte(`"spaSeed"`)) {
+		if err := s.exchangeSPASeed(ctx, body, requested && peer != nil); err != nil {
+			return nil, err
+		}
 	}
 	return body, nil
 }

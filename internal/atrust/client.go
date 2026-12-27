@@ -68,6 +68,9 @@ type Client struct {
 	AllowRadius     bool // The gateway may have already sent the code during password login.
 	PasswordChange  *auth.PasswordChange
 	sessionMu       sync.Mutex
+	activationCode  string
+	installSeed     func(string) error
+	spaWeb          *spaWebAccess
 	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
 	closed          bool
 	opts            easyconnect.Options
@@ -102,6 +105,7 @@ func (c *Client) newSession(ctx context.Context) *auth.Session {
 	s.ConfigureTLS(c.d.config)
 	if c.d.SPAEnabled() {
 		s.EnableSPA(c.host, c.opts.Fingerprints)
+		s.EnableSPAActivation(c.activationCode, c.installSeed)
 	}
 	return s
 }
@@ -412,24 +416,63 @@ func (c *Client) ShouldRememberDomain() bool {
 	return c.rememberDomain && c.domain != "" && !c.login.Reused
 }
 
-func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
-	if c.session == nil || c.login.SID == "" {
-		return nil, errors.New("not authenticated")
+// StartOnline runs the first round before publishing web links or reporting
+// the VPN ready. For TUN, the caller has already installed route exclusions.
+// Login-only, resource queries, tunnel checks and plans never call this.
+func (c *Client) StartOnline(ctx context.Context) error {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.closed || c.session == nil || c.login.SID == "" {
+		return errors.New("not authenticated")
+	}
+	if !c.d.SPAEnabled() || c.spaPlan.timer != nil {
+		if _, err := c.session.Snapshot(); err != nil {
+			c.invalidateSession()
+			return err
+		}
+		return ctx.Err()
+	}
+	// OpenTunnel already fetched the policy before taking its SID snapshot.
+	if c.core == nil && c.d.verifiedGateway() {
+		if err := c.syncSPAPolicy(ctx, false); errors.Is(err, auth.ErrSessionInvalid) {
+			return err
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return c.restartSPAKnocks(ctx)
+}
+
+// Serialize the login resource request and SID snapshot with logout. Publish
+// the core before setup so Close can still cancel node probes and prompts.
+func (c *Client) prepareTunnel(ctx context.Context) (ref.SetupOptions, error) {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.closed || c.session == nil || c.login.SID == "" {
+		return ref.SetupOptions{}, errors.New("not authenticated")
 	}
 	resource, err := c.session.ClientResource()
 	if err != nil {
-		return nil, err
+		return ref.SetupOptions{}, err
 	}
-	apps, entries, parseErr := parseApplications(resource)
-	diagnostic.Printf(ctx, "atrust.resources bytes=%d apps=%d parse=%s", len(resource), len(apps), diagnostic.Result(parseErr))
-	// The resource response can rotate or revoke the SID before tunnel setup.
+	if c.d.SPAEnabled() && c.d.verifiedGateway() {
+		spaErr := c.syncSPAPolicy(ctx, false)
+		if errors.Is(spaErr, auth.ErrSessionInvalid) {
+			return ref.SetupOptions{}, spaErr
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ref.SetupOptions{}, ctxErr
+		}
+	}
+	// The resource or SPA policy response can rotate or revoke the SID before tunnel setup.
 	snapshot, err := c.session.Snapshot()
 	if err != nil {
-		return nil, err
+		return ref.SetupOptions{}, err
 	}
 	data, err := json.Marshal(auth.ClientAuthData{DeviceID: c.device, Cookies: snapshot.Cookies})
 	if err != nil {
-		return nil, err
+		return ref.SetupOptions{}, err
 	}
 	var lookup func(context.Context, string) ([]netip.Addr, error)
 	// SOCKS resolves the advertised hostname at the proxy. Never leak it to local DNS.
@@ -449,15 +492,37 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 			DeviceID: c.device, Username: c.login.Username,
 		},
 	})
-	start := time.Now()
-	_, err = c.core.SetupContext(ctx, ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ClientData: data, ResourceData: resource,
+	return ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ClientData: data, ResourceData: resource,
 		GatewayPins:             c.opts.Fingerprints,
 		ConfirmNodeCertificates: c.ConfirmTunnelCertificates,
 		OnL3ResourceMiss:        func() { diagnostic.Printf(ctx, "atrust.l3 packet=drop reason=no_resource") },
-	})
+	}, nil
+}
+
+func (c *Client) OpenTunnel(ctx context.Context) (tunnel *easyconnect.Tunnel, err error) {
+	defer func() {
+		if err != nil {
+			c.sessionMu.Lock()
+			c.stopSPA()
+			c.sessionMu.Unlock()
+		}
+	}()
+	options, err := c.prepareTunnel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	apps, entries, parseErr := parseApplications(options.ResourceData)
+	diagnostic.Printf(ctx, "atrust.resources bytes=%d apps=%d parse=%s", len(options.ResourceData), len(apps), diagnostic.Result(parseErr))
+	start := time.Now()
+	_, err = c.core.SetupContext(ctx, options)
 	diagnostic.Printf(ctx, "atrust.setup elapsed_ms=%d result=%s", time.Since(start).Milliseconds(), diagnostic.Result(err))
 	if err != nil {
 		return nil, err
+	}
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.closed {
+		return nil, errors.New("not authenticated")
 	}
 	ip, err := c.core.IP()
 	if err != nil {
@@ -472,8 +537,12 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: newStreamDial(c.core), ResourceInfo: entries}, nil
+	if c.spaWeb != nil && c.d.verifiedGateway() {
+		c.spaPlan.setWebApps(options.ResourceData, c.core.NodeGroups)
+	}
+	return &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: c.streamDial(), ResourceInfo: entries}, nil
 }
+
 func (c *Client) Resources() (easyconnect.Resources, error) {
 	var r easyconnect.Resources
 	if c.core == nil {
@@ -540,33 +609,44 @@ func staticHosts(mappings map[string][]net.IP) map[string][]netip.Addr {
 	return hosts
 }
 
+// The caller holds sessionMu. Discard both the tunnel credentials and any
+// pending periodic work before another session event can run.
+func (c *Client) invalidateSession() {
+	if c.core != nil {
+		c.core.InvalidateSession()
+	}
+	c.stopSPA()
+}
+
 func (c *Client) KeepAlive(ctx context.Context) error {
 	c.sessionMu.Lock()
 	defer c.sessionMu.Unlock()
 	if c.closed || c.session == nil {
 		return errors.New("not authenticated")
 	}
-	ctx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
+	// Share the HTTP budget across the SID and optional policy requests.
+	// UDP rounds and private line probes have their own deadlines.
+	httpCtx, cancel := context.WithTimeout(ctx, c.opts.Timeout)
 	defer cancel()
-	r, err := c.session.Refresh(ctx)
+	r, err := c.session.Refresh(httpCtx)
+	if err == nil {
+		if c.core != nil {
+			c.core.UpdateSession(r.SID, c.session.TunnelKey())
+		}
+		if c.spaPlan.timer != nil {
+			err = c.refreshSPA(ctx, httpCtx)
+		}
+	}
 	// An invalid SID during keepalive is recoverable. A denied login is not.
 	if errors.Is(err, auth.ErrSessionInvalid) {
-		if c.core != nil {
-			c.core.InvalidateSession()
-		}
-		c.spaPlan.stop()
+		c.invalidateSession()
 		return easyconnect.ErrSessionExpired
 	}
-	if err != nil {
-		return err
+	if ctx.Err() != nil {
+		c.stopSPA()
+		return ctx.Err()
 	}
-	if c.core != nil {
-		c.core.UpdateSession(r.SID, c.session.TunnelKey())
-	}
-	if c.d.SPAEnabled() {
-		return c.refreshSPA(ctx)
-	}
-	return nil
+	return err
 }
 func (c *Client) Close() {
 	c.sessionMu.Lock()
@@ -575,7 +655,7 @@ func (c *Client) Close() {
 		return
 	}
 	c.closed = true
-	c.spaPlan.stop()
+	c.stopSPA()
 	if c.core != nil {
 		c.core.Close()
 	}

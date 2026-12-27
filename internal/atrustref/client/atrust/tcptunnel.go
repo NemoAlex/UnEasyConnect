@@ -665,6 +665,20 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 	})
 }
 
+// TCPResourceKnown includes denied ports on known domains and excluded
+// IP rules. A WEB grant must not turn a tunnel denial into a direct dial.
+func (c *Client) TCPResourceKnown() func(string, uint16) bool {
+	rules, index := c.domainResources, c.resourceIndex
+	return func(host string, port uint16) bool {
+		if ip, err := netip.ParseAddr(host); err == nil {
+			_, known := index.Match(ip.AsSlice(), "tcp", int(port))
+			return known
+		}
+		_, known := rules.Select(host, "tcp", int(port))
+		return known
+	}
+}
+
 // TCPMatcher mirrors the short-tunnel and L3 selection order without opening
 // either channel, resolving a name or advancing a round-robin mapping.
 func (c *Client) TCPMatcher() func(string, uint16) bool {

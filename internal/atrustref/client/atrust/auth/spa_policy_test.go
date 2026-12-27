@@ -1,14 +1,21 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,6 +201,390 @@ func TestSPAPolicyResponseTrust(t *testing.T) {
 		}
 		if body, err := s.RefreshAppList(t.Context()); body != nil || err == nil {
 			t.Fatal("insecure profile enabled dynamic SPA node refresh")
+		}
+	})
+}
+
+func encryptSPAPolicyForTest(t *testing.T, mod, exp string, payload []byte, padMode string) (encryptedHex, signHex string) {
+	t.Helper()
+	material := sha256.Sum256([]byte(mod + exp + sangforChallengeSalt))
+	block, err := aes.NewCipher(material[:aes.BlockSize])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var padded []byte
+	switch padMode {
+	case "pkcs7":
+		padded = pkcs7Pad(payload, aes.BlockSize)
+	case "zero":
+		rem := len(payload) % aes.BlockSize
+		padLen := 0
+		if rem != 0 {
+			padLen = aes.BlockSize - rem
+		}
+		padded = append(append([]byte(nil), payload...), make([]byte, padLen)...)
+	case "space":
+		rem := len(payload) % aes.BlockSize
+		padLen := aes.BlockSize - rem
+		padded = append(append([]byte(nil), payload...), bytes.Repeat([]byte{' '}, padLen)...)
+	default:
+		t.Fatalf("unknown padMode %q", padMode)
+	}
+	ciphertext := make([]byte, len(padded))
+	cipher.NewCBCEncrypter(block, material[aes.BlockSize:]).CryptBlocks(ciphertext, padded)
+	key := sangforDerivedSignatureKey(mod, exp, string(payload))
+	return strings.ToUpper(hex.EncodeToString(ciphertext)), sangforHMAC(key, payload)
+}
+
+func buildSPAAntiMITMForTest(t *testing.T, mod, exp string, enable int, rsaCert, sm2Cert []byte, challenge string) map[string]any {
+	t.Helper()
+	obj := map[string]any{
+		"enable":          enable,
+		"devicePubKeyMod": mod,
+		"devicePubKeyExp": exp,
+	}
+	if len(rsaCert) != 0 {
+		obj["rsaCert"] = base64.StdEncoding.EncodeToString(rsaCert)
+	}
+	if len(sm2Cert) != 0 {
+		obj["sm2encCert"] = base64.StdEncoding.EncodeToString(sm2Cert)
+	}
+	if challenge != "" {
+		material := sha256.Sum256([]byte(mod + exp + sangforChallengeSalt))
+		block, err := aes.NewCipher(material[:aes.BlockSize])
+		if err != nil {
+			t.Fatal(err)
+		}
+		padded := pkcs7Pad([]byte(challenge), aes.BlockSize)
+		enc := make([]byte, len(padded))
+		cipher.NewCBCEncrypter(block, material[aes.BlockSize:]).CryptBlocks(enc, padded)
+		obj["challenge"] = challenge
+		obj["encryptedChallenge"] = strings.ToUpper(hex.EncodeToString(enc))
+		raw, err := json.Marshal(obj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data antiMITMAttackData
+		if err := json.Unmarshal(raw, &data); err != nil {
+			t.Fatal(err)
+		}
+		sig, err := sangforMITMSignature(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		obj["mitmSig"] = sig
+	}
+	return obj
+}
+
+func TestSPAConfigVerification(t *testing.T) {
+	const (
+		mod       = "private-mod-abc123"
+		exp       = "private-exp-010001"
+		challenge = "private-challenge-998877"
+		domain    = "private-portal.example"
+		proxyAddr = "198.51.100.10:1441"
+	)
+
+	var handler func(http.ResponseWriter, *http.Request)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handler(w, r)
+	}))
+	defer srv.Close()
+
+	roots := x509.NewCertPool()
+	roots.AddCert(srv.Certificate())
+	pins := easyconnect.Fingerprints{sha256.Sum256(srv.Certificate().Raw): {}}
+	otherCert := []byte("private-other-cert-der")
+
+	newClientSession := func(t *testing.T, tlsCfg *tls.Config, pinSet easyconnect.Fingerprints, spaOn bool) (*Session, *strings.Builder) {
+		t.Helper()
+		var events strings.Builder
+		ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
+		s := NewSessionContext(ctx, srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
+		t.Cleanup(s.Close)
+		s.ConfigureTLS(tlsCfg)
+		if spaOn {
+			s.EnableSPA("127.0.0.1", pinSet)
+		}
+		s.Restore("device", "private-sid", nil)
+		s.csrfToken = "private-csrf"
+		return s, &events
+	}
+
+	validPayload := []byte(fmt.Sprintf(`{"udpSpa":{"periodTimeSecs":45,"durationTimeSecs":180},"proxyAddresses":[%q],"tpResource":[{"domain":%q,"subAddress":["sub.example"],"tpWebAlias":["*.alias.example"]}]}`, proxyAddr, domain))
+	encPKCS7, sigPKCS7 := encryptSPAPolicyForTest(t, mod, exp, validPayload, "pkcs7")
+
+	// Find a valid JSON payload whose AES-CBC ciphertext starts with 0x0? so
+	// stripping one leading zero nibble produces a valid odd-length hex string.
+	var oddPayload []byte
+	var oddEncHex, oddSigHex string
+	for i := range 256 {
+		candidate := []byte(fmt.Sprintf(`{"guid":"%d","udpSpa":{"periodTimeSecs":30,"durationTimeSecs":180},"proxyAddresses":["198.51.100.20"]}`, i))
+		enc, sig := encryptSPAPolicyForTest(t, mod, exp, candidate, "zero")
+		if strings.HasPrefix(enc, "0") {
+			oddPayload = candidate
+			oddEncHex = enc[1:]
+			oddSigHex = strings.ToLower(sig)
+			break
+		}
+	}
+	if len(oddPayload) == 0 || len(oddEncHex)%2 != 1 {
+		t.Fatal("failed to construct odd-length ciphertext fixture")
+	}
+
+	marshalResp := func(t *testing.T, data map[string]any) []byte {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{"code": 0, "data": data})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+
+	t.Run("valid CA with anti-MITM enable=1 and desktop match", func(t *testing.T) {
+		mitm := buildSPAAntiMITMForTest(t, mod, exp, 1, srv.Certificate().Raw, nil, challenge)
+		body := marshalResp(t, map[string]any{
+			"certInfo":           map[string]any{"devicePubKeyMod": mod, "devicePubKeyExp": exp},
+			"antiMITMAttackData": mitm,
+			"udpSpa":             map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7},
+		})
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != spaConfigPath ||
+				r.URL.Query().Get("needTicket") != "0" || r.URL.Query().Get("clientType") != "SDPClient" ||
+				r.Header.Get("x-csrf-token") != "private-csrf" || r.Header.Get("x-sdp-rid") == "" || r.Header.Get("x-sdp-traceid") == "" {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			}
+			w.Write(body)
+		}
+		s, events := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		other, _ := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		policy, err := s.SPAConfig(t.Context(), false)
+		if err != nil || policy == nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !policy.BelongsTo(s) || policy.BelongsTo(other) {
+			t.Fatal("wrong session ownership")
+		}
+		if !slices.Equal(policy.ProxyAddresses, []string{proxyAddr}) ||
+			policy.PeriodTimeSecs != 45 || policy.DurationTimeSecs != 180 ||
+			len(policy.TPResources) != 1 || policy.TPResources[0].Domain != domain ||
+			!slices.Equal(policy.TPResources[0].SubAddress, []string{"sub.example"}) ||
+			!slices.Equal(policy.TPResources[0].TPWebAlias, []string{"*.alias.example"}) {
+			t.Fatalf("unexpected policy: %+v", policy)
+		}
+		log := events.String()
+		if !strings.Contains(log, "source=spaConfig refresh=false policy=encrypted origin=ca peer_cert=match device_key=match outer_key=absent verification=ok action=verified") {
+			t.Fatalf("unexpected diagnostics: %s", log)
+		}
+		for _, secret := range []string{mod, exp, challenge, domain, proxyAddr, encPKCS7, sigPKCS7, "private-sid", "private-csrf", base64.StdEncoding.EncodeToString(srv.Certificate().Raw)} {
+			if strings.Contains(log, secret) {
+				t.Fatalf("diagnostic leaked %q", secret)
+			}
+		}
+	})
+
+	t.Run("valid pin with odd-hex zero-padded payload and anti_mitm_only", func(t *testing.T) {
+		mitm := buildSPAAntiMITMForTest(t, mod, exp, 0, nil, nil, "")
+		body := marshalResp(t, map[string]any{
+			"antiMITMAttackData": mitm,
+			"udpSpa":             map[string]any{"enable": 1, "encryptedConf": oddEncHex, "sign": oddSigHex},
+		})
+		handler = func(w http.ResponseWriter, r *http.Request) { w.Write(body) }
+		s, events := newClientSession(t, (easyconnect.Options{Fingerprints: pins}).GatewayTLSConfig(), pins, true)
+		policy, err := s.SPAConfig(t.Context(), true)
+		if err != nil || policy == nil || !slices.Equal(policy.ProxyAddresses, []string{"198.51.100.20"}) || policy.PeriodTimeSecs != 30 {
+			t.Fatalf("odd-hex/pin policy failed: policy=%+v err=%v", policy, err)
+		}
+		if !strings.Contains(events.String(), "source=spaConfig refresh=true policy=encrypted origin=pin peer_cert=absent device_key=anti_mitm_only outer_key=absent verification=ok action=verified") {
+			t.Fatalf("unexpected diagnostics: %s", events.String())
+		}
+	})
+
+	t.Run("valid SM2 cert match and space-padded exact-block revocation", func(t *testing.T) {
+		// Exact multiple of 16 bytes -> PKCS#7 adds a full 16-byte block of 0x10.
+		revokePayload := []byte(`{"proxyAddresses":[]}`)
+		for len(revokePayload)%aes.BlockSize != 0 {
+			revokePayload = append([]byte(" "), revokePayload...)
+		}
+		encRevoke, sigRevoke := encryptSPAPolicyForTest(t, mod, exp, revokePayload, "pkcs7")
+		mitm := buildSPAAntiMITMForTest(t, mod, exp, 1, nil, srv.Certificate().Raw, challenge)
+		body := marshalResp(t, map[string]any{
+			"antiMITMAttackData": mitm,
+			"udpSpa":             map[string]any{"enable": 1, "encryptedConf": encRevoke, "sign": sigRevoke},
+		})
+		handler = func(w http.ResponseWriter, r *http.Request) { w.Write(body) }
+		s, _ := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		policy, err := s.SPAConfig(t.Context(), true)
+		if err != nil || policy == nil || policy.ProxyAddresses == nil || len(policy.ProxyAddresses) != 0 {
+			t.Fatalf("expected non-nil empty proxyAddresses revocation, got policy=%+v err=%v", policy, err)
+		}
+
+		// Space padding + enable=0 behind reverse proxy (peer_cert=different) still works.
+		encSpace, sigSpace := encryptSPAPolicyForTest(t, mod, exp, []byte(`{"proxyAddresses":["198.51.100.30"]}`), "space")
+		mitmOffload := buildSPAAntiMITMForTest(t, mod, exp, 0, otherCert, nil, challenge)
+		bodyOffload := marshalResp(t, map[string]any{
+			"antiMITMAttackData": mitmOffload,
+			"udpSpa":             map[string]any{"enable": 1, "encryptedConf": encSpace, "sign": sigSpace},
+		})
+		handler = func(w http.ResponseWriter, r *http.Request) { w.Write(bodyOffload) }
+		policy, err = s.SPAConfig(t.Context(), false)
+		if err != nil || policy == nil || !slices.Equal(policy.ProxyAddresses, []string{"198.51.100.30"}) {
+			t.Fatalf("space-padded offload policy failed: policy=%+v err=%v", policy, err)
+		}
+	})
+
+	t.Run("ignored absent and unverified enable=0", func(t *testing.T) {
+		s, events := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		for _, tc := range []struct {
+			name string
+			body string
+			want string
+		}{
+			{"absent", `{"code":0,"data":{}}`, "policy=absent origin=ca peer_cert=absent device_key=absent outer_key=absent verification=absent action=ignored"},
+			{"null", `{"code":0,"data":{"udpSpa":null}}`, "policy=absent origin=ca peer_cert=absent device_key=absent outer_key=absent verification=absent action=ignored"},
+			{"disabled", `{"code":0,"data":{"udpSpa":{"enable":0}}}`, "policy=reported_disabled origin=ca peer_cert=absent device_key=absent outer_key=absent verification=unverified_disable action=ignored"},
+			{"disabled with fields", fmt.Sprintf(`{"code":0,"data":{"udpSpa":{"enable":false,"encryptedConf":%q,"sign":%q}}}`, encPKCS7, sigPKCS7), "verification=unverified_disable action=ignored"},
+		} {
+			events.Reset()
+			handler = func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, tc.body) }
+			policy, err := s.SPAConfig(t.Context(), true)
+			if err != nil || policy != nil {
+				t.Errorf("%s: got policy=%+v err=%v, want nil/nil", tc.name, policy, err)
+			}
+			if !strings.Contains(events.String(), tc.want) {
+				t.Errorf("%s: diagnostics %q missing %q", tc.name, events.String(), tc.want)
+			}
+		}
+	})
+
+	t.Run("rejections preserve security boundaries and redact errors", func(t *testing.T) {
+		validMITM := buildSPAAntiMITMForTest(t, mod, exp, 1, srv.Certificate().Raw, nil, challenge)
+		badChallengeMITM := buildSPAAntiMITMForTest(t, mod, exp, 1, srv.Certificate().Raw, nil, challenge)
+		badChallengeMITM["encryptedChallenge"] = strings.Repeat("AA", 16)
+		badSigMITM := buildSPAAntiMITMForTest(t, mod, exp, 1, srv.Certificate().Raw, nil, challenge)
+		badSigMITM["mitmSig"] = strings.Repeat("BB", 32)
+		badEnable0MITM := buildSPAAntiMITMForTest(t, mod, exp, 0, nil, nil, challenge)
+		badEnable0MITM["mitmSig"] = strings.Repeat("CC", 32)
+		wrongCertMITM := buildSPAAntiMITMForTest(t, mod, exp, 1, otherCert, nil, challenge)
+		invalidFlagMITM := buildSPAAntiMITMForTest(t, mod, exp, 2, srv.Certificate().Raw, nil, challenge)
+
+		missingProxyPayload := []byte(`{"udpSpa":{"periodTimeSecs":45,"durationTimeSecs":180}}`)
+		encNoProxy, sigNoProxy := encryptSPAPolicyForTest(t, mod, exp, missingProxyPayload, "pkcs7")
+		nonObjectPayload := []byte(`["not-an-object"]`)
+		encNonObj, sigNonObj := encryptSPAPolicyForTest(t, mod, exp, nonObjectPayload, "pkcs7")
+
+		// Corrupt last byte of ciphertext -> bad padding/decrypt failure.
+		tamperedEnc := encPKCS7[:len(encPKCS7)-2] + "00"
+		if tamperedEnc == encPKCS7 {
+			tamperedEnc = encPKCS7[:len(encPKCS7)-2] + "FF"
+		}
+		badSign := strings.Repeat("0", 64)
+		if badSign == sigPKCS7 {
+			badSign = strings.Repeat("F", 64)
+		}
+
+		cases := []struct {
+			name string
+			body []byte
+			want string
+		}{
+			{"cert mismatch under enable=1", marshalResp(t, map[string]any{"antiMITMAttackData": wrongCertMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "verification=anti_mitm_failed action=rejected"},
+			{"bad challenge", marshalResp(t, map[string]any{"antiMITMAttackData": badChallengeMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "verification=anti_mitm_failed action=rejected"},
+			{"bad mitmSig", marshalResp(t, map[string]any{"antiMITMAttackData": badSigMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "verification=anti_mitm_failed action=rejected"},
+			{"bad mitmSig under enable=0", marshalResp(t, map[string]any{"antiMITMAttackData": badEnable0MITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "verification=anti_mitm_failed action=rejected"},
+			{"invalid enable flag", marshalResp(t, map[string]any{"antiMITMAttackData": invalidFlagMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "verification=anti_mitm_failed action=rejected"},
+			{"cert_info_only rejected", marshalResp(t, map[string]any{"certInfo": map[string]any{"devicePubKeyMod": mod, "devicePubKeyExp": exp}, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "device_key=cert_info_only outer_key=absent verification=key_error action=rejected"},
+			{"conflicting certInfo rejected", marshalResp(t, map[string]any{"certInfo": map[string]any{"devicePubKeyMod": mod, "devicePubKeyExp": "other"}, "antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "device_key=different outer_key=absent verification=key_error action=rejected"},
+			{"malformed certInfo rejected", marshalResp(t, map[string]any{"certInfo": 42, "antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7}}), "device_key=invalid outer_key=absent verification=key_error action=rejected"},
+			{"tampered ciphertext", marshalResp(t, map[string]any{"antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": tamperedEnc, "sign": sigPKCS7}}), "verification=decrypt_failed action=rejected"},
+			{"non-object decrypted", marshalResp(t, map[string]any{"antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encNonObj, "sign": sigNonObj}}), "verification=decrypt_failed action=rejected"},
+			{"bad signature", marshalResp(t, map[string]any{"antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": badSign}}), "verification=bad_signature action=rejected"},
+			{"missing proxyAddresses", marshalResp(t, map[string]any{"antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encNoProxy, "sign": sigNoProxy}}), "verification=invalid_payload action=rejected"},
+			{"incomplete envelope", marshalResp(t, map[string]any{"antiMITMAttackData": validMITM, "udpSpa": map[string]any{"enable": 1, "encryptedConf": encPKCS7}}), "verification=incomplete action=rejected"},
+			{"invalid envelope", []byte(`{"code":0,"data":{"udpSpa":"not-json-object"}}`), "verification=invalid_envelope action=rejected"},
+		}
+		s, events := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		for _, tc := range cases {
+			events.Reset()
+			handler = func(w http.ResponseWriter, r *http.Request) { w.Write(tc.body) }
+			policy, err := s.SPAConfig(t.Context(), true)
+			if err == nil || policy != nil {
+				t.Errorf("%s: expected rejection, got policy=%+v err=%v", tc.name, policy, err)
+				continue
+			}
+			if !strings.Contains(events.String(), tc.want) {
+				t.Errorf("%s: diagnostics %q missing %q", tc.name, events.String(), tc.want)
+			}
+			combined := events.String() + err.Error()
+			for _, secret := range []string{mod, exp, challenge, domain, proxyAddr, encPKCS7, sigPKCS7} {
+				if strings.Contains(combined, secret) {
+					t.Errorf("%s: leaked %q", tc.name, secret)
+				}
+			}
+		}
+	})
+
+	t.Run("untrusted TLS, pin mismatch, redirect and disabled SPA", func(t *testing.T) {
+		mitm := buildSPAAntiMITMForTest(t, mod, exp, 0, nil, nil, "")
+		body := marshalResp(t, map[string]any{
+			"antiMITMAttackData": mitm,
+			"udpSpa":             map[string]any{"enable": 1, "encryptedConf": encPKCS7, "sign": sigPKCS7},
+		})
+		handler = func(w http.ResponseWriter, r *http.Request) { w.Write(body) }
+
+		// Custom VerifyConnection without verified chain or configured pins is rejected.
+		sUnverified, events := newClientSession(t, &tls.Config{InsecureSkipVerify: true, VerifyConnection: func(tls.ConnectionState) error { return nil }}, nil, true)
+		if policy, err := sUnverified.SPAConfig(t.Context(), false); err == nil || policy != nil || !strings.Contains(events.String(), "origin=unverified") || !strings.Contains(events.String(), "verification=untrusted action=rejected") {
+			t.Fatalf("accepted unverified TLS: policy=%+v err=%v log=%s", policy, err, events.String())
+		}
+
+		// Pin mismatch rejected.
+		wrongPins := easyconnect.Fingerprints{sha256.Sum256(otherCert): {}}
+		sPinMismatch, events := newClientSession(t, &tls.Config{RootCAs: roots}, wrongPins, true)
+		if policy, err := sPinMismatch.SPAConfig(t.Context(), false); err == nil || policy != nil || !strings.Contains(events.String(), "origin=pin_mismatch") {
+			t.Fatalf("accepted pin mismatch: policy=%+v err=%v log=%s", policy, err, events.String())
+		}
+
+		// Redirect rejected (302 not followed by ConfigureTLS).
+		handler = func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/other", http.StatusFound)
+		}
+		sCA, _ := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		if policy, err := sCA.SPAConfig(t.Context(), false); err == nil || policy != nil {
+			t.Fatalf("accepted redirect: policy=%+v err=%v", policy, err)
+		}
+
+		// SPA disabled does not send request.
+		requested := false
+		handler = func(w http.ResponseWriter, r *http.Request) { requested = true; w.Write(body) }
+		sDisabled, _ := newClientSession(t, &tls.Config{RootCAs: roots}, nil, false)
+		if policy, err := sDisabled.SPAConfig(t.Context(), false); err == nil || policy != nil || requested {
+			t.Fatalf("SPAConfig ran with SPA disabled: requested=%t err=%v", requested, err)
+		}
+	})
+
+	t.Run("session expiry responses return ErrSessionInvalid", func(t *testing.T) {
+		s, _ := newClientSession(t, &tls.Config{RootCAs: roots}, nil, true)
+		for _, tc := range []struct {
+			name   string
+			status int
+			body   string
+		}{
+			{"401", http.StatusUnauthorized, `{"code":0}`},
+			{"403", http.StatusForbidden, `{"code":0}`},
+			{"10000004", http.StatusOK, `{"code":10000004}`},
+			{"75500002", http.StatusOK, `{"code":75500002}`},
+			{"string error", http.StatusOK, `{"code":10000004,"data":"expired"}`},
+			{"array error", http.StatusOK, `{"code":75500002,"data":[]}`},
+		} {
+			handler = func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				fmt.Fprint(w, tc.body)
+			}
+			if policy, err := s.SPAConfig(t.Context(), true); !errors.Is(err, ErrSessionInvalid) || policy != nil {
+				t.Errorf("%s: got policy=%+v err=%v, want ErrSessionInvalid", tc.name, policy, err)
+			}
 		}
 	})
 }

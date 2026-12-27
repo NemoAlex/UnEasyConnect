@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net/netip"
 	"testing"
 	"time"
 
 	"uneasyconnect/internal/atrust"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/systemtun"
 	"uneasyconnect/internal/topsec"
 )
 
@@ -46,6 +48,72 @@ func TestSPAKeepaliveRevocationBeforeKnock(t *testing.T) {
 	}
 	if err := k.checkSPA(t.Context(), io.Discard); !errors.Is(err, easyconnect.ErrSessionExpired) {
 		t.Fatal("a simultaneous heartbeat must be processed first", err)
+	}
+}
+
+func TestTUNRuntimeHandlesSPATicks(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	spaTicks := make(chan time.Time, 1)
+	ticks := make(chan time.Time, 1)
+	checked := false
+	runtime := tunRuntime{
+		open: func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error) {
+			return tunRuntimeSession{name: "fake", close: func() error { return nil }}, nil
+		},
+		hosts: func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
+			return func() error { return nil }, nil, nil
+		},
+		keepalive: keepaliveTimer{
+			spaTicks: spaTicks,
+			ticks:    ticks,
+			request: func(context.Context) error {
+				checked = true
+				return easyconnect.ErrSessionExpired
+			},
+		},
+	}
+	err := runTUNRuntime(ctx, &reconnectClient{}, &easyconnect.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
+		// Queue both timers before sending on spaTicks so checkSPA processes
+		// session revocation first if spaTicks wins the select.
+		ticks <- time.Now()
+		spaTicks <- time.Now()
+	}, runtime)
+	if !checked || !errors.Is(err, easyconnect.ErrSessionExpired) {
+		t.Fatalf("runTUNRuntime did not process SPA/keepalive revocation: checked=%t err=%v", checked, err)
+	}
+
+	// Also verify spaTicks alone wakes runTUNRuntime without any ticks signal.
+	ctx2, cancel2 := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel2()
+	spaOnly := make(chan time.Time)
+	readyCh := make(chan struct{})
+	runtime2 := tunRuntime{
+		open: func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error) {
+			return tunRuntimeSession{name: "fake", close: func() error { return nil }}, nil
+		},
+		hosts: func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
+			return func() error { return nil }, nil, nil
+		},
+		keepalive: keepaliveTimer{
+			spaTicks: spaOnly,
+		},
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- runTUNRuntime(ctx2, &reconnectClient{}, &easyconnect.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
+			close(readyCh)
+		}, runtime2)
+	}()
+	<-readyCh
+	select {
+	case spaOnly <- time.Now():
+	case <-ctx2.Done():
+		t.Fatal("runTUNRuntime never consumed spaTicks")
+	}
+	cancel2()
+	if err := <-done; err != nil {
+		t.Fatalf("runTUNRuntime failed on spaTicks: %v", err)
 	}
 }
 

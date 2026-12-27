@@ -241,7 +241,7 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "spa" {
-		fmt.Fprintf(os.Stderr, "SPA 安全码（%s，仅本次使用，输入隐藏）：", ch.Message)
+		fmt.Fprintf(os.Stderr, "SPA 安全码（%s，输入隐藏，不写入配置，换发凭据在本机加密保存）：", ch.Message)
 		return prompt.read(ctx, fd)
 	}
 	if ch.Recipient != "" {

@@ -20,6 +20,10 @@ import (
 )
 
 func (c *Client) EnableSPA(address, code string) error {
+	return c.EnableSPAWithStore(address, code, "", nil)
+}
+
+func (c *Client) EnableSPAWithStore(address, code, cached string, save func(string) error) error {
 	if c.session != nil || c.closed {
 		return errors.New("请断开连接后再修改 SPA 安全码")
 	}
@@ -27,11 +31,27 @@ func (c *Client) EnableSPA(address, code string) error {
 		return errors.New("SPA 接入地址与当前网关不一致")
 	}
 	dialer, err := atrustspa.New(address, code, c.device, c.d.Dialer.DialContext)
-	if err == nil {
-		c.d.spa = dialer
-		c.d.spaGateway = address
+	if err != nil {
+		return err
 	}
-	return err
+	c.activationCode, c.installSeed = "", nil
+	if cached != "" {
+		if err := dialer.InstallIssuedSeed(cached); err != nil {
+			return err
+		}
+	} else if save != nil && atrustspa.ActivationID(code) != "" && c.d.verifiedGateway() {
+		c.activationCode = code
+		c.installSeed = func(seed string) error {
+			if err := save(seed); err != nil {
+				return err
+			}
+			return dialer.InstallIssuedSeed(seed)
+		}
+	}
+	c.spaWeb = new(spaWebAccess)
+	c.d.spa = dialer
+	c.d.spaGateway = address
+	return nil
 }
 
 func (d *transport) SPAEnabled() bool { return d.spa != nil }
@@ -88,13 +108,13 @@ func (d *transport) nodeSnapshot() map[string]bool {
 	return d.spaNodes
 }
 
-func (d *transport) validSPAEndpoint(address string) bool {
+func validSPAEndpoint(address string, validIP func(netip.Addr) bool) bool {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return false
 	}
 	if ip, err := netip.ParseAddr(host); err == nil {
-		return d.validSPAIP(ip)
+		return validIP(ip)
 	}
 	_, err = easyconnect.NormalizeHost(host)
 	return err == nil
@@ -110,7 +130,7 @@ func (d *transport) ConfigureSPANodes(groups map[string]ref.NodeGroup) error {
 			if !verified && !strings.EqualFold(address, d.spaGateway) {
 				return errors.New("多节点 SPA 需要验证网关证书，请启用证书验证或配置网关指纹")
 			}
-			if !d.validSPAEndpoint(address) {
+			if !validSPAEndpoint(address, d.validSPAIP) {
 				return errors.New("SPA 隧道节点地址无效")
 			}
 			nodes[address] = true
@@ -151,11 +171,18 @@ func (d *transport) DialNodeContext(ctx context.Context, network, address, targe
 	return d.spa.DialContext(ctx, network, target)
 }
 
-func (d *transport) validSPAIP(ip netip.Addr) bool {
+// A policy may list a well-formed proxy covered by the current TUN plan.
+// Check routing at send time, for literals and DNS results alike.
+func (d *transport) validSPAHostIP(ip netip.Addr) bool {
 	ip = ip.Unmap()
 	gateway, _, _ := net.SplitHostPort(d.spaGateway)
 	local := net.ParseIP(gateway).IsLoopback() || strings.EqualFold(gateway, "localhost")
-	if ip.Zone() != "" || !(ip.IsGlobalUnicast() || local && ip.IsLoopback()) {
+	return ip.Zone() == "" && (ip.IsGlobalUnicast() || local && ip.IsLoopback())
+}
+
+func (d *transport) validSPAIP(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	if !d.validSPAHostIP(ip) {
 		return false
 	}
 	// The TUN plan was built before later DNS or resource updates.
@@ -167,26 +194,43 @@ func (d *transport) validSPAIP(ip netip.Addr) bool {
 
 // Keep the resource refresh on the session heartbeat even when SPA has
 // its own cadence. KeepAlive holds sessionMu until this round ends.
-func (c *Client) refreshSPA(ctx context.Context) error {
-	if c.core != nil && c.d.verifiedGateway() {
-		err := c.syncSPANodes(ctx)
-		if errors.Is(err, auth.ErrSessionInvalid) {
-			c.spaPlan.stop()
-			return easyconnect.ErrSessionExpired
+func (c *Client) refreshSPA(ctx, httpCtx context.Context) error {
+	previous, nodes := c.spaPlan, c.d.nodeSnapshot()
+	activating := c.session.PendingSPAActivation()
+	if c.d.verifiedGateway() && httpCtx.Err() == nil {
+		if c.core != nil || c.spaPlan.webLoaded || activating {
+			err := c.syncSPANodes(httpCtx)
+			if errors.Is(err, auth.ErrSessionInvalid) {
+				return err
+			}
+			diagnostic.Printf(ctx, "atrust.spa sync=%s nodes=%d", diagnostic.Result(err), len(c.d.nodeSnapshot()))
 		}
-		diagnostic.Printf(ctx, "atrust.spa sync=%s nodes=%d", diagnostic.Result(err), len(c.d.nodeSnapshot()))
+		if httpCtx.Err() == nil {
+			if err := c.syncSPAPolicy(httpCtx, true); errors.Is(err, auth.ErrSessionInvalid) {
+				return err
+			}
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if c.spaPlan.interval == 0 {
-		c.periodicSPA(ctx)
+	// Compare the final configuration once, after both updates. A change
+	// to targets alone also starts a fresh round on the desktop client.
+	tunnel := c.core != nil
+	if c.spaPlan.missedKnock(time.Now()) ||
+		activating && !c.session.PendingSPAActivation() ||
+		!tunnel && !slices.Equal(previous.browserKnocks(c.d), c.spaPlan.browserKnocks(c.d)) ||
+		previous.interval != c.spaPlan.interval || previous.openTime != c.spaPlan.openTime ||
+		!slices.Equal(previous.periodicProxies(tunnel), c.spaPlan.periodicProxies(tunnel)) ||
+		!maps.Equal(nodes, c.d.nodeSnapshot()) {
+		return c.restartSPAKnocks(ctx)
 	}
-	return nil
+	c.updateSPAWeb(ctx)
+	return ctx.Err()
 }
 
 func (c *Client) syncSPANodes(ctx context.Context) error {
-	// Leave room for UDP even if the optional resource refresh stalls.
+	// Leave room for policy synchronization even if the resource refresh stalls.
 	timeout := 5 * time.Second
 	if deadline, ok := ctx.Deadline(); ok {
 		timeout = min(timeout, time.Until(deadline)/2)
@@ -199,11 +243,21 @@ func (c *Client) syncSPANodes(ctx context.Context) error {
 	if snapshotErr != nil {
 		return snapshotErr
 	}
-	c.core.UpdateSession(snapshot.SID, c.session.TunnelKey())
+	if c.core != nil {
+		c.core.UpdateSession(snapshot.SID, c.session.TunnelKey())
+	}
 	if err != nil {
 		return err
 	}
 	groups, err := ref.SPANodeGroups(raw, c.host)
+	if errors.Is(err, auth.ErrSessionInvalid) {
+		return err
+	}
+	if c.core == nil {
+		// Web-only controllers may omit nodeGroupConf altogether.
+		c.spaPlan.setWebApps(raw, groups)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -213,6 +267,7 @@ func (c *Client) syncSPANodes(ctx context.Context) error {
 	if err := c.d.ConfigureSPANodes(groups); err != nil {
 		return err
 	}
+	c.spaPlan.setWebApps(raw, groups)
 	c.core.UpdateSPALines(groups)
 	return nil
 }
@@ -256,6 +311,9 @@ func (d *transport) spaDestinations(ctx context.Context, address string) ([]neti
 func (c *Client) periodicSPA(ctx context.Context) {
 	proxies := c.spaPlan.periodicProxies(c.core != nil)
 	addresses := slices.Concat([]string{c.d.spaGateway}, proxies, slices.Sorted(maps.Keys(c.d.nodeSnapshot())))
+	if c.core == nil && c.spaWeb != nil {
+		addresses = append(addresses, c.spaPlan.browserKnocks(c.d)...)
+	}
 	var mu sync.Mutex
 	seen := make(map[netip.AddrPort]bool)
 	var failed, skipped int

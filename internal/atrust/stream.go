@@ -82,5 +82,37 @@ func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
 	}
 }
 
+// Keep the existing tunnel and manual host rules authoritative. An SPA
+// proxy alone never grants access to a host, port or ordinary L3 resource.
+func (c *Client) streamDial() easyconnect.StreamDialFunc {
+	tunnel := newStreamDial(c.core)
+	web, d := c.spaWeb, c.d
+	if web == nil || !d.verifiedGateway() {
+		return tunnel
+	}
+	known := c.core.TCPResourceKnown()
+	return func(ctx context.Context, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (net.Conn, error) {
+		if !mapped && port > 0 && port <= 65535 {
+			if r, key, ok := web.match(host, uint16(port)); ok && !known(key.host, key.port) {
+				return web.dial(ctx, d, r, key)
+			}
+		}
+		return tunnel(ctx, host, port, mapped, lookup)
+	}
+}
+
 // TCPMatcher returns only resource metadata, without retaining the session.
-func (c *Client) TCPMatcher() func(string, uint16) bool { return c.core.TCPMatcher() }
+func (c *Client) TCPMatcher() func(string, uint16) bool {
+	tunnel, web := c.core.TCPMatcher(), c.spaWeb
+	if web == nil {
+		return tunnel
+	}
+	known := c.core.TCPResourceKnown()
+	return func(host string, port uint16) bool {
+		if tunnel(host, port) {
+			return true
+		}
+		_, key, ok := web.match(host, port)
+		return ok && !known(key.host, key.port)
+	}
+}

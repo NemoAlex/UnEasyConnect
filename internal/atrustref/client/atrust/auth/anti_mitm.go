@@ -112,8 +112,12 @@ func sangforMITMSignature(data antiMITMAttackData) (string, error) {
 }
 
 func sangforSignatureKey(data antiMITMAttackData) []byte {
-	first := sha256.Sum256([]byte(data.DevicePubKeyMod + data.DevicePubKeyExp + sangforSignatureSalt))
-	secondInput := strings.ToUpper(hex.EncodeToString(first[:])) + data.Challenge
+	return sangforDerivedSignatureKey(data.DevicePubKeyMod, data.DevicePubKeyExp, data.Challenge)
+}
+
+func sangforDerivedSignatureKey(mod, exp, context string) []byte {
+	first := sha256.Sum256([]byte(mod + exp + sangforSignatureSalt))
+	secondInput := strings.ToUpper(hex.EncodeToString(first[:])) + context
 	second := sha256.Sum256([]byte(secondInput))
 	key := make([]byte, sha256.Size)
 	for i := range key {

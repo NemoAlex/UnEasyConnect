@@ -56,7 +56,9 @@ func (k *keepaliveTimer) checkSPA(ctx context.Context, out io.Writer) error {
 		}
 	default:
 	}
-	k.spa.KnockSPA(ctx, tick)
+	if k.spa != nil {
+		k.spa.KnockSPA(ctx, tick)
+	}
 	return nil
 }
 

@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -300,12 +301,17 @@ func runConfigured(ctx context.Context, cfg *Config, configPath string, out io.W
 			if err != nil {
 				return fmt.Errorf("读取或保存 aTrust 设备 ID 失败: %w", err)
 			}
+			cfg.ATrustDeviceID = id
+		} else {
+			id, err = cfg.spaProbeDevice(configPath)
+			if err != nil {
+				return err
+			}
 		}
-		cfg.ATrustDeviceID = id
 		var ac *atrust.Client
 		ac, err = atrust.New(opts, cfg.ATrustDomain, id)
 		if err == nil && cfg.spaAddress != "" {
-			err = ac.EnableSPA(cfg.spaAddress, cfg.spaCode)
+			err = cfg.enableSPA(ac, configPath, id, *mode == "probe")
 		}
 		if err == nil {
 			ac.SetTunnelFingerprints(cfg.tunnelPins)
@@ -457,9 +463,15 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 		if *mode == "apps" {
 			return json.NewEncoder(out).Encode(apps)
 		}
-		if showWebApps(cfg, entries, out, true) == 0 {
+		if !slices.ContainsFunc(entries, func(e resourceinfo.Entry) bool {
+			return (e.Type == "WEB" || e.Type == "TP-WEB-7") && e.BrowserURL != ""
+		}) {
 			return errors.New("网关没有可用的 HTTPS 网页应用")
 		}
+		if err := ac.StartOnline(ctx); err != nil {
+			return err
+		}
+		showWebApps(cfg, entries, out, true)
 		fmt.Fprintln(out, "网页应用会话已连接，未启动 TUN 或 SOCKS5。浏览器可能需要单独登录。")
 		ready()
 		keepalive := newKeepaliveTimer(c)
@@ -604,6 +616,11 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	}
 	defer network.Close()
 	if *mode == "socks" || *mode == "unified_socks" {
+		if ac, ok := c.(*atrust.Client); ok {
+			if err := ac.StartOnline(ctx); err != nil {
+				return err
+			}
+		}
 		var result chan error
 		runCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -726,7 +743,7 @@ type vpnClient interface {
 func showWebApps(cfg *Config, entries []resourceinfo.Entry, out io.Writer, webOnly bool) int {
 	var links []resourceinfo.Entry
 	for _, e := range entries {
-		if e.Type == "WEB" && e.BrowserURL != "" {
+		if (e.Type == "WEB" || e.Type == "TP-WEB-7") && e.BrowserURL != "" {
 			links = append(links, e)
 		}
 	}

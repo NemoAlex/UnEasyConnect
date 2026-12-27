@@ -92,38 +92,3 @@ func spaPolicyEnvelopeStatus(raw json.RawMessage) string {
 	}
 	return "encrypted"
 }
-
-// A resource module can be returned even when it wasn't requested.
-// Its presence alone proves neither that the current code is temporary
-// nor that a replacement was issued. Never log the module or acknowledge it.
-func spaResourceSeedStatus(body []byte) string {
-	var r struct {
-		Code *int
-		Data struct {
-			SpaSeed *struct {
-				Code *int
-				Data map[string]json.RawMessage
-			}
-		}
-	}
-	if json.Unmarshal(body, &r) != nil || r.Code == nil {
-		return "invalid"
-	}
-	if *r.Code != 0 {
-		return "resource_error"
-	}
-	module := r.Data.SpaSeed
-	if module == nil {
-		return "absent"
-	}
-	if module.Code == nil {
-		return "invalid"
-	}
-	if *module.Code != 0 {
-		return "module_error"
-	}
-	if len(module.Data) == 0 {
-		return "empty"
-	}
-	return "present"
-}

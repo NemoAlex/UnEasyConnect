@@ -90,7 +90,7 @@ func TestSPAResourceSeedStatus(t *testing.T) {
 		`{"code":0,"data":{"spaSeed":{"data":{"seed":"opaque"}}}}`:          "invalid",
 		`{"code":0,"data":{"spaSeed":`:                                      "invalid",
 	} {
-		if got := spaResourceSeedStatus([]byte(body)); got != want {
+		if _, got := resourceSeed([]byte(body)); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	}
@@ -177,7 +177,7 @@ func TestSPAResourceDoesNotAcknowledgeOrLogSeed(t *testing.T) {
 	if err != nil || string(raw) != body || calls.Load() != 1 {
 		t.Fatalf("resource request failed or repeated: %v", err)
 	}
-	if strings.Contains(events.String(), "private-value") || !strings.Contains(events.String(), "resource_seed=present exchange=unsupported") {
+	if strings.Contains(events.String(), "private-value") || !strings.Contains(events.String(), "resource_seed=present exchange=ignored") {
 		t.Fatal("unsafe or missing resource diagnostic")
 	}
 }

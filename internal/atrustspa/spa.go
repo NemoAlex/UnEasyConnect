@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/emmansun/gmsm/sm3"
@@ -56,6 +57,9 @@ func parseSPASeed(raw string) spaSeedData {
 		if seedType, err := strconv.Atoi(parts[1]); err == nil {
 			return spaSeedData{Seed: parts[0], SeedType: uint8(seedType), SeedID: parts[2]}
 		}
+	}
+	if id := ActivationID(raw); id != "" {
+		return spaSeedData{Seed: raw, SeedType: spaSeedTypeActivation, SeedID: id}
 	}
 	return spaSeedData{Seed: raw, SeedType: spaSeedTypeDirect}
 }
@@ -336,6 +340,7 @@ func spaRandomDeviceID() string {
 }
 
 type spaDialer struct {
+	retired    atomic.Bool
 	seedRaw    string
 	deviceID   string
 	deviceName string
@@ -351,7 +356,7 @@ type knockRecord struct {
 	until time.Time
 }
 
-func New(target, seedRaw, deviceID string, base func(context.Context, string, string) (net.Conn, error)) (*spaDialer, error) {
+func New(target, seedRaw, deviceID string, base func(context.Context, string, string) (net.Conn, error)) (*Dialer, error) {
 	seedRaw, err := CodeForGateway(target, seedRaw)
 	if err != nil {
 		return nil, err
@@ -361,31 +366,46 @@ func New(target, seedRaw, deviceID string, base func(context.Context, string, st
 		deviceID = spaRandomDeviceID()
 	}
 	hostname, _ := os.Hostname()
-	return &spaDialer{
+	dialer := new(Dialer)
+	dialer.current.Store(&spaDialer{
 		seedRaw:    seedRaw,
 		deviceID:   deviceID,
 		deviceName: hostname,
 		base:       base,
 		knocks:     make(map[string]*knockRecord),
-	}, nil
+	})
+	return dialer, nil
 }
 
-func (d *spaDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+func (d *Dialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if d == nil || !strings.HasPrefix(network, "tcp") {
-		if d == nil {
-			return (&net.Dialer{}).DialContext(ctx, network, address)
-		}
-		return d.base(ctx, network, address)
+	if d == nil {
+		return (&net.Dialer{}).DialContext(ctx, network, address)
 	}
-	if err := d.knock(ctx, address, true); err != nil {
+	if !strings.HasPrefix(network, "tcp") {
+		return d.current.Load().base(ctx, network, address)
+	}
+	return d.current.Load().dial(ctx, network, address, address)
+}
+
+// DialResourceContext changes only the UDP port. Both sockets must address
+// the same IP, pinned by the caller before entering this layer.
+func (d *Dialer) DialResourceContext(ctx context.Context, target netip.AddrPort, knockPort uint16) (net.Conn, error) {
+	if !target.IsValid() || target.Port() == 0 || knockPort == 0 {
+		return nil, errors.New("SPA 资源端口无效")
+	}
+	return d.current.Load().dial(ctx, "tcp", target.String(), netip.AddrPortFrom(target.Addr(), knockPort).String())
+}
+
+func (d *spaDialer) dial(ctx context.Context, network, address, udp string) (net.Conn, error) {
+	if err := d.knock(ctx, udp, true); err != nil {
 		return nil, fmt.Errorf("SPA 接入失败: %w", err)
 	}
 	conn, err := d.base(ctx, network, address)
 	if err != nil && ctx.Err() == nil {
-		if e := d.sendKnock(ctx, address, true); e != nil {
+		if e := d.sendKnock(ctx, udp, true); e != nil {
 			return nil, fmt.Errorf("SPA 接入重试失败: %w", e)
 		}
 		conn, err = d.base(ctx, network, address)
@@ -400,8 +420,8 @@ func (d *spaDialer) DialContext(ctx context.Context, network, address string) (n
 
 // KnockContext sends a periodic UDP knock without opening a TCP connection.
 // Wait for the repeat so the caller can cancel and join one whole round.
-func (d *spaDialer) KnockContext(ctx context.Context, address string) error {
-	return d.knock(ctx, address, false)
+func (d *Dialer) KnockContext(ctx context.Context, address string) error {
+	return d.current.Load().knock(ctx, address, false)
 }
 
 // Serialize the first UDP write for one destination without blocking other
@@ -436,7 +456,9 @@ func (d *spaDialer) knock(ctx context.Context, address string, asyncRepeat bool)
 					continue
 				}
 			}
-			if now.Before(rec.until) {
+			// A pre-sleep throttle must not suppress the first knock on
+			// wake. Keep the monotonic bound too in case the clock moves back.
+			if now.Before(rec.until) && now.Round(0).Before(rec.until) {
 				d.mu.Unlock()
 				return nil
 			}
@@ -473,6 +495,9 @@ func (d *spaDialer) sendKnock(ctx context.Context, address string, asyncRepeat b
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-timer.C:
+		}
+		if d.retired.Load() {
+			return nil
 		}
 		secondCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		defer cancel()

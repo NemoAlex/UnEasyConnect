@@ -132,6 +132,8 @@ func TestSPATwoTunnelGroups(t *testing.T) {
 			fmt.Fprint(w, `{"code":0,"data":{"server":"aTrust"}}`)
 		case "/passport/v1/public/authConfig":
 			fmt.Fprint(w, `{"code":0,"data":{"isLogin":1,"csrfToken":"fresh"}}`)
+		case "/passport/v1/public/spaConfig":
+			fmt.Fprint(w, `{"code":0,"data":{"udpSpa":{"enable":0}}}`)
 		case "/controller/v1/user/clientResource":
 			if refresh.Load() {
 				body, err := io.ReadAll(r.Body)
@@ -189,6 +191,9 @@ func TestSPATwoTunnelGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tunnel.PacketConn.Close()
+	if err := c.StartOnline(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if items := tunnel.ResourceInfo; len(items) != 1 || items[0].Address != "198.51.100.5" || items[0].Port != "443" || items[0].Protocol != "TCP" {
 		t.Fatal("missing aTrust tunnel catalog", items)
 	}

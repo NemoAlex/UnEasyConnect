@@ -339,6 +339,12 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p sy
 		return &stopReconnectError{err}
 	}
 	defer func() { err = joinCleanup(err, closeHosts()) }()
+	if ac := runtime.keepalive.spa; ac != nil {
+		if err := ac.StartOnline(ctx); err != nil {
+			return err
+		}
+		runtime.keepalive.spaTicks = ac.SPATicks()
+	}
 	fmt.Fprintf(out, "VPN ready; system interface %s; %d routes; applications need no proxy\n", session.name, len(p.Routes))
 	if len(p.Guarded) != 0 {
 		diag.Printf(ctx, "tun.guarded targets=%d result=ok", len(p.Guarded))
@@ -367,6 +373,10 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p sy
 			return err
 		case err := <-t.SessionErrors():
 			return err
+		case <-runtime.keepalive.spaTicks:
+			if err := runtime.keepalive.checkSPA(ctx, out); err != nil {
+				return err
+			}
 		case <-runtime.keepalive.ticks:
 			if err := runtime.keepalive.check(ctx, out); err != nil {
 				return err

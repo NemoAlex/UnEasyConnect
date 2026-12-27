@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	ref "uneasyconnect/internal/atrustref/client/atrust"
 	"uneasyconnect/internal/resourceinfo"
 )
 
@@ -34,12 +35,18 @@ type appGroup struct {
 }
 
 func (c *Client) Applications() ([]Application, []resourceinfo.Entry, error) {
-	if c.login.SID == "" || c.session == nil {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.closed || c.login.SID == "" || c.session == nil {
 		return nil, nil, errors.New("not authenticated")
 	}
 	raw, err := c.session.ClientResource()
 	if err != nil {
 		return nil, nil, err
+	}
+	if c.spaWeb != nil && c.d.verifiedGateway() {
+		groups, _ := ref.SPANodeGroups(raw, c.host)
+		c.spaPlan.setWebApps(raw, groups)
 	}
 	return parseApplications(raw)
 }
@@ -47,7 +54,9 @@ func (c *Client) Applications() ([]Application, []resourceinfo.Entry, error) {
 // ResourceCatalog queries only the application list. Connected tunnels reuse
 // the initial clientResource response instead of repeating its login action.
 func (c *Client) ResourceCatalog(ctx context.Context) ([]resourceinfo.Entry, error) {
-	if c.login.SID == "" || c.session == nil {
+	c.sessionMu.Lock()
+	defer c.sessionMu.Unlock()
+	if c.closed || c.login.SID == "" || c.session == nil {
 		return nil, errors.New("not authenticated")
 	}
 	raw, err := c.session.RefreshAppList(ctx)
@@ -90,7 +99,7 @@ func parseApplications(raw []byte) ([]Application, []resourceinfo.Entry, error) 
 			}
 			first := len(entries)
 			switch app.Model {
-			case "WEB":
+			case "WEB", "TP-WEB-7":
 				webResource(&base, app.Address)
 			case "L3VPN":
 				for _, address := range item.AddressList {

@@ -33,6 +33,9 @@ func CodeForGateway(target, raw string) (string, error) {
 			return "", errInvalidSPACode
 		}
 	}
+	if len(code) == 10 && ActivationID(code) == "" {
+		return "", errInvalidSPACode
+	}
 	if _, err := spaGenerateTOTPAt(code, time.Now()); err != nil {
 		return "", errInvalidSPACode
 	}
