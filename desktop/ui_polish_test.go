@@ -222,3 +222,39 @@ func TestDialogWarningHiddenWhenValid(t *testing.T) {
 	w.WaitForGone("id:配置名称", time.Second)
 	w.Find("id:sidebar-panel >> text:office-2")
 }
+
+func TestSidebarMoreButtonVerticallyCentered(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process layout check")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "office.yaml"), []byte("vpn: {protocol: easyconnect, server: 'https://vpn.example.com', username: demo, password: demo}\nnetwork: {mode: unified_socks}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) },
+		nsgotest.Storage(map[string]string{}),
+		nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := app.Surface("title:UnEasyConnect")
+	w.Press("id:sidebar-panel >> text:office")
+	title := w.Find("id:sidebar-panel >> text:office").Bounds()
+	sub := w.Find("id:sidebar-panel >> text:EasyConnect · 统一 SOCKS5 网关 · 17890").Bounds()
+	more := w.Find("id:配置更多操作")
+	row := more.Parent
+	for row != nil && row.Bounds().Size.Height <= more.Bounds().Size.Height+4 {
+		row = row.Parent
+	}
+	if row == nil {
+		t.Fatal("could not locate outer sidebar item row")
+	}
+	rb := row.Bounds()
+	btn := more.Bounds()
+	rowCenter := rb.Origin.Y + rb.Size.Height/2
+	textCenter := (title.Origin.Y + sub.Origin.Y + sub.Size.Height) / 2
+	btnCenter := btn.Origin.Y + btn.Size.Height/2
+	if diff := rowCenter - btnCenter; diff < -0.5 || diff > 0.5 {
+		t.Fatalf("sidebar more button center = %v, row center = %v (row=%v, btn=%v)", btnCenter, rowCenter, rb, btn)
+	}
+	if diff := textCenter - btnCenter; diff < -1 || diff > 1 {
+		t.Fatalf("sidebar more button center = %v, two-line text center = %v (title=%v, sub=%v, btn=%v)", btnCenter, textCenter, title, sub, btn)
+	}
+}

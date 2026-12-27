@@ -1036,7 +1036,7 @@ func (c *controller) window(cx *core.Scope) core.Node {
 			}
 			return style
 		},
-		DefaultWidth:   236,
+		DefaultWidth:   252,
 		Fixed:          true,
 		SidebarActions: sidebarActions,
 		Sidebar:        c.sidebarContent(cx, summaries),

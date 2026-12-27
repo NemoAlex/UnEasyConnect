@@ -228,11 +228,9 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 							c.changes.Get()
 							return summaries()[p].listLabel(c.sessions[p])
 						})
-						// Reserve the menu button's height even when the item isn't selected.
 						title := core.View{
 							Style: core.Style{
-								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
-								MinHeight: core.Pt(24),
+								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6,
 							},
 							Children: []core.Node{
 								core.Text{
@@ -247,30 +245,10 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 									}
 									return nil
 								}),
-								core.Show{
-									When: selectedItem,
-									Then: func(*core.Scope) core.Node {
-										return ui.Tooltip{
-											Text: "配置操作",
-											Trigger: ui.Button{
-												Label: "配置更多操作", TestID: "配置更多操作",
-												Icon: lucide.Ellipsis, IconSize: 15, Side: 24,
-												Variant: ui.ButtonGhost, Ref: moreRef,
-												OnPress: func() {
-													moreRef.Measure(func(_, page core.Bounds, ok bool) {
-														if ok {
-															c.profileMenu(cx, p, page.Origin)
-														}
-													})
-												},
-											},
-										}
-									},
-								},
 							},
 						}
 						details := core.View{
-							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
+							Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 2},
 							Children: []core.Node{
 								title,
 								ui.Tooltip{
@@ -285,11 +263,31 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 								},
 							},
 						}
+						more := core.Show{
+							When: selectedItem,
+							Then: func(*core.Scope) core.Node {
+								return ui.Tooltip{
+									Text: "配置操作",
+									Trigger: ui.Button{
+										Label: "配置更多操作", TestID: "配置更多操作",
+										Icon: lucide.Ellipsis, IconSize: 15, Side: 24,
+										Variant: ui.ButtonGhost, Ref: moreRef,
+										OnPress: func() {
+											moreRef.Measure(func(_, page core.Bounds, ok bool) {
+												if ok {
+													c.profileMenu(cx, p, page.Origin)
+												}
+											})
+										},
+									},
+								}
+							},
+						}
 						return core.View{
 							Style: core.Style{
 								FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0),
 								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
-								Padding: core.Symmetric(4, 0),
+								Padding: core.Symmetric(6, 0),
 							},
 							Children: []core.Node{
 								core.View{
@@ -297,6 +295,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 									Children: []core.Node{statusDot(itemScope, stateOf)},
 								},
 								details,
+								more,
 							},
 						}
 					})
