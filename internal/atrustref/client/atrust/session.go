@@ -1,7 +1,7 @@
 package atrust
 
 import (
-	"context"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -16,13 +16,37 @@ func (c *Client) sessionSID() (string, error) {
 	return c.SID, c.sessionErr
 }
 
-func (c *Client) setSessionSID(sid string, err error) {
+// UpdateSession publishes a single generation to both tunnel types.
+// A cookie-only update keeps the existing signing context.
+func (c *Client) UpdateSession(sid, key string) {
 	c.sessionMu.Lock()
-	c.SID, c.sessionErr = sid, err
+	defer c.sessionMu.Unlock()
+	c.SID, c.sessionErr = sid, nil
+	if key != "" {
+		c.SignKey = key
+	}
+}
+
+func (c *Client) tunnelSession() (string, []byte, error) {
+	c.sessionMu.RLock()
+	defer c.sessionMu.RUnlock()
+	if c.sessionErr != nil {
+		return "", nil, c.sessionErr
+	}
+	key, err := hex.DecodeString(c.SignKey)
+	if err != nil {
+		return "", nil, errors.New("invalid tunnel signing context")
+	}
+	return c.SID, key, nil
+}
+
+func (c *Client) InvalidateSession() {
+	c.sessionMu.Lock()
+	c.SID, c.SignKey, c.sessionErr = "", "", auth.ErrSessionInvalid
 	c.sessionMu.Unlock()
 }
 
-func (c *Client) startSessionRefresh(refresh func(context.Context) (auth.LoginResult, error), data auth.ClientAuthData, save func([]byte) error, interval time.Duration) {
+func (c *Client) startSessionRefresh(sess *auth.Session, data auth.ClientAuthData, save func([]byte) error, interval time.Duration) {
 	c.refreshDone = make(chan struct{})
 	go func() {
 		defer close(c.refreshDone)
@@ -34,12 +58,12 @@ func (c *Client) startSessionRefresh(refresh func(context.Context) (auth.LoginRe
 				return
 			case <-timer.C:
 			}
-			snapshot, err := refresh(c.lifecycleCtx)
+			snapshot, err := sess.Refresh(c.lifecycleCtx)
 			if c.lifecycleCtx.Err() != nil {
 				return
 			}
 			if errors.Is(err, auth.ErrSessionInvalid) {
-				c.setSessionSID("", err)
+				c.InvalidateSession()
 				return
 			}
 			if err != nil {
@@ -48,7 +72,7 @@ func (c *Client) startSessionRefresh(refresh func(context.Context) (auth.LoginRe
 				continue
 			}
 			oldSID, _ := c.sessionSID()
-			c.setSessionSID(snapshot.SID, nil)
+			c.UpdateSession(snapshot.SID, sess.TunnelKey())
 			log.Printf("aTrust session refreshed (SID changed: %t)", oldSID != snapshot.SID)
 			data.Cookies = snapshot.Cookies
 			if save != nil {

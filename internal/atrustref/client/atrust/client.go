@@ -359,7 +359,7 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	if err != nil {
 		return nil, err
 	}
-	c.setSessionSID(snapshot.SID, nil)
+	c.UpdateSession(snapshot.SID, sess.TunnelKey())
 	clientAuthData.DeviceID = c.DeviceID
 	clientAuthData.Cookies = snapshot.Cookies
 	authData, err := json.Marshal(clientAuthData)
@@ -371,8 +371,6 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	if err != nil {
 		return nil, err
 	}
-
-	log.DebugPrintf("SID: %s, DeviceID: %s, ConnectionID: %s, SignKey: %s", c.SID, c.DeviceID, c.ConnectionID, c.SignKey)
 
 	// A backup can first be needed during the IP request. Both steps finish
 	// before monitors start, so a single retry can reuse the same login.
@@ -420,7 +418,7 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 		return nil, err
 	}
 	if options.SessionRefreshInterval > 0 {
-		c.startSessionRefresh(sess.Refresh, clientAuthData, options.SaveClientData, options.SessionRefreshInterval)
+		c.startSessionRefresh(sess, clientAuthData, options.SaveClientData, options.SessionRefreshInterval)
 	}
 
 	c.monitorRoutes(options.BestNodesRefreshInterval)
@@ -451,5 +449,3 @@ func randMACAddress() string {
 	mac[0] = mac[0]&0xfe | 0x02 // locally administered, unicast
 	return net.HardwareAddr(mac).String()
 }
-
-func (c *Client) UpdateSID(s string) { c.setSessionSID(s, nil) }

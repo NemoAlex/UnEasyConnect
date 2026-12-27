@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -142,11 +143,19 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	if responseCSRFToken == "" {
 		responseCSRFToken = re.Data.Security.CSRF
 	}
+	verified := false
 	if len(re.Data.AntiMITM.raw) != 0 {
 		if err := s.checkAntiMITMAuthConfig(ctx, resp, re.Data.AntiMITM, responseCSRFToken); err != nil {
+			// Never pair a new SID with a stale key after a failed rotation.
+			if s.tunnelKey != "" {
+				s.tunnelKey = ""
+				return 0, nil, fmt.Errorf("%w: aTrust signing context verification failed", ErrSessionInvalid)
+			}
 			// Official desktop and Android clients report this through their
 			// event/UI layer, but their authentication callers continue.
 			diag.Printf(s.ctx, "atrust.gateway_check result=%s action=continue", diag.Result(err))
+		} else {
+			verified = true
 		}
 	}
 	if err := ctx.Err(); err != nil {
@@ -165,6 +174,9 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	s.pubKeyExp = re.Data.PubKeyExp
 	s.antiReplayRand = re.Data.AntiReplayRand
 	s.signKey = sangforSignatureKey(re.Data.AntiMITM)
+	if verified {
+		s.tunnelKey = hex.EncodeToString(s.signKey)
+	}
 	// The anti-MITM ticket authorizes the endpoint strategy request.
 	if re.Data.AntiMITM.Ticket != "" {
 		s.envTicket = re.Data.AntiMITM.Ticket

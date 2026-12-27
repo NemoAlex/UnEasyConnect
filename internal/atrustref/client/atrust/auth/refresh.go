@@ -14,6 +14,7 @@ var ErrSessionInvalid = errors.New("aTrust session is invalid; reauthentication 
 // Restore initializes the control-plane session when tunnel credentials were
 // supplied directly. A supplied SID takes precedence over persisted cookies.
 func (s *Session) Restore(deviceID, sid string, cookies []Cookie) {
+	s.tunnelKey = ""
 	s.deviceID = deviceID
 	env, _ := json.Marshal(map[string]string{"deviceId": deviceID})
 	s.env = base64.StdEncoding.EncodeToString(env)
@@ -24,6 +25,10 @@ func (s *Session) Restore(deviceID, sid string, cookies []Cookie) {
 		s.client.Jar.SetCookies(&url.URL{Host: s.baseHost, Scheme: "https"}, []*http.Cookie{{Name: "sid", Value: sid, Path: "/"}})
 	}
 }
+
+// TunnelKey returns only verified, in-memory session material. A refresh
+// without a new challenge must not replace it with a key from empty data.
+func (s *Session) TunnelKey() string { return s.tunnelKey }
 
 // Snapshot must be taken after the last HTTP response, which may replace sid.
 func (s *Session) Snapshot() (LoginResult, error) {

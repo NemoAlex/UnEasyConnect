@@ -70,7 +70,7 @@ func NewL3Tunnel(aTrustClient *Client) (*L3Tunnel, error) {
 	}
 	t.connect = func(ctx context.Context, line nodeLine, conntrackMgr *conntrackMgr) (*l3TunnelConn, error) {
 		info := clientInfo{
-			sidProvider:  aTrustClient.sessionSID,
+			session:      aTrustClient.tunnelSession,
 			deviceID:     aTrustClient.DeviceID,
 			connectionID: aTrustClient.ConnectionID,
 			username:     aTrustClient.Username,
@@ -79,7 +79,7 @@ func NewL3Tunnel(aTrustClient *Client) (*L3Tunnel, error) {
 		if err != nil {
 			return nil, err
 		}
-		return newL3TunnelConn(ctx, conn, line, info, aTrustClient.SignKey, conntrackMgr)
+		return newL3TunnelConn(ctx, conn, line, info, conntrackMgr)
 	}
 
 	ipResources, err := aTrustClient.IPResources()

@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -60,18 +59,17 @@ var dataFramePool = sync.Pool{
 }
 
 type clientInfo struct {
-	sid          string
-	sidProvider  func() (string, error)
+	session      func() (string, []byte, error)
 	deviceID     string
 	connectionID string
 	username     string
 }
 
-func (info clientInfo) currentSID() (string, error) {
-	if info.sidProvider != nil {
-		return info.sidProvider()
+func (info clientInfo) currentSession() (string, []byte, error) {
+	if info.session != nil {
+		return info.session()
 	}
-	return info.sid, nil
+	return "", nil, errors.New("missing aTrust tunnel session")
 }
 
 type l3TunnelConn struct {
@@ -83,7 +81,6 @@ type l3TunnelConn struct {
 	closeOnce          sync.Once
 	closeCh            chan struct{}
 	conntrackMgr       *conntrackMgr
-	signKey            []byte
 	info               clientInfo
 	initialVIP         []net.IP
 	onVIP              func([]net.IP)
@@ -188,13 +185,7 @@ type frame struct {
 	payload []byte
 }
 
-func newL3TunnelConn(ctx context.Context, tlsConn atrustspa.Conn, line nodeLine, info clientInfo, signKeyHex string, conntrackMgr *conntrackMgr) (*l3TunnelConn, error) {
-	signKey, err := hex.DecodeString(signKeyHex)
-	if err != nil {
-		_ = tlsConn.Close()
-		return nil, fmt.Errorf("invalid sign key: %w", err)
-	}
-
+func newL3TunnelConn(ctx context.Context, tlsConn atrustspa.Conn, line nodeLine, info clientInfo, conntrackMgr *conntrackMgr) (*l3TunnelConn, error) {
 	c := &l3TunnelConn{
 		line:               line,
 		tlsConn:            tlsConn,
@@ -202,14 +193,13 @@ func newL3TunnelConn(ctx context.Context, tlsConn atrustspa.Conn, line nodeLine,
 		incoming:           make(chan []byte, 128),
 		closeCh:            make(chan struct{}),
 		conntrackMgr:       conntrackMgr,
-		signKey:            signKey,
 		info:               info,
 		heartbeatInterval:  defaultHeartbeatInterval,
 		heartbeatMissLimit: defaultHeartbeatMissLimit,
 		authWake:           make(chan struct{}, 1),
 	}
 	stop := context.AfterFunc(ctx, func() { _ = tlsConn.NetConn().Close() })
-	err = c.withContextDeadline(ctx, c.authTunnel)
+	err := c.withContextDeadline(ctx, c.authTunnel)
 	if !stop() {
 		err = ctx.Err()
 	}
@@ -539,7 +529,7 @@ func (c *l3TunnelConn) dispatchPendingAuth() bool {
 }
 
 func (c *l3TunnelConn) sendAuthRequest(ct *conntrack, meta packetMeta) error {
-	req, err := buildAuthRequest(c.info, c.signKey, meta, ct)
+	req, err := buildAuthRequest(c.info, meta, ct)
 	if err != nil {
 		return err
 	}
@@ -696,8 +686,8 @@ func (c *l3TunnelConn) writeRaw(label string, data []byte) error {
 	return err
 }
 
-func buildAuthRequest(info clientInfo, signKey []byte, meta packetMeta, ct *conntrack) ([]byte, error) {
-	sid, err := info.currentSID()
+func buildAuthRequest(info clientInfo, meta packetMeta, ct *conntrack) ([]byte, error) {
+	sid, signKey, err := info.currentSession()
 	if err != nil {
 		return nil, err
 	}
@@ -946,7 +936,7 @@ func logFrame(prefix string, data []byte) {
 }
 
 func (c *l3TunnelConn) authTunnel() error {
-	sid, err := c.info.currentSID()
+	sid, _, err := c.info.currentSession()
 	if err != nil {
 		return err
 	}

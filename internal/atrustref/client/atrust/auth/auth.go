@@ -110,6 +110,7 @@ type Session struct {
 	deviceID        string
 	macAddresses    []string
 	signKey         []byte
+	tunnelKey       string // Verified login context, never serialized.
 	username        string
 	qrLogin         bool
 	totpSecret      string
@@ -458,6 +459,7 @@ func (s *Session) completeSMS(step authStep) (authStep, error) {
 }
 
 func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, error) {
+	s.tunnelKey = ""
 	if len(opts.Cookies) > 0 {
 		for _, cookie := range opts.Cookies {
 			c := &http.Cookie{

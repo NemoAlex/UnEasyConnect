@@ -166,3 +166,34 @@ func TestLogoutAfterRefresh(t *testing.T) {
 		})
 	}
 }
+
+func TestTunnelKeyLifetime(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"code":0,"data":{"isLogin":1}}`)
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.Restore("test", "sid", nil)
+	s.tunnelKey = "test-only"
+	if _, err := s.Refresh(t.Context()); err != nil || s.TunnelKey() != "test-only" {
+		t.Fatal("cookie-only refresh lost context", err)
+	}
+	s.Restore("test", "new", nil)
+	if s.TunnelKey() != "" {
+		t.Fatal("context leaked across sessions")
+	}
+}
+
+func TestFailedTunnelKeyRotationInvalidatesSession(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "changed", Path: "/"})
+		fmt.Fprint(w, `{"code":0,"data":{"isLogin":1,"antiMITMAttackData":{"challenge":"incomplete"}}}`)
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.Restore("test", "sid", nil)
+	s.tunnelKey = "test-only"
+	if _, err := s.Refresh(t.Context()); !errors.Is(err, ErrSessionInvalid) || s.TunnelKey() != "" {
+		t.Fatal("accepted failed context rotation", err)
+	}
+}

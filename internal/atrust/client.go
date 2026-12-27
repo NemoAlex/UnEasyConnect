@@ -439,7 +439,13 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 			return resolver.LookupNetIP(ctx, "ip", host)
 		}
 	}
-	c.core = ref.NewClient(ref.ClientOptions{LookupNodeIPs: lookup, TLSConfig: c.d.config, UnderlayDialer: c.d, Session: ref.SessionOptions{SID: snapshot.SID, DeviceID: c.device, Username: c.login.Username}})
+	c.core = ref.NewClient(ref.ClientOptions{
+		LookupNodeIPs: lookup, TLSConfig: c.d.config, UnderlayDialer: c.d,
+		Session: ref.SessionOptions{
+			SID: snapshot.SID, SignKey: c.session.TunnelKey(),
+			DeviceID: c.device, Username: c.login.Username,
+		},
+	})
 	start := time.Now()
 	_, err = c.core.SetupContext(ctx, ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ClientData: data, ResourceData: resource,
 		GatewayPins:             c.opts.Fingerprints,
@@ -542,6 +548,9 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 	r, err := c.session.Refresh(ctx)
 	// An invalid SID during keepalive is recoverable. A denied login is not.
 	if errors.Is(err, auth.ErrSessionInvalid) {
+		if c.core != nil {
+			c.core.InvalidateSession()
+		}
 		c.spaPlan.stop()
 		return easyconnect.ErrSessionExpired
 	}
@@ -549,7 +558,7 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 		return err
 	}
 	if c.core != nil {
-		c.core.UpdateSID(r.SID)
+		c.core.UpdateSession(r.SID, c.session.TunnelKey())
 	}
 	if c.d.SPAEnabled() {
 		return c.refreshSPA(ctx)

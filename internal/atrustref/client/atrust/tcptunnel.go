@@ -523,7 +523,7 @@ func tcpTunnelRealDstHost(addr *net.TCPAddr, domain string, addrPretend bool) st
 }
 
 func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, error) {
-	sid, err := c.sessionSID()
+	sid, signKeyBytes, err := c.tunnelSession()
 	if err != nil {
 		return nil, err
 	}
@@ -572,10 +572,6 @@ func (c *Client) DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, erro
 	realDstHost := tcpTunnelRealDstHost(addr, domain, addrPretend)
 	destAddr, destIP := tcpTunnelAuthDestinations(realDstHost, addr.Port, domain, addrPretend)
 
-	signKeyBytes, err := hex.DecodeString(c.SignKey)
-	if err != nil {
-		return nil, fmt.Errorf("invalid sign key: %w", err)
-	}
 	authRequest := tcpTunnelAuthRequest{
 		SID:          sid,
 		AppID:        appID,

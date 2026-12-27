@@ -199,7 +199,7 @@ func (c *Client) syncSPANodes(ctx context.Context) error {
 	if snapshotErr != nil {
 		return snapshotErr
 	}
-	c.core.UpdateSID(snapshot.SID)
+	c.core.UpdateSession(snapshot.SID, c.session.TunnelKey())
 	if err != nil {
 		return err
 	}
