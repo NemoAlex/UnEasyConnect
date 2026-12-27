@@ -205,6 +205,39 @@ func TestATrustInteractiveLogin(t *testing.T) {
 			if prompts != want {
 				t.Fatal("unexpected prompt count", prompts)
 			}
+			if tc.name != "cancel" {
+				t.Run("desktopReconnect", func(t *testing.T) {
+					cfg.session.beginRetry()
+					verified.Store(false)
+					err := runConfigured(t.Context(), &cfg, path, io.Discard, true, func() {})
+					// A choice of secondary methods still requires a manual connection.
+					if tc.kind != "radius" || tc.name == "choose" {
+						if err == nil || retrySession(err) || prompts != want || verified.Load() {
+							t.Fatalf("expected reconnect to stop without prompting, prompts=%d err=%v", prompts, err)
+						}
+						return
+					}
+					if err != nil || prompts != want+1 || !verified.Load() || sent.Load() {
+						t.Fatalf("RADIUS reconnect: prompts=%d verified=%t sms=%t err=%v", prompts, verified.Load(), sent.Load(), err)
+					}
+				})
+			}
+			if tc.name == "radius" {
+				t.Run("cancelReconnect", func(t *testing.T) {
+					cfg.session.beginRetry()
+					verified.Store(false)
+					m.ChallengeUI = challengePromptFunc(func(ch easyconnect.Challenge) (string, error) {
+						if ch.Kind != "radius" {
+							t.Fatal("unexpected challenge", ch.Kind)
+						}
+						return "", context.Canceled
+					})
+					err := runConfigured(t.Context(), &cfg, path, io.Discard, true, func() {})
+					if !errors.Is(err, context.Canceled) || retrySession(err) || verified.Load() {
+						t.Fatal("canceling RADIUS should stop reconnect before submission", err)
+					}
+				})
+			}
 			if _, err := os.Stat(path + ".atrust-device-id"); !os.IsNotExist(err) {
 				t.Fatal("explicit ID should not create sidecar")
 			}
