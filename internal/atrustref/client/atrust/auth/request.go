@@ -247,6 +247,7 @@ func (s *Session) performAntiMITMRequestContext(ctx context.Context, data antiMI
 	req.Header.Set("x-csrf-token", csrfToken)
 	req.Header.Set("x-sdp-rid", s.rid)
 	req.Header.Set("x-sdp-traceid", s.randSdpId())
+	req.Header.Set("X-Request-Sig", sangforHMAC(sangforSignatureKey(data), append([]byte(req.URL.RequestURI()), payload...)))
 
 	resp, err := s.request(req)
 	if err != nil {
