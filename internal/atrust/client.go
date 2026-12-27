@@ -65,6 +65,7 @@ type Client struct {
 
 	captchaType     string
 	AllowWebCaptcha bool // Permit image challenges only during non-interactive login.
+	AllowRadius     bool // The gateway may have already sent the code during password login.
 	PasswordChange  *auth.PasswordChange
 	sessionMu       sync.Mutex
 	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
@@ -147,7 +148,8 @@ func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
 			default:
 				return authchallenge.UnsupportedHandler{}.HandleCodeChallenge(ch)
 			}
-			if c.opts.ChallengeHandler == nil || c.opts.NonInteractive {
+			canPrompt := !c.opts.NonInteractive || c.AllowRadius && ch.Kind == authchallenge.CodeRadius
+			if c.opts.ChallengeHandler == nil || !canPrompt {
 				return authchallenge.UnsupportedHandler{}.HandleCodeChallenge(ch)
 			}
 			if err := ctx.Err(); err != nil {
@@ -386,6 +388,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		OnAuthInfo:      c.collectDomains,
 		CaptchaType:     c.captchaType,
 		AllowWebCaptcha: c.AllowWebCaptcha && c.opts.ChallengeHandler != nil,
+		AllowRadius:     c.AllowRadius && c.opts.ChallengeHandler != nil,
 		PasswordChange:  c.PasswordChange, Certificate: c.opts.Certificate,
 		DeviceID:         c.device,
 		MACAddresses:     []string{net.HardwareAddr{2, b[0], b[1], b[2], b[3], b[4]}.String()},
