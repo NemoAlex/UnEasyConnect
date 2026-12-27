@@ -42,8 +42,8 @@ func casChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge,
 		}
 		return box("flex-1 bg-background p-5 gap-4 justify-center",
 			text("请在独立浏览器窗口中完成 "+label, "text-base font-semibold"),
-			text(entry.Host, "text-sm font-semibold"),
-			text("请核对登录站点。认证后窗口会自动关闭，客户端将继续连接。", "text-sm"),
+			hostPill(cx, entry.Host),
+			text("请核对登录站点。认证后窗口会自动关闭，客户端将继续连接。", "text-sm text-text-muted"),
 			box("flex-row justify-end gap-2", button("取消", false, nil, cancel), button("改用手动回调", false, nil, fallback)))
 	})
 }

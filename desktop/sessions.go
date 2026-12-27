@@ -174,7 +174,7 @@ func (c *controller) finished(path string, err error) {
 	c.log(path, "========== 连接结束 · "+reason+" ==========")
 	if err != nil {
 		if removing {
-			c.notice.Set("删除失败：" + err.Error())
+			c.setNotice(noticeError, "删除失败："+err.Error())
 			c.open()
 		} else if s.switching != nil && s.state != "正在断开" && !registration {
 			c.showDomainError(path, primaryError(err), s.switching)
@@ -267,11 +267,27 @@ func (c *controller) showLogs(path string) {
 	if path != "" {
 		title += " · " + c.name(path)
 	}
-	c.openWindow(desktop.WindowOptions{Key: "logs" + path, Title: title, Width: 680, Height: 420}, func(cx *core.Scope) core.Node {
+	c.openWindow(desktop.WindowOptions{
+		Key: "logs" + path, Title: title, Width: 680, Height: 420,
+		Constraints: desktop.WindowConstraints{MinWidth: 520, MinHeight: 300},
+	}, func(cx *core.Scope) core.Node {
+		colors := ui.ColorsOf(cx)
+		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, cx.CloseWindow)
 		scroll := &core.Ref{}
 		debugView := core.NewSignal(cx, false)
 		copied := core.NewSignal(cx, false)
+		copySeq := 0
 		report := core.NewMemo(cx, func() string { c.reportVersion.Get(); return reportText(c.reports[path]) })
+		hasContent := core.NewMemo(cx, func() bool {
+			if debugView.Get() {
+				return report.Get() != ""
+			}
+			log := c.logs.Get()
+			if path != "" {
+				log = c.history[path]
+			}
+			return log != ""
+		})
 		content := core.NewMemo(cx, func() string {
 			if debugView.Get() {
 				if v := report.Get(); v != "" {
@@ -294,20 +310,67 @@ func (c *controller) showLogs(path string) {
 			cx.RequestAnimationFrame(func(time.Time) { scroll.ScrollToEnd(false) })
 		})
 		tabs := ui.Tabs[bool]{Label: "日志类型", Value: debugView.Get, OnChange: debugView.Set, Options: []ui.Option[bool]{{Value: false, Label: "会话记录"}, {Value: true, Label: "DEBUG"}}}
-		copyReport := button("复制报障日志", true, func() bool { return report.Get() == "" }, func() {
-			cx.SetClipboard(report.Get())
-			copied.Set(true)
-			cx.AfterFunc(2*time.Second, func() { copied.Set(false) })
-		})
-		status := core.Text{Class: "flex-1 text-xs text-text-muted", ContentFunc: func() string {
-			if copied.Get() {
-				return "已复制 DEBUG 日志"
-			}
-			return "DEBUG 日志包含 IP、网段和端口"
-		}}
-		return box("flex-1 bg-background", box("flex-row items-center px-4 py-3 gap-3", tabs, status, copyReport), core.Scroll{
-			Ref: scroll, TestID: "session-logs", Class: "flex-1 bg-background p-5",
-			Children: []core.Node{core.Text{Class: "text-sm", ContentFunc: content.Get, Selectable: core.SelectableOn}},
+		copyReport := ui.Button{
+			Text: "复制报障日志", Variant: ui.ButtonPrimary,
+			Icon: func() *core.SVG {
+				if copied.Get() {
+					return lucide.Check()
+				}
+				return lucide.Copy()
+			},
+			IconSize: 14,
+			Disabled: func() bool { return report.Get() == "" },
+			OnPress: func() {
+				cx.SetClipboard(report.Get())
+				copySeq++
+				seq := copySeq
+				copied.Set(true)
+				cx.AfterFunc(2*time.Second, func() {
+					if seq == copySeq {
+						copied.Set(false)
+					}
+				})
+			},
+		}
+		status := core.Text{
+			Class: "flex-1 text-xs",
+			StyleFunc: func() core.Style {
+				if copied.Get() {
+					return core.Style{Color: colors.Up()}
+				}
+				return core.Style{Color: colors.Muted()}
+			},
+			ContentFunc: func() string {
+				if copied.Get() {
+					return "已复制 DEBUG 日志"
+				}
+				return "DEBUG 日志包含 IP、网段和端口"
+			},
+		}
+		toolbar := core.View{
+			Style: core.Style{
+				Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12,
+				Padding: core.Symmetric(10, 16), Borders: core.Edges{Bottom: 1}, FlexShrink: core.NoShrink,
+			},
+			StyleFunc: func() core.Style {
+				return core.Style{Background: colors.Surface(), BorderColor: colors.Line()}
+			},
+			Children: []core.Node{tabs, status, copyReport},
+		}
+		return box("flex-1 bg-background", toolbar, core.Scroll{
+			Ref: scroll, TestID: "session-logs",
+			Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(16)},
+			StyleFunc: ui.Filled(colors.Inset),
+			Children: []core.Node{core.Text{
+				ContentFunc: content.Get, Selectable: core.SelectableOn,
+				Style: core.Style{FontFamily: ui.Mono, FontSize: 12, LineHeight: 19},
+				StyleFunc: func() core.Style {
+					if !hasContent.Get() {
+						return core.Style{Color: colors.Muted()}
+					}
+					return core.Style{Color: colors.Code()}
+				},
+			}},
 		})
 	})
 }
@@ -351,7 +414,42 @@ func (c *controller) editorActions(cx *core.Scope) core.Node {
 	row := box("flex-row items-center gap-2")
 	if s != nil {
 		if addr := s.listen; addr != "" {
-			row.Children = append(row.Children, button(addr+" · 复制", false, nil, func() { cx.SetClipboard(addr) }))
+			colors := ui.ColorsOf(cx)
+			copied := core.NewSignal(cx, false)
+			copySeq := 0
+			row.Children = append(row.Children, ui.Button{
+				Variant: ui.ButtonSecondary,
+				Icon: func() *core.SVG {
+					if copied.Get() {
+						return lucide.Check()
+					}
+					return lucide.Copy()
+				},
+				IconSize: 13,
+				Tint: func() core.Color {
+					if copied.Get() {
+						return colors.Up()
+					}
+					return colors.Muted()
+				},
+				TextFunc: func() string {
+					if copied.Get() {
+						return addr + " · 已复制"
+					}
+					return addr + " · 复制"
+				},
+				OnPress: func() {
+					cx.SetClipboard(addr)
+					copySeq++
+					seq := copySeq
+					copied.Set(true)
+					cx.AfterFunc(1800*time.Millisecond, func() {
+						if seq == copySeq {
+							copied.Set(false)
+						}
+					})
+				},
+			})
 		}
 	}
 	row.Children = append(row.Children,

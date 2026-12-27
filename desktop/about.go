@@ -4,6 +4,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/desktop/locales"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 )
 
@@ -12,17 +13,18 @@ const aboutTitle = "关于 " + appName
 
 func (c *controller) showAbout() {
 	c.openWindow(desktop.WindowOptions{
-		Key: "about", Title: aboutTitle, Width: 360, Height: 272,
+		Key: "about", Title: aboutTitle, Width: 360, Height: 288,
 		Constraints: desktop.WindowConstraints{NoResize: true},
 	}, func(cx *core.Scope) core.Node {
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, cx.CloseWindow)
-		return box("flex-1 bg-background items-center justify-center gap-3",
+		return box("flex-1 bg-background items-center justify-center p-6 gap-3",
 			core.Image{Class: "size-20", Source: core.ImageSource{Data: appIcon}, ResizeMode: core.Contain},
 			box("items-center gap-1",
 				text(appName, "text-xl font-semibold"),
-				core.Text{Content: "版本 " + currentVersion(), Class: "text-sm text-text-muted", Selectable: core.SelectableOn}),
+				core.Text{Content: "版本 " + currentVersion(), Class: "text-sm text-text-muted", Selectable: core.SelectableOn},
+				text("开源跨平台 VPN 客户端", "text-xs text-text-muted")),
 			ui.Link{Text: "github.com/" + githubRepo, Href: repositoryURL, Style: core.Style{AlignSelf: core.AlignCenter}},
-			button("检查更新", false, nil, c.checkAndShowUpdate))
+			ui.Button{Text: "检查更新", Icon: lucide.RefreshCw, IconSize: 13.5, Variant: ui.ButtonOutline, OnPress: c.checkAndShowUpdate})
 	})
 }
 

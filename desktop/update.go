@@ -259,30 +259,32 @@ func (c *controller) updateIcon(cx *core.Scope) core.Node {
 func (c *controller) showUpdate() {
 	c.openWindow(desktop.WindowOptions{Key: "update", Title: "检查更新", Width: 400, Height: 180, Constraints: desktop.WindowConstraints{MinWidth: 380, MinHeight: 170}}, func(cx *core.Scope) core.Node {
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, cx.CloseWindow)
-		return core.Dynamic(func(*core.Scope) core.Node {
+		return core.Dynamic(func(cx *core.Scope) core.Node {
+			colors := ui.ColorsOf(cx)
 			s := c.updates.Get()
 			title, detail := "已是最新版", "当前版本 "+currentVersion()
-			icon := lucide.CircleCheck()
+			var leading core.Node = ui.Icon(lucide.CircleCheck, 20, colors.Up)
 			actions := box("flex-row gap-2 justify-end", button("关闭", false, nil, cx.CloseWindow))
 			switch {
 			case s.checking:
 				title = "正在检查更新…"
-				icon = lucide.RefreshCw()
+				leading = ui.Spinner{Size: 18, LineWidth: 2, Tint: colors.Accent}
 			case s.installed:
 				title, detail = "已安装 "+s.pkg.tag, "正在重新启动 UnEasyConnect…"
+				leading = ui.Icon(lucide.CircleCheck, 20, colors.Up)
 			case s.installing:
 				title, detail = s.message, "正在更新至 "+s.pkg.tag+"，安装完成后将自动重启应用。"
-				icon = lucide.Download()
+				leading = ui.Spinner{Size: 18, LineWidth: 2, Tint: colors.Accent}
 			case s.checkFailed:
 				title = "检查失败，请检查网络后重试"
-				icon = lucide.CircleAlert()
+				leading = ui.Icon(lucide.CircleAlert, 20, colors.Danger)
 				actions.Children = append(actions.Children, button("重试", true, nil, c.checkUpdate))
 			case s.message != "":
 				title, detail = s.message, "目标版本 "+s.pkg.tag
-				icon = lucide.CircleAlert()
+				leading = ui.Icon(lucide.CircleAlert, 20, colors.Danger)
 			case s.pkg.tag != "":
 				title = "发现新版本 " + s.pkg.tag
-				icon = lucide.CircleArrowDown()
+				leading = ui.Icon(lucide.CircleArrowDown, 20, colors.Accent)
 			}
 			if s.pkg.tag != "" && !s.checking && !s.checkFailed && !s.installing && !s.installed {
 				install := s.pkg.name != "" && releaseVersion != ""
@@ -295,7 +297,7 @@ func (c *controller) showUpdate() {
 				}
 			}
 			return box("flex-1 bg-background p-5 gap-3",
-				box("flex-row items-center gap-2", core.Icon{SVG: icon, Class: "size-5 text-accent"}, text(title, "text-lg font-semibold")),
+				box("flex-row items-center gap-2.5", leading, text(title, "text-lg font-semibold")),
 				text(detail, "flex-1 text-sm text-text-muted"), actions)
 		})
 	})

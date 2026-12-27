@@ -60,6 +60,7 @@ func windowsSidebarBrand(cx *core.Scope) core.Node {
 func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]profileSummary) []core.Node {
 	search := core.NewSignal(cx, "")
 	showSearch := core.NewSignal(cx, false)
+	searchRef := &core.Ref{}
 	colors := ui.ColorsOf(cx)
 	toggleSearch := func() {
 		next := !showSearch.GetUntracked()
@@ -68,6 +69,16 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 		}
 		showSearch.Set(next)
 	}
+	cx.OnKeyWith("mod+f", core.KeyOptions{When: core.KeyAlways}, func() {
+		if c.dialog.GetUntracked() != "" {
+			return
+		}
+		if !showSearch.GetUntracked() {
+			showSearch.Set(true)
+		} else {
+			searchRef.Focus()
+		}
+	})
 	sectionActions := box("flex-row items-center gap-0.5",
 		ui.Tooltip{Text: "搜索配置", Trigger: ui.Button{
 			Label: "切换搜索", TestID: "切换搜索", Icon: lucide.Search, IconSize: 14, Side: 24, Variant: ui.ButtonGhost,
@@ -130,13 +141,48 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 		core.Show{
 			When: showSearch.Get,
 			Then: func(cx *core.Scope) core.Node {
-				input := &core.Ref{}
-				cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways, FocusWithin: input}, toggleSearch)
+				focused := core.NewSignal(cx, false)
+				cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways, FocusWithin: searchRef}, toggleSearch)
 				return core.View{
 					Style: core.Style{Padding: core.Edges{Top: 4, Right: 10, Bottom: 6, Left: 10}, FlexShrink: core.NoShrink},
-					Children: []core.Node{ui.Input{
-						AutoFocus: true, Label: "搜索配置", TestID: "搜索配置", Placeholder: "筛选配置名称…",
-						Ref: input, Value: search.Get, OnChange: search.Set,
+					Children: []core.Node{core.View{
+						Style: core.Style{
+							Height: core.Pt(28), CornerRadius: ui.RadiusControl, BorderWidth: 1,
+							Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Edges{Left: 8, Right: 4}, Gap: 6,
+						},
+						StyleFunc: func() core.Style {
+							st := core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder()}
+							if focused.Get() {
+								st.BorderColor = colors.Accent()
+								st.Shadows = []core.BoxShadow{{Spread: 2, Color: ui.Alpha(colors.Accent(), 0.16)}}
+							}
+							return st
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.Search, 13, colors.Faint),
+							base.Input{
+								AutoFocus: true, Label: "搜索配置", TestID: "搜索配置", Placeholder: "筛选配置名称…",
+								NoAutoCorrect: true, Ref: searchRef, Value: search.Get, OnChange: search.Set,
+								OnFocus: func() { focused.Set(true) }, OnBlur: func() { focused.Set(false) },
+								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0), Height: core.Pt(26), FontSize: 12.5},
+								StyleFunc: func() core.Style {
+									return core.Style{
+										Color: colors.Text(), PlaceholderColor: colors.Faint(),
+										SelectionColor: cx.Palette().Selection, CaretColor: colors.Accent(),
+									}
+								},
+							},
+							core.Show{
+								When: func() bool { return search.Get() != "" },
+								Then: func(*core.Scope) core.Node {
+									return ui.Button{
+										Label: "清空搜索", TestID: "清空搜索", Icon: lucide.X, IconSize: 12, Side: 20,
+										Variant: ui.ButtonGhost, Tint: colors.Muted,
+										OnPress: func() { search.Set(""); searchRef.Focus() },
+									}
+								},
+							},
+						},
 					}},
 				}
 			},
@@ -264,6 +310,8 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 				}
 				if query != "" && len(profiles.Items) == 0 {
 					profiles.Note = ui.Text("没有匹配的配置", 12, ui.Regular, colors.Muted)
+				} else if len(c.paths) == 0 {
+					profiles.Note = ui.Text("暂无配置", 12, ui.Regular, colors.Faint)
 				}
 				return []ui.SidebarSection{profiles}
 			},
@@ -356,20 +404,7 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 			name = c.name(path) + " 副本"
 		}
 		warning := core.NewSignal(cx, "")
-		panel.Children = append(panel.Children, ui.Input{AutoFocus: true, Label: "配置名称", TestID: "配置名称", Placeholder: "配置名称", DefaultValue: name, OnChange: func(s string) { name = s }})
 		protocol, mode := core.NewSignal(cx, "easyconnect"), core.NewSignal(cx, "socks")
-		if kind == "新建配置" {
-			panel.Children = append(panel.Children, section(
-				choiceRow("VPN 类型", protocol.Get, func(p string) {
-					protocol.Set(p)
-					if p == "topsec" && mode.Get() == "unified_socks" {
-						mode.Set("socks")
-					}
-				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
-				core.Dynamic(func(*core.Scope) core.Node {
-					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(protocol.Get())...)
-				})))
-		}
 		submit := func() {
 			name = strings.TrimSpace(name)
 			except := ""
@@ -407,7 +442,25 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 			}
 			closeDialog()
 		}
-		panel.Children = append(panel.Children, core.Text{Class: "text-danger", ContentFunc: warning.Get})
+		panel.Children = append(panel.Children, ui.Input{
+			AutoFocus: true, Label: "配置名称", TestID: "配置名称", Placeholder: "配置名称", DefaultValue: name,
+			OnChange: func(s string) { name = s; warning.Set("") },
+			OnSubmit: func(s string) { name = s; submit() },
+		})
+		if kind == "新建配置" {
+			panel.Style.Width = core.Pt(488)
+			panel.Children = append(panel.Children, section(
+				choiceRow("VPN 类型", protocol.Get, func(p string) {
+					protocol.Set(p)
+					if p == "topsec" && mode.Get() == "unified_socks" {
+						mode.Set("socks")
+					}
+				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
+				core.Dynamic(func(*core.Scope) core.Node {
+					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(protocol.Get())...)
+				})))
+		}
+		panel.Children = append(panel.Children, dialogWarning(cx, warning))
 		panel.Footer = []core.Node{cancel, button("确定", true, nil, submit)}
 	}
 	return panel

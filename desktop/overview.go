@@ -158,9 +158,27 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 				}
 				if s.state == "已连接" {
 					if s.routeNotice != "" {
-						body.Children = append(body.Children, box("flex-row px-4 pb-2 gap-2",
-							ui.Icon(lucide.CircleAlert, 15, colors.Warn),
-							core.Text{Content: s.routeNotice, Class: "flex-1 text-xs", Selectable: core.SelectableOn, StyleFunc: ui.Colored(colors.Warn)}))
+						tints := ui.TintsOf(cx)
+						body.Children = append(body.Children, core.View{
+							Style: core.Style{
+								Direction: core.Row, AlignItems: core.AlignStart, Gap: 8,
+								Margin:  core.Edges{Left: 16, Right: 16, Bottom: 8},
+								Padding: core.Symmetric(6, 10), CornerRadius: 8, BorderWidth: 1,
+							},
+							StyleFunc: func() core.Style {
+								return core.Style{
+									Background:  tints.Warn(),
+									BorderColor: ui.Alpha(colors.Warn(), 0.24),
+								}
+							},
+							Children: []core.Node{
+								core.View{
+									Style:    core.Style{Padding: core.Edges{Top: 1}, FlexShrink: core.NoShrink},
+									Children: []core.Node{ui.Icon(lucide.CircleAlert, 14, colors.Warn)},
+								},
+								core.Text{Content: s.routeNotice, Class: "flex-1 text-xs", Style: core.Style{LineHeight: 17}, Selectable: core.SelectableOn, StyleFunc: ui.Colored(colors.Warn)},
+							},
+						})
 					}
 					if s.domains != nil && len(s.tunnel.DNS) > 0 {
 						wide := core.NewSignal(cx, true)
@@ -206,16 +224,39 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 			}
 			return list
 		})}},
-		core.Dynamic(func(*core.Scope) core.Node {
-			if msg := c.notice.Get(); msg != "" {
-				return text(msg, "px-6 py-2 text-xs text-text-muted")
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			if c.notice.Get() == "" {
+				return nil
 			}
-			return nil
+			return core.View{
+				Style: core.Style{
+					Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
+					Padding: core.Symmetric(6, 24), Borders: core.Edges{Top: 1}, FlexShrink: core.NoShrink,
+				},
+				StyleFunc: func() core.Style {
+					return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
+				},
+				Children: []core.Node{
+					c.noticeStatus(cx),
+					ui.Tooltip{Text: "关闭提示", Trigger: ui.Button{
+						Label: "关闭提示", TestID: "关闭提示", Icon: lucide.X, IconSize: 13, Side: 22,
+						Variant: ui.ButtonGhost, Tint: colors.Muted, OnPress: c.clearNotice,
+					}},
+				},
+			}
 		}))
 }
 
 func iconAction(label string, icon func() *core.SVG, click func()) core.Node {
 	return ui.Tooltip{Text: label, Trigger: ui.Button{Icon: icon, Label: label, Variant: ui.ButtonGhost, OnPress: click}}
+}
+
+func isTransitionalState(state string) bool {
+	switch state {
+	case "连接中", "重连中", "正在断开", "切换认证域中", "正在修改密码", "重新登录中":
+		return true
+	}
+	return false
 }
 
 func stateBadge(cx *core.Scope, state string) core.Node {
@@ -224,6 +265,15 @@ func stateBadge(cx *core.Scope, state string) core.Node {
 	if state == "已连接" {
 		fg, bg = colors.Up, tints.Up
 	}
+	var indicator core.Node
+	if isTransitionalState(state) {
+		indicator = ui.Spinner{Size: 10, LineWidth: 1.6, Tint: fg}
+	} else {
+		indicator = core.View{
+			Style:     core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
+			StyleFunc: ui.Filled(fg),
+		}
+	}
 	return core.View{
 		Style: core.Style{
 			Direction: core.Row, AlignItems: core.AlignCenter, AlignSelf: core.AlignCenter,
@@ -231,10 +281,7 @@ func stateBadge(cx *core.Scope, state string) core.Node {
 		},
 		StyleFunc: ui.Filled(bg),
 		Children: []core.Node{
-			core.View{
-				Style:     core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
-				StyleFunc: ui.Filled(fg),
-			},
+			indicator,
 			ui.Text(state, 11.5, ui.Medium, fg),
 		},
 	}
@@ -400,11 +447,18 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 
 func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profileSummary) core.View {
 	colors := ui.ColorsOf(cx)
+	unsaved := func() bool { c.notice.Get(); return path == c.path && (c.dirty || c.file.Path == "") }
 	titleRow := box("flex-row items-center gap-2 min-w-0",
 		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-sm font-medium", Style: core.Style{FlexShrink: core.Shrink(1)}})
 	if label := summary.listLabel(nil); label != "" {
 		titleRow.Children = append(titleRow.Children, listPill(cx, label))
 	}
+	titleRow.Children = append(titleRow.Children, core.Show{
+		When: unsaved,
+		Then: func(*core.Scope) core.Node {
+			return ui.Badge{Text: "未保存", Variant: ui.BadgeWarn, Style: core.Style{AlignSelf: core.AlignCenter}}
+		},
+	})
 	identity := box("flex-1 min-w-0 gap-0.5", titleRow)
 	if summary.gateway != "" {
 		identity.Children = append(identity.Children, core.Text{
@@ -423,16 +477,24 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 		Children: []core.Node{ui.Icon(lucide.Shield, 15, colors.Muted)},
 	}
 	const secondary = "opacity-60 hover:opacity-100 focus-within:opacity-100"
+	connectAction := core.Dynamic(func(*core.Scope) core.Node {
+		disabled := unsaved()
+		btn := ui.Button{
+			Text: "连接", Variant: ui.ButtonPrimary,
+			Style:    core.Style{MinWidth: core.Pt(primaryActionWidth)},
+			Disabled: func() bool { return disabled },
+			OnPress:  func() { c.connect(path) },
+		}
+		if disabled {
+			return ui.Tooltip{Text: "请先保存配置后再连接", Trigger: btn}
+		}
+		return btn
+	})
 	actions := box("flex-row items-center gap-2",
 		box(secondary, iconAction("配置", lucide.Settings, func() { c.editProfile(cx, path) })),
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
-		ui.Button{
-			Text: "连接", Variant: ui.ButtonPrimary,
-			Style:    core.Style{MinWidth: core.Pt(primaryActionWidth)},
-			Disabled: func() bool { c.notice.Get(); return path == c.path && (c.dirty || c.file.Path == "") },
-			OnPress:  func() { c.connect(path) },
-		})
+		connectAction)
 	return box("flex-row items-center px-4 py-2.5 gap-3", iconTile, identity, actions)
 }
 
@@ -448,25 +510,59 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 	var cells []core.Node
 	monoVal := core.Style{FontFamily: ui.Mono, FontSize: 12.5, FontWeight: ui.Regular}
 	if addr := s.listen; addr != "" {
+		tints := ui.TintsOf(cx)
+		copied := core.NewSignal(cx, false)
+		copySeq := 0
+		tint := func() core.Color {
+			if copied.Get() {
+				return colors.Up()
+			}
+			return colors.Accent()
+		}
 		copyBtn := ui.Tooltip{
-			Text: "复制代理地址",
+			TextFunc: func() string {
+				if copied.Get() {
+					return "已复制"
+				}
+				return "复制代理地址"
+			},
 			Trigger: base.Button{
-				Label:   addr + " · 复制",
-				OnPress: func(core.PressEvent) { cx.SetClipboard(addr) },
+				Label: addr + " · 复制",
+				OnPress: func(core.PressEvent) {
+					cx.SetClipboard(addr)
+					copySeq++
+					seq := copySeq
+					copied.Set(true)
+					cx.AfterFunc(1800*time.Millisecond, func() {
+						if seq == copySeq {
+							copied.Set(false)
+						}
+					})
+				},
 				Style: core.Style{
 					Direction: core.Row, AlignItems: core.AlignCenter, AlignSelf: core.AlignStart,
 					Gap: 5, Padding: core.Symmetric(1, 5), Margin: core.Edges{Left: -5},
 					CornerRadius: 5,
 				},
 				StyleFunc: func() core.Style {
-					return core.Style{
-						Hover:  &core.Style{Background: colors.Hover()},
-						Active: &core.Style{Background: colors.Pressed()},
+					st := core.Style{
+						Hover:        &core.Style{Background: colors.Hover()},
+						Active:       &core.Style{Background: colors.Pressed()},
+						FocusVisible: ui.FocusRing(cx, 1),
 					}
+					if copied.Get() {
+						st.Background = tints.Up()
+					}
+					return st
 				},
 				Children: []core.Node{
-					core.Text{Content: addr, MaxLines: 1, Style: monoVal, StyleFunc: ui.Colored(colors.Accent)},
-					ui.Icon(lucide.Copy, 12.5, colors.Accent),
+					core.Text{Content: addr, MaxLines: 1, Style: monoVal, StyleFunc: ui.Colored(tint)},
+					core.Dynamic(func(*core.Scope) core.Node {
+						if copied.Get() {
+							return ui.Icon(lucide.Check, 12.5, colors.Up)
+						}
+						return ui.Icon(lucide.Copy, 12.5, colors.Accent)
+					}),
 				},
 			},
 		}
@@ -586,20 +682,50 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 	const chipLimit = 30
 	colors := ui.ColorsOf(cx)
 	expanded := core.NewSignal(cx, s.expanded)
+	copied := core.NewSignal(cx, false)
+	copySeq := 0
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		var actions []core.Node
 		if len(routes) > 0 {
-			actions = append(actions, ui.Tooltip{Text: "复制路由", Trigger: ui.Button{
-				Label: "复制路由", Icon: lucide.Copy, IconSize: 13, Side: 20,
-				Variant: ui.ButtonGhost, Tint: colors.Muted,
-				OnPress: func() {
-					lines := make([]string, len(routes))
-					for i, r := range routes {
-						lines[i] = r.String()
+			actions = append(actions, ui.Tooltip{
+				TextFunc: func() string {
+					if copied.Get() {
+						return "已复制"
 					}
-					cx.SetClipboard(strings.Join(lines, "\n"))
+					return "复制路由"
 				},
-			}})
+				Trigger: ui.Button{
+					Label: "复制路由",
+					Icon: func() *core.SVG {
+						if copied.Get() {
+							return lucide.Check()
+						}
+						return lucide.Copy()
+					},
+					IconSize: 13, Side: 20, Variant: ui.ButtonGhost,
+					Tint: func() core.Color {
+						if copied.Get() {
+							return colors.Up()
+						}
+						return colors.Muted()
+					},
+					OnPress: func() {
+						lines := make([]string, len(routes))
+						for i, r := range routes {
+							lines[i] = r.String()
+						}
+						cx.SetClipboard(strings.Join(lines, "\n"))
+						copySeq++
+						seq := copySeq
+						copied.Set(true)
+						cx.AfterFunc(1800*time.Millisecond, func() {
+							if seq == copySeq {
+								copied.Set(false)
+							}
+						})
+					},
+				},
+			})
 		}
 		heading := sectionHeading(cx, lucide.Route(), "系统路由", len(routes), actions...)
 		open := expanded.Get()

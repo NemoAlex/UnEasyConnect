@@ -190,7 +190,7 @@ func (c *controller) hostList(form *ui.FormSection) {
 			for _, part := range parts {
 				name, ip, ok := strings.Cut(part, "=")
 				if !ok {
-					c.notice.Set("批量粘贴域名映射时，请使用 域名=IP 格式")
+					c.setNotice(noticeError, "批量粘贴域名映射时，请使用 域名=IP 格式")
 					return
 				}
 				entries = append(entries, hostRow{strings.TrimSpace(name), strings.TrimSpace(ip)})

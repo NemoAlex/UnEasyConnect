@@ -15,15 +15,84 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/browserlogin"
 	"uneasyconnect/internal/easyconnect"
 )
+
+func imageCard(cx *core.Scope, data []byte, sizeClass string, pad core.Edges) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		Style: core.Style{
+			AlignSelf: core.AlignCenter, Padding: pad,
+			CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden,
+		},
+		StyleFunc: func() core.Style {
+			return core.Style{Background: core.RGB(0xffffff), BorderColor: colors.Border()}
+		},
+		Children: []core.Node{core.Image{Class: sizeClass, Source: core.ImageSource{Data: data}, ResizeMode: core.Contain}},
+	}
+}
+
+func hostPill(cx *core.Scope, host string) core.Node {
+	colors := ui.ColorsOf(cx)
+	return core.View{
+		Style: core.Style{
+			AlignSelf: core.AlignStart, Padding: core.Symmetric(4, 10),
+			CornerRadius: 6, BorderWidth: 1,
+		},
+		StyleFunc: func() core.Style {
+			return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
+		},
+		Children: []core.Node{core.Text{Content: host, Class: "text-xs font-mono font-semibold", Selectable: core.SelectableOn}},
+	}
+}
+
+func copyLinkButton(cx *core.Scope, label, value string) core.Node {
+	colors := ui.ColorsOf(cx)
+	copied := core.NewSignal(cx, false)
+	copySeq := 0
+	return ui.Button{
+		Variant: ui.ButtonSecondary,
+		Icon: func() *core.SVG {
+			if copied.Get() {
+				return lucide.Check()
+			}
+			return lucide.Copy()
+		},
+		IconSize: 13.5,
+		Tint: func() core.Color {
+			if copied.Get() {
+				return colors.Up()
+			}
+			return colors.Muted()
+		},
+		TextFunc: func() string {
+			if copied.Get() {
+				return "已复制"
+			}
+			return label
+		},
+		OnPress: func() {
+			cx.SetClipboard(value)
+			copySeq++
+			seq := copySeq
+			copied.Set(true)
+			cx.AfterFunc(1800*time.Millisecond, func() {
+				if seq == copySeq {
+					copied.Set(false)
+				}
+			})
+		},
+	}
+}
 
 func promptInput(label string, input base.Input) core.Node {
 	input.Label, input.TestID = label, label
@@ -268,7 +337,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				if ch.Message != "" {
 					body.Children = append(body.Children, text(ch.Message, "text-sm"))
 				}
-				body.Children = append(body.Children, core.Image{Class: "h-20 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain})
+				body.Children = append(body.Children, imageCard(cx, ch.Image, "h-20 w-56", core.Symmetric(6, 12)))
 			}
 			if ch.Recipient != "" {
 				body.Children = append(body.Children, text("短信接收号码 "+ch.Recipient, "text-sm"))
@@ -285,7 +354,7 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				body.Children = append(body.Children, text("仅在本机解锁客户端证书，密码不会保存。", "text-sm"))
 			}
 			if probe || ch.Kind == "spa" {
-				body.Children = append(body.Children, text("接入 "+ch.Message+"，安全码仅本次使用。", "text-sm"))
+				body.Children = append(body.Children, text("接入 "+ch.Message+"，输入内容不写入配置。一次性激活码换发后，新凭据会在本机加密保存。", "text-sm"))
 			}
 			if ch.Kind == "qrcode" || ch.Kind == "topsec-sso" {
 				message := "请用手机扫码并确认登录，确认后将自动继续。"
@@ -313,20 +382,22 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 					login, _ := url.Parse(ch.LoginURL)
 					return box("flex-1 bg-background p-5 gap-4 justify-center",
 						text("请在浏览器中完成 TopSAP 单点登录", "text-base font-semibold"),
-						text(login.Host, "text-sm font-semibold"),
-						text("认证后将自动继续连接。请勿分享本次登录链接。", "text-sm"),
-						box("flex-row gap-2", button("前往浏览器登录", true, nil, func() { cx.OpenURL(ch.LoginURL, nil) }), button("复制登录链接", false, nil, func() { cx.SetClipboard(ch.LoginURL) })),
+						hostPill(cx, login.Host),
+						text("认证后将自动继续连接。请勿分享本次登录链接。", "text-sm text-text-muted"),
+						box("flex-row gap-2",
+							ui.Button{Text: "前往浏览器登录", Icon: lucide.ExternalLink, IconSize: 13.5, Variant: ui.ButtonPrimary, OnPress: func() { cx.OpenURL(ch.LoginURL, nil) }},
+							copyLinkButton(cx, "复制登录链接", ch.LoginURL)),
 						box("flex-row justify-end", button("取消", false, nil, cancel)))
 				}
 				return box("flex-1 bg-background p-5 gap-4 justify-center",
 					core.Text{Class: "text-sm", ContentFunc: hint.Get},
-					core.Image{Class: "h-64 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain},
-					text("请勿分享登录二维码。", "text-sm text-text-muted"),
+					imageCard(cx, ch.Image, "h-60 w-60", core.All(8)),
+					text("请勿分享登录二维码。", "text-xs text-text-muted text-center"),
 					box("flex-row justify-end", button("取消", false, nil, cancel)))
 			}
 			if ch.Kind == "test-device" {
 				field = "微信扫码后输入六位验证码"
-				body.Children = append(body.Children, core.Image{Class: "h-64 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain})
+				body.Children = append(body.Children, imageCard(cx, ch.Image, "h-60 w-60", core.All(8)))
 			}
 			if ch.Kind == "radius" && ch.Message != "" {
 				body.Children = append(body.Children, text(ch.Message, "text-sm"))
@@ -337,21 +408,29 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 			}
 			if ch.Kind == "bind-totp" {
 				field = "6 位动态口令"
-				body.Children = append(body.Children, text("请用身份验证器扫码添加账号，再输入动态口令。二维码含密钥，请勿分享。", "text-sm"), core.Image{Class: "h-64 w-full", Source: core.ImageSource{Data: ch.Image}, ResizeMode: core.Contain})
+				body.Children = append(body.Children, text("请用身份验证器扫码添加账号，再输入动态口令。二维码含密钥，请勿分享。", "text-sm"), imageCard(cx, ch.Image, "h-60 w-60", core.All(8)))
 			}
 			if ch.Kind == "one_key" || ch.Kind == "portal" {
 				field = "同意交接请输入“确认”"
 				login, _ := url.Parse(ch.LoginURL)
 				body.Children = append(body.Children, text("确认使用本机官方客户端在 "+login.Host+" 上的当前账号登录。请先核对官方客户端显示的账号。", "text-sm"))
 				if ch.Kind == "portal" {
-					body.Children = append(body.Children, button("打开网关门户，登录并启动官方客户端", true, nil, func() { cx.OpenURL(ch.LoginURL, nil) }))
+					body.Children = append(body.Children, ui.Button{
+						Text: "打开网关门户，登录并启动官方客户端", Icon: lucide.ExternalLink, IconSize: 13.5,
+						Variant: ui.ButtonPrimary, Style: core.Style{AlignSelf: core.AlignStart},
+						OnPress: func() { cx.OpenURL(ch.LoginURL, nil) },
+					})
 				}
 			} else if page != nil {
 				field = "完整回调地址"
 				body.Children = append(body.Children,
 					text("请用"+ch.Scan.Name+"扫码，在手机上确认后将自动继续登录。", "text-sm"),
-					button("打开扫码页面", true, nil, func() { cx.OpenURL(page.URL, nil) }),
-					text("若未自动继续，可粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享回调地址。", "text-sm"))
+					ui.Button{
+						Text: "打开扫码页面", Icon: lucide.ExternalLink, IconSize: 13.5,
+						Variant: ui.ButtonPrimary, Style: core.Style{AlignSelf: core.AlignStart},
+						OnPress: func() { cx.OpenURL(page.URL, nil) },
+					},
+					text("若未自动继续，可粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享回调地址。", "text-xs text-text-muted"))
 				watchScanPage(cx, page, func(result browserlogin.Result) {
 					if ctx.Err() != nil {
 						return
@@ -371,7 +450,12 @@ func (c *controller) promptChallenge(ctx context.Context, path string, ch easyco
 				if ch.Scan != nil {
 					hint = "核对登录站点后，在浏览器中用" + ch.Scan.Name + "登录，再粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享登录链接或回调地址。"
 				}
-				body.Children = append(body.Children, text(hint, "text-sm"), text(login.Host, "text-sm font-semibold"), box("flex-row gap-2", button("前往浏览器登录", true, nil, func() { cx.OpenURL(ch.LoginURL, nil) }), button("复制登录链接", false, nil, func() { cx.SetClipboard(ch.LoginURL) })))
+				body.Children = append(body.Children,
+					text(hint, "text-sm"),
+					hostPill(cx, login.Host),
+					box("flex-row gap-2",
+						ui.Button{Text: "前往浏览器登录", Icon: lucide.ExternalLink, IconSize: 13.5, Variant: ui.ButtonPrimary, OnPress: func() { cx.OpenURL(ch.LoginURL, nil) }},
+						copyLinkButton(cx, "复制登录链接", ch.LoginURL)))
 			}
 			entry := challengeInput(ch.Kind, input.Set, func(v string) { input.Set(v); submit() })
 			switch ch.Kind {
@@ -495,8 +579,15 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 		action = "确认解绑"
 		variant = ui.ButtonDanger
 	}
+	colors := ui.ColorsOf(cx)
 	selected := core.NewSignalFunc(cx, []int{}, slices.Equal[[]int])
-	footer := box("flex-row justify-end gap-2")
+	footer := core.View{
+		Style: core.Style{
+			Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifyEnd,
+			Gap: 8, Padding: core.Edges{Top: 12}, Borders: core.Edges{Top: 1}, FlexShrink: core.NoShrink,
+		},
+		StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Line()} },
+	}
 	var remember *core.Signal[bool]
 	if ch.Kind == "domain" && ch.RememberDomain != nil {
 		remember = core.NewSignal(cx, *ch.RememberDomain)
@@ -539,5 +630,5 @@ func selectionForm(cx *core.Scope, ch easyconnect.Challenge, cancel func(), subm
 		}
 	}}
 	footer.Children = append(footer.Children, button("取消", false, nil, cancel), confirm)
-	return box("flex-1 bg-background p-5 gap-4", text(title, "text-sm"), core.Scroll{Class: "flex-1", Children: []core.Node{rows}}, footer)
+	return box("flex-1 bg-background p-5 gap-4", text(title, "text-sm font-semibold"), core.Scroll{Class: "flex-1", Children: []core.Node{rows}}, footer)
 }

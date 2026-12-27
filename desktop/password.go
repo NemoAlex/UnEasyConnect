@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/client"
 )
 
@@ -87,12 +88,26 @@ func (c *controller) PromptPassword(ctx context.Context, path string, req client
 				}))
 			}
 			fields = append(fields, field("新密码", &next, true), field("确认新密码", &confirm, false))
-			return box("flex-1 gap-2 bg-background p-5",
-				text(title+" · "+req.Username, "font-semibold"),
-				core.Scroll{Class: "flex-1", Children: []core.Node{text(rules, "text-sm text-text-muted")}},
+			colors := ui.ColorsOf(cx)
+			rulesBox := core.View{
+				Style: core.Style{
+					FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0),
+					CornerRadius: 8, BorderWidth: 1, Overflow: core.Hidden,
+				},
+				StyleFunc: func() core.Style {
+					return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
+				},
+				Children: []core.Node{core.Scroll{
+					Class:    "flex-1 px-3 py-2",
+					Children: []core.Node{core.Text{Content: rules, Class: "text-xs text-text-muted", Style: core.Style{LineHeight: 18}}},
+				}},
+			}
+			return box("flex-1 gap-3 bg-background p-5",
+				text(title+" · "+req.Username, "text-base font-semibold"),
+				rulesBox,
 				box("gap-3", fields...),
-				core.Text{Class: "text-sm text-danger", ContentFunc: message.Get},
-				text(hint, "text-sm text-text-muted"),
+				dialogWarning(cx, message),
+				text(hint, "text-xs text-text-muted"),
 				box("flex-row justify-end gap-2", button("取消", false, nil, cancel), button("修改并保存", true, nil, submit)))
 		})
 	})
@@ -136,7 +151,7 @@ func (c *controller) PasswordSaved(path string, file client.ProfileFile, err err
 		c.log(path, "密码已修改并保存，正在重新登录")
 		if c.path == path && !c.dirty {
 			c.file = file
-			c.notice.Set("密码已修改并保存")
+			c.setNotice(noticeSuccess, "密码已修改并保存")
 			c.redraw()
 		}
 	})

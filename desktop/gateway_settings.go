@@ -27,16 +27,7 @@ func (c *controller) gatewaySettingsDialog(cx *core.Scope, panel ui.Dialog, canc
 	sort.Strings(entries)
 	rules := strings.Join(entries, "\n")
 	warning := core.NewSignal(cx, "")
-	panel.Description = "所有使用统一 SOCKS5 网关的配置共用此设置。先断开这些连接，再重新连接以应用更改。"
-	panel.Children = []core.Node{
-		text("回环监听地址", "text-sm"),
-		ui.Input{Label: "回环监听地址", TestID: "回环监听地址", DefaultValue: settings.Listen, Placeholder: client.DefaultGatewayListen, OnChange: func(s string) { settings.Listen = strings.TrimSpace(s) }},
-		text("冲突规则（可选，每行一条）", "text-sm"),
-		ui.Input{Label: "冲突规则", TestID: "冲突规则", Multiline: true, NoAutoCorrect: true, DefaultValue: rules, Placeholder: "git.example:443 = office", OnChange: func(s string) { rules = s }},
-		gatewayHint("格式为 域名或 IP:端口 = 连接标识。未填写的目标自动匹配。"),
-		core.Text{Class: "text-danger", ContentFunc: warning.Get},
-	}
-	panel.Footer = []core.Node{cancel, button("保存全局设置", true, nil, func() {
+	save := func() {
 		settings.Routes = map[string]string{}
 		for i, line := range strings.Split(rules, "\n") {
 			if strings.TrimSpace(line) == "" {
@@ -56,6 +47,27 @@ func (c *controller) gatewaySettingsDialog(cx *core.Scope, panel ui.Dialog, canc
 		}
 		c.dialog.Set("")
 		c.redraw()
-	})}
+	}
+	panel.Description = "所有使用统一 SOCKS5 网关的配置共用此设置。先断开这些连接，再重新连接以应用更改。"
+	panel.Children = []core.Node{
+		box("gap-1.5",
+			text("回环监听地址", "text-xs font-medium text-text-muted"),
+			ui.Input{
+				AutoFocus: true, Label: "回环监听地址", TestID: "回环监听地址", DefaultValue: settings.Listen,
+				Placeholder: client.DefaultGatewayListen, NoAutoCorrect: true,
+				OnChange: func(s string) { settings.Listen = strings.TrimSpace(s); warning.Set("") },
+				OnSubmit: func(s string) { settings.Listen = strings.TrimSpace(s); save() },
+			}),
+		box("gap-1.5",
+			text("冲突规则（可选，每行一条）", "text-xs font-medium text-text-muted"),
+			ui.Input{
+				Label: "冲突规则", TestID: "冲突规则", Multiline: true, NoAutoCorrect: true,
+				DefaultValue: rules, Placeholder: "git.example:443 = office",
+				OnChange: func(s string) { rules = s; warning.Set("") },
+			},
+			text("格式为 域名或 IP:端口 = 连接标识。未填写的目标自动匹配。", "text-xs text-text-muted")),
+		dialogWarning(cx, warning),
+	}
+	panel.Footer = []core.Node{cancel, button("保存全局设置", true, nil, save)}
 	return panel
 }

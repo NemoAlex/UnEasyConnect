@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -32,7 +33,7 @@ func (c *controller) changed() {
 	c.editorRevision++
 	c.dirty = true
 	c.draftSummary.Set(summarizeProfile(c.file))
-	c.notice.Set("有未保存的修改")
+	c.setNotice(noticeWarn, "有未保存的修改")
 }
 
 const fieldWidth core.Points = 340
@@ -40,13 +41,18 @@ const fieldWidth core.Points = 340
 func inputControl(cx *core.Scope, in base.Input, width core.Length, disabled func() bool, trailing core.Node) core.View {
 	colors := ui.ColorsOf(cx)
 	focused := core.NewSignal(cx, false)
+	secret := in.Masked
 	in.Disabled = disabled
 	in.NoAutoCorrect = true
 	in.OnFocus = func() { focused.Set(true) }
 	in.OnBlur = func() { focused.Set(false) }
+	pad := core.Symmetric(0, 10)
+	if secret {
+		pad = core.Edges{Left: 10, Right: 4}
+	}
 	in.Style = core.Style{
 		FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0),
-		Height: core.Pt(28), Padding: core.Symmetric(0, 10), FontSize: 13,
+		Height: core.Pt(28), Padding: pad, FontSize: 13,
 	}
 	in.StyleFunc = func() core.Style {
 		return core.Style{
@@ -54,7 +60,72 @@ func inputControl(cx *core.Scope, in base.Input, width core.Length, disabled fun
 			SelectionColor: cx.Palette().Selection, CaretColor: colors.Accent(),
 		}
 	}
-	children := []core.Node{in}
+	var children []core.Node
+	if secret {
+		revealed := core.NewSignal(cx, false)
+		draft := in.DefaultValue
+		onChange := in.OnChange
+		in.OnChange = func(s string) {
+			draft = s
+			if onChange != nil {
+				onChange(s)
+			}
+		}
+		children = append(children, core.Dynamic(func(*core.Scope) core.Node {
+			cur := in
+			cur.Masked = !revealed.Get()
+			if cur.Value == nil {
+				cur.DefaultValue = draft
+			}
+			return cur
+		}))
+		toggle := ui.Tooltip{
+			TextFunc: func() string {
+				if revealed.Get() {
+					return "隐藏内容"
+				}
+				return "显示内容"
+			},
+			Trigger: base.Button{
+				TestID: "切换" + in.Label + "可见",
+				LabelFunc: func() string {
+					if revealed.Get() {
+						return "隐藏" + in.Label
+					}
+					return "显示" + in.Label
+				},
+				Disabled: disabled,
+				OnPress: func(core.PressEvent) {
+					if disabled != nil && disabled() {
+						return
+					}
+					revealed.Set(!revealed.GetUntracked())
+				},
+				Style: core.Style{
+					Width: core.Pt(24), Height: core.Pt(24), Margin: core.Edges{Right: 3},
+					CornerRadius: 5, FlexShrink: core.NoShrink,
+					AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+					Disabled: &core.Style{Opacity: core.Alpha(0.4)},
+				},
+				StyleFunc: func() core.Style {
+					return core.Style{
+						Hover:        &core.Style{Background: colors.Hover()},
+						Active:       &core.Style{Background: colors.Pressed()},
+						FocusVisible: ui.FocusRing(cx, 1),
+					}
+				},
+				Children: []core.Node{core.Dynamic(func(*core.Scope) core.Node {
+					if revealed.Get() {
+						return ui.Icon(lucide.EyeOff, 13.5, colors.Muted)
+					}
+					return ui.Icon(lucide.Eye, 13.5, colors.Muted)
+				})},
+			},
+		}
+		children = append(children, toggle)
+	} else {
+		children = append(children, in)
+	}
 	if trailing != nil {
 		children = append(children,
 			core.View{
@@ -70,11 +141,14 @@ func inputControl(cx *core.Scope, in base.Input, width core.Length, disabled fun
 		},
 		StyleFunc: func() core.Style {
 			st := core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder()}
-			if focused.Get() {
-				st.BorderColor = colors.Accent()
-			}
-			if disabled != nil && disabled() {
+			isDisabled := disabled != nil && disabled()
+			if isDisabled {
 				st.Opacity = core.Alpha(0.55)
+			} else if focused.Get() {
+				st.BorderColor = colors.Accent()
+				st.Shadows = []core.BoxShadow{{Spread: 2, Color: ui.Alpha(colors.Accent(), 0.16)}}
+			} else {
+				st.Hover = &core.Style{BorderColor: ui.Mix(colors.FieldBorder(), colors.Text(), 0.25)}
 			}
 			return st
 		},
@@ -162,7 +236,10 @@ func inputAddonButton(cx *core.Scope, label, testID, tip string, disabled func()
 func disclosureRow(cx *core.Scope, title string, open *core.Signal[bool]) core.Node {
 	colors := ui.ColorsOf(cx)
 	chevron := core.View{
-		Style: core.Style{FlexShrink: core.NoShrink},
+		Style: core.Style{
+			FlexShrink: core.NoShrink,
+			Transition: core.Transition{Duration: 150 * time.Millisecond, Easing: core.EaseOut, Properties: core.TransitionTransform},
+		},
 		StyleFunc: func() core.Style {
 			if open.Get() {
 				return core.Style{Transform: core.Transform{Rotate: 90}}
@@ -213,7 +290,7 @@ func (c *controller) fileButton(cx *core.Scope, label, title, defaultDir string,
 				return
 			}
 			if err != nil {
-				c.notice.Set(err.Error())
+				c.setNotice(noticeError, err.Error())
 				return
 			}
 			if len(files) == 0 {
@@ -784,12 +861,15 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 					return core.Style{
 						Background: ui.Mix(colors.Surface(), colors.Accent(), 0.05), BorderColor: colors.Accent(),
 						OutlineWidth: 0.5, OutlineColor: colors.Accent(),
-						Shadows: []core.BoxShadow{{Offset: core.Point{Y: 2}, Blur: 8, Color: ui.Alpha(colors.Accent(), 0.14)}},
+						Shadows:      []core.BoxShadow{{Offset: core.Point{Y: 2}, Blur: 8, Color: ui.Alpha(colors.Accent(), 0.14)}},
+						FocusVisible: ui.FocusRing(cx, 2),
 					}
 				}
 				return core.Style{
 					Background: colors.Surface(), BorderColor: colors.Border(),
-					Hover: &core.Style{BorderColor: ui.Mix(colors.Border(), colors.Text(), 0.18)},
+					Hover:        &core.Style{Background: ui.Mix(colors.Surface(), colors.Text(), 0.02), BorderColor: ui.Mix(colors.Border(), colors.Text(), 0.22)},
+					Active:       &core.Style{Background: colors.Hover()},
+					FocusVisible: ui.FocusRing(cx, 2),
 				}
 			},
 			Children: []core.Node{
@@ -837,26 +917,92 @@ func (c *controller) editorPane(cx *core.Scope) core.Node {
 
 func (c *controller) lockedBanner(cx *core.Scope) core.Node {
 	colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
+	ready := func() bool {
+		c.changes.Get()
+		s := c.sessions[c.path]
+		return s != nil && s.state == "已连接"
+	}
+	tone := func() core.Color {
+		if ready() {
+			return colors.Up()
+		}
+		return colors.Warn()
+	}
 	return core.View{
 		Style: core.Style{
 			Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
 			Padding: core.Symmetric(7, 24), Borders: core.Edges{Bottom: 1}, FlexShrink: core.NoShrink,
 		},
 		StyleFunc: func() core.Style {
+			bg := tints.Warn()
+			if ready() {
+				bg = tints.Up()
+			}
 			return core.Style{
-				Background:  tints.Up(),
-				BorderColor: ui.Mix(colors.Background(), colors.Up(), 0.28),
+				Background:  bg,
+				BorderColor: ui.Mix(colors.Background(), tone(), 0.28),
 			}
 		},
 		Children: []core.Node{
-			ui.Icon(lucide.Lock, 14, colors.Up),
-			ui.Text("此配置正在运行中，编辑已锁定。如需修改参数，请先断开连接。", 12, ui.Medium, colors.Up),
+			ui.Icon(lucide.Lock, 14, tone),
+			ui.Text("此配置正在运行中，编辑已锁定。如需修改参数，请先断开连接。", 12, ui.Medium, tone),
 		},
 	}
 }
 
+func (c *controller) noticeStatus(cx *core.Scope) core.Node {
+	msg := c.notice.Get()
+	if msg == "" {
+		return nil
+	}
+	colors := ui.ColorsOf(cx)
+	var leading core.Node
+	fg := colors.Muted
+	switch c.noticeTone {
+	case noticeError:
+		leading = ui.Icon(lucide.CircleAlert, 14, colors.Danger)
+		fg = colors.Danger
+	case noticeSuccess:
+		leading = ui.Icon(lucide.CircleCheck, 14, colors.Up)
+		fg = colors.Up
+	case noticeWarn:
+		if c.dirty && !c.locked() && msg == "有未保存的修改" {
+			leading = core.View{
+				Style:     core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
+				StyleFunc: ui.Filled(colors.Warn),
+			}
+		} else {
+			leading = ui.Icon(lucide.CircleAlert, 14, colors.Warn)
+			fg = colors.Warn
+		}
+	}
+	row := core.View{
+		Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+	}
+	if leading != nil {
+		row.Children = append(row.Children, leading)
+	}
+	row.Children = append(row.Children, core.Text{
+		Content:   msg,
+		Class:     "flex-1 text-xs",
+		MaxLines:  2,
+		StyleFunc: ui.Colored(fg),
+	})
+	return row
+}
+
 func (c *controller) window(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
+	cx.OnKeyWith("mod+s", core.KeyOptions{When: core.KeyAlways}, func() {
+		if c.dialog.GetUntracked() == "" && !c.overview.GetUntracked() && c.path != "" && !c.locked() {
+			c.save()
+		}
+	})
+	cx.OnKeyWith("mod+n", core.KeyOptions{When: core.KeyAlways}, func() {
+		if c.dialog.GetUntracked() == "" {
+			c.leave(cx, func() { c.dialog.Set("新建配置") })
+		}
+	})
 	// Keep the scroll view mounted while the current profile and tab stay selected.
 	selected := core.NewMemo(cx, func() string { c.refresh.Get(); return c.path })
 	isOverview := func() bool { return c.overview.Get() || selected.Get() == "" }
@@ -938,19 +1084,8 @@ func (c *controller) window(cx *core.Scope) core.Node {
 						},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
-								Children: []core.Node{
-									core.Show{
-										When: func() bool { c.notice.Get(); return c.dirty && !c.locked() },
-										Then: func(*core.Scope) core.Node {
-											return core.View{
-												Style:     core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
-												StyleFunc: ui.Filled(colors.Warn),
-											}
-										},
-									},
-									core.Text{Class: "flex-1 text-xs text-text-muted", ContentFunc: c.notice.Get},
-								},
+								Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter},
+								Children: []core.Node{core.Dynamic(c.noticeStatus)},
 							},
 							ui.Button{Text: "检测网关", Variant: ui.ButtonOutline, Disabled: c.locked, OnPress: c.probeGateway},
 							ui.Button{Text: "还原", Variant: ui.ButtonOutline, Disabled: func() bool { c.notice.Get(); return !c.dirty || c.file.Path == "" }, OnPress: func() { c.load(c.path) }},
@@ -968,7 +1103,7 @@ func (c *controller) window(cx *core.Scope) core.Node {
 		}
 		f, err := core.FileFromURL(uris[0])
 		if err != nil {
-			c.notice.Set(err.Error())
+			c.setNotice(noticeError, err.Error())
 			return
 		}
 		c.leave(cx, func() { c.importFile(f.Path) })

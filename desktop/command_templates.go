@@ -50,12 +50,16 @@ func (c *controller) commandEditor(cx *core.Scope, key, initial string, change f
 	editor := box("gap-2",
 		ui.Input{TestID: "来源内容", Label: "来源内容", Value: value.Get, OnChange: set, Multiline: true, NoAutoCorrect: true, Placeholder: `["程序", "参数"]`})
 	if len(templates) > 0 {
-		row := box("flex-row items-center gap-2", text("命令模板", "text-xs text-text-muted"))
+		row := box("flex-row items-center gap-1.5", text("命令模板", "text-xs text-text-muted"))
 		for _, t := range templates {
-			row.Children = append(row.Children, button(t.name, false, nil, func() {
-				b, _ := json.Marshal(t.args)
-				set(string(b))
-			}))
+			tpl := t
+			row.Children = append(row.Children, ui.Button{
+				Text: tpl.name, Variant: ui.ButtonOutline, Size: ui.SizeSmall,
+				OnPress: func() {
+					b, _ := json.Marshal(tpl.args)
+					set(string(b))
+				},
+			})
 		}
 		editor.Children = append(editor.Children, row)
 	}

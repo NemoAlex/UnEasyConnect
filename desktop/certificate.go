@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/client"
 )
@@ -63,22 +64,47 @@ func (c *controller) ConfirmCertificates(ctx context.Context, path string, reque
 }
 
 func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel func(), confirm func([]int)) core.Node {
+	colors := ui.ColorsOf(cx)
 	multiple := len(request.Entries) > 1
-	header := box("gap-2", text("请核对证书指纹", "text-lg font-semibold"),
-		core.Text{Content: "配置网关  " + request.Server, Class: "text-sm", Selectable: core.SelectableOn},
-		text("请先通过可信渠道核对指纹。无法确认时请取消连接。", "text-sm text-text-muted"))
-	rows := box("gap-4")
+	anyChanged := false
+	for _, entry := range request.Entries {
+		if entry.Changed {
+			anyChanged = true
+			break
+		}
+	}
+	headerIcon := ui.Icon(lucide.ShieldCheck, 20, colors.Accent)
+	if anyChanged {
+		headerIcon = ui.Icon(lucide.ShieldAlert, 20, colors.Danger)
+	}
+	header := box("gap-2",
+		box("flex-row items-center gap-2", headerIcon, text("请核对证书指纹", "text-lg font-semibold")),
+		core.Text{Content: "配置网关  " + request.Server, Class: "text-sm font-mono", Selectable: core.SelectableOn},
+		text("请先通过可信渠道核对指纹。无法确认时请取消连接。", "text-xs text-text-muted"))
+	rows := box("gap-3")
 	var choices, bulk []*core.Signal[bool]
 	for i, entry := range request.Entries {
+		changed := entry.Changed
 		checked := core.NewSignal(cx, !multiple)
 		choices = append(choices, checked)
-		row := box("gap-2")
+		row := core.View{
+			Style: core.Style{
+				Padding: core.All(12), Gap: 6, CornerRadius: 10,
+				BorderCurve: core.BorderCurveContinuous, BorderWidth: 1,
+			},
+			StyleFunc: func() core.Style {
+				st := core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
+				if changed {
+					st.BorderColor = ui.Alpha(colors.Danger(), 0.35)
+				}
+				return st
+			},
+		}
 		label := "登录门户"
 		if entry.Address != "" {
 			label = "aTrust 隧道节点  " + entry.Address
 		}
 		if multiple {
-			row.Class += " border-t border-border pt-3"
 			row.Children = append(row.Children, ui.Checkbox{TestID: "certificate-" + strconv.Itoa(i+1), Text: label, Checked: checked.Get, OnChange: checked.Set})
 			if !entry.Changed {
 				bulk = append(bulk, checked)
@@ -91,9 +117,15 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 			if multiple {
 				warning = "证书指纹已变更，请单独核对并勾选"
 			}
-			row.Children = append(row.Children, text(warning, "text-sm font-semibold text-danger"))
+			row.Children = append(row.Children, box("flex-row items-center gap-1.5",
+				ui.Icon(lucide.CircleAlert, 14, colors.Danger),
+				text(warning, "text-xs font-semibold text-danger")))
 		}
-		row.Children = append(row.Children, core.Text{Content: entry.Message, Class: "text-sm", Selectable: core.SelectableOn})
+		row.Children = append(row.Children, core.Text{
+			Content: entry.Message, Selectable: core.SelectableOn,
+			Style:     core.Style{FontFamily: ui.Mono, FontSize: 12, LineHeight: 18},
+			StyleFunc: ui.Colored(colors.Code),
+		})
 		rows.Children = append(rows.Children, row)
 	}
 	count := func(group []*core.Signal[bool]) int {
@@ -123,9 +155,15 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 			}})
 	}
 	selected := core.NewMemo(cx, func() int { return count(choices) })
-	footer := box("flex-row items-center justify-end gap-2")
+	footer := core.View{
+		Style: core.Style{
+			Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifyEnd,
+			Gap: 8, Padding: core.Edges{Top: 12}, Borders: core.Edges{Top: 1}, FlexShrink: core.NoShrink,
+		},
+		StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Line()} },
+	}
 	if multiple {
-		footer.Children = append(footer.Children, core.Text{Class: "flex-1 text-sm text-text-muted", ContentFunc: func() string {
+		footer.Children = append(footer.Children, core.Text{Class: "flex-1 text-xs text-text-muted", ContentFunc: func() string {
 			return "已选 " + strconv.Itoa(selected.Get()) + " / " + strconv.Itoa(len(choices))
 		}})
 	}
@@ -150,7 +188,7 @@ func (c *controller) CertificateSaved(path string, file client.ProfileFile) {
 		if c.path == path && !c.dirty {
 			c.file = file
 			c.resetRules()
-			c.notice.Set("已更新证书白名单")
+			c.setNotice(noticeSuccess, "已更新证书白名单")
 			c.redraw()
 		}
 	})

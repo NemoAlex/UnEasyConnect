@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
+	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/client"
 )
 
@@ -17,7 +20,7 @@ func (c *controller) probeGateway() {
 	externalPin := c.external("connection.tls.fingerprint")
 	probe, err := c.file.PrepareGatewayProbe(path, c.manager.ConfirmSource, c)
 	if err != nil {
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return
 	}
 	var w *core.Window
@@ -63,26 +66,92 @@ func (c *controller) probeGateway() {
 			c.rulesDraft.pins = splitList(cert.Fingerprint)
 			c.pinChanged.Set(c.pinChanged.GetUntracked() + 1)
 			c.changed()
-			c.notice.Set("证书指纹已加入白名单，请保存配置")
+			c.setNotice(noticeWarn, "证书指纹已加入白名单，请保存配置")
 			c.redraw()
 			result.Set(loading)
 			run(cert.Retry)
 		}
 		run(probe)
+		colors := ui.ColorsOf(cx)
+		copied := core.NewSignal(cx, false)
+		copySeq := 0
 		return box("flex-1 bg-background p-5 gap-4",
 			core.Dynamic(func(*core.Scope) core.Node {
 				if cert := pending.Get(); cert != nil {
 					if cert.Entry.Changed {
-						return text("证书指纹已变更，请重新核对", "text-lg font-semibold text-danger")
+						return box("flex-row items-center gap-2",
+							ui.Icon(lucide.ShieldAlert, 20, colors.Danger),
+							text("证书指纹已变更，请重新核对", "text-lg font-semibold text-danger"))
 					}
-					return text("请核对网关证书指纹", "text-lg font-semibold")
+					return box("flex-row items-center gap-2",
+						ui.Icon(lucide.ShieldCheck, 20, colors.Accent),
+						text("请核对网关证书指纹", "text-lg font-semibold"))
 				}
-				return text("网关检测", "text-lg font-semibold")
+				var lead core.Node = ui.Icon(lucide.Activity, 19, colors.Accent)
+				if result.Get() == loading {
+					lead = ui.Spinner{Size: 17, LineWidth: 2, Tint: colors.Accent}
+				}
+				return box("flex-row items-center gap-2", lead, text("网关检测", "text-lg font-semibold"))
 			}),
-			core.Scroll{Class: "flex-1", Children: []core.Node{core.Text{TestID: "检测结果", ContentFunc: result.Get, Class: "text-sm", Selectable: core.SelectableOn}}},
+			core.View{
+				Style: core.Style{
+					FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0),
+					CornerRadius: 10, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden,
+				},
+				StyleFunc: func() core.Style {
+					return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
+				},
+				Children: []core.Node{core.Scroll{
+					Class: "flex-1 p-3.5",
+					Children: []core.Node{core.Text{
+						TestID: "检测结果", ContentFunc: result.Get, Selectable: core.SelectableOn,
+						Style: core.Style{FontFamily: ui.Mono, FontSize: 12.5, LineHeight: 19},
+						StyleFunc: func() core.Style {
+							if result.Get() == loading {
+								return core.Style{Color: colors.Muted()}
+							}
+							return core.Style{Color: colors.Code()}
+						},
+					}},
+				}},
+			},
 			core.Dynamic(func(*core.Scope) core.Node {
 				confirm := pending.Get() != nil
-				row := box("flex-row justify-end gap-2", button("日志", false, nil, func() { c.showLogs(path) }), button("关闭", !confirm, nil, closeWindow))
+				copyBtn := ui.Button{
+					Variant: ui.ButtonOutline,
+					Icon: func() *core.SVG {
+						if copied.Get() {
+							return lucide.Check()
+						}
+						return lucide.Copy()
+					},
+					IconSize: 13.5,
+					Tint: func() core.Color {
+						if copied.Get() {
+							return colors.Up()
+						}
+						return colors.Muted()
+					},
+					TextFunc: func() string {
+						if copied.Get() {
+							return "已复制"
+						}
+						return "复制结果"
+					},
+					Disabled: func() bool { return result.Get() == loading },
+					OnPress: func() {
+						cx.SetClipboard(result.GetUntracked())
+						copySeq++
+						seq := copySeq
+						copied.Set(true)
+						cx.AfterFunc(1800*time.Millisecond, func() {
+							if seq == copySeq {
+								copied.Set(false)
+							}
+						})
+					},
+				}
+				row := box("flex-row items-center gap-2", copyBtn, box("flex-1"), button("日志", false, nil, func() { c.showLogs(path) }), button("关闭", !confirm, nil, closeWindow))
 				if confirm {
 					row.Children = append(row.Children, button("加入白名单并重新检测", true, nil, accept))
 				}

@@ -17,12 +17,12 @@ func (c *controller) initProfiles(dir string) {
 	c.dir = dir
 	c.manager.GatewaySettingsPath = filepath.Join(dir, "settings", "socks.yaml")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return
 	}
 	for _, e := range entries {
@@ -97,10 +97,10 @@ func (c *controller) selectFile(path string, f client.ProfileFile) {
 		c.overview.Set(path == "")
 	}
 	c.dirty = f.Path == ""
-	c.notice.Set("")
+	c.clearNotice()
 	if c.requireVerification() {
 		c.dirty = true
-		c.notice.Set("当前登录方式必须验证网关身份，已开启验证，请保存配置")
+		c.setNotice(noticeWarn, "当前登录方式必须验证网关身份，已开启验证，请保存配置")
 	}
 	c.tab.Set("VPN 网关")
 	c.resetRules()
@@ -113,7 +113,7 @@ func (c *controller) selectFile(path string, f client.ProfileFile) {
 func (c *controller) load(path string) bool {
 	f, err := client.OpenProfile(path)
 	if err != nil {
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return false
 	}
 	c.selectFile(path, f)
@@ -136,7 +136,7 @@ func (c *controller) importFile(path string) {
 	}
 	f, err := client.OpenProfile(path)
 	if err != nil {
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return
 	}
 	name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -154,7 +154,7 @@ func (c *controller) importFile(path string) {
 	// The CLI's example files can be imported before credentials are filled in.
 	if len(f.Sources) > 0 || !f.VPN.Topsec.PasswordLogin() || f.VPN.ATrust.BrowserLogin() || (f.VPN.ATrust != nil && (f.VPN.ATrust.LoginMethod == "cert" || f.VPN.ATrust.LoginMethod == "qrcode")) || f.VPN.Username != "" && (f.VPN.Password != "" || (f.VPN.ATrust != nil && f.VPN.ATrust.LoginMethod == "sms")) {
 		if c.save() && len(f.Sources) > 0 {
-			c.notice.Set("此配置使用外部来源。检测或连接前请核对网关、文件和命令。")
+			c.setNotice(noticeWarn, "此配置使用外部来源。检测或连接前请核对网关、文件和命令。")
 		}
 	}
 }
@@ -165,11 +165,11 @@ func (c *controller) remove(path string) bool {
 	}
 	if path != c.path || c.file.Path != "" {
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-			c.notice.Set(err.Error())
+			c.setNotice(noticeError, err.Error())
 			return false
 		}
 	}
-	for _, suffix := range []string{".topsec-device-id", ".atrust-device-id"} {
+	for _, suffix := range []string{".topsec-device-id", ".atrust-device-id", client.SPAStoreSuffix} {
 		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
 			c.log(path, err.Error())
 		}
@@ -227,7 +227,7 @@ func (c *controller) leave(cx *core.Scope, next func()) {
 func (c *controller) pick(cx *core.Scope) {
 	cx.PickFiles(core.PickFilesOptions{Title: "导入 VPN 配置", Types: []string{".yaml", ".yml"}}, func(files []core.File, err error) {
 		if err != nil {
-			c.notice.Set(err.Error())
+			c.setNotice(noticeError, err.Error())
 		} else if len(files) > 0 {
 			c.leave(cx, func() { c.importFile(files[0].Path) })
 		}
@@ -259,7 +259,7 @@ func (c *controller) profileMenu(cx *core.Scope, path string, at core.Point) {
 		{Label: "在文件管理器中显示", Disabled: unsaved, OnSelect: func() {
 			desktop.RevealFile(cx, path, func(err error) {
 				if err != nil {
-					c.notice.Set(err.Error())
+					c.setNotice(noticeError, err.Error())
 				}
 			})
 		}},

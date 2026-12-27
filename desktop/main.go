@@ -59,6 +59,15 @@ func main() {
 	nsgo.Run(App, nsgo.HideDock(), nsgo.InstanceKey("io.github.nemoalex.uneasyconnect"))
 }
 
+type noticeTone uint8
+
+const (
+	noticeInfo noticeTone = iota
+	noticeSuccess
+	noticeWarn
+	noticeError
+)
+
 type controller struct {
 	theme                     *core.Theme
 	sourceKey                 string
@@ -87,6 +96,7 @@ type controller struct {
 	refresh                   *core.Signal[int]
 	overview                  *core.Signal[bool]
 	status, notice, logs, tab *core.Signal[string]
+	noticeTone                noticeTone
 	manager                   client.Manager
 	sessions                  map[string]*connection
 	history                   map[string]string
@@ -94,6 +104,16 @@ type controller struct {
 	reportVersion             *core.Signal[int]
 	changes                   *core.Signal[int]
 	quitting                  bool
+}
+
+func (c *controller) setNotice(tone noticeTone, msg string) {
+	c.noticeTone = tone
+	c.notice.Set(msg)
+}
+
+func (c *controller) clearNotice() {
+	c.noticeTone = noticeInfo
+	c.notice.Set("")
 }
 
 func App(app *core.Scope) {
@@ -224,7 +244,7 @@ func start(app *core.Scope, dir string) *controller {
 	var pool elevate.Pool
 	c.manager.AcquireTUN = pool.Acquire
 	c.manager.OnDomainSaveError = func(path, message string) {
-		app.Post(func() { c.notice.Set(c.name(path) + " · " + message) })
+		app.Post(func() { c.setNotice(noticeError, c.name(path)+" · "+message) })
 	}
 	c.manager.OnDomainSaved = func(apply func(*client.ProfileFile) bool) {
 		app.Post(func() {
@@ -232,7 +252,7 @@ func start(app *core.Scope, dir string) *controller {
 				return
 			}
 			c.editorRevision++
-			c.notice.Set("已记住认证域")
+			c.setNotice(noticeSuccess, "已记住认证域")
 			c.redraw()
 		})
 	}
@@ -441,7 +461,7 @@ func (c *controller) save() bool {
 			if errors.As(err, &ruleErr) {
 				c.showRules()
 			}
-			c.notice.Set(err.Error())
+			c.setNotice(noticeError, err.Error())
 			return false
 		}
 		c.dirty = false
@@ -451,7 +471,7 @@ func (c *controller) save() bool {
 		c.redraw()
 		c.app.Storage().SetItem("profilePath", c.path)
 	}
-	c.notice.Set("配置已保存")
+	c.setNotice(noticeSuccess, "配置已保存")
 	return true
 }
 
@@ -459,12 +479,12 @@ func (c *controller) prepareEditor() bool {
 	_, externalHID := c.file.Sources["vpn.easyconnect.hid.id"]
 	if ec := c.file.VPN.EasyConnect; ec != nil && ec.HID != nil && strings.TrimSpace(ec.HID.ID) == "" && !externalHID {
 		c.tab.Set("VPN 网关")
-		c.notice.Set("请填写硬件特征码或关闭手动指定")
+		c.setNotice(noticeError, "请填写硬件特征码或关闭手动指定")
 		return false
 	}
 	if err := c.applyRules(); err != nil {
 		c.showRules()
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return false
 	}
 	c.requireVerification()
@@ -476,7 +496,7 @@ func (c *controller) prepareEditor() bool {
 			d, err := time.ParseDuration(seconds + "s")
 			if err != nil || d <= 0 || strings.Trim(seconds, "0123456789.") != "" {
 				c.tab.Set("出站方式")
-				c.notice.Set("连接超时请填写大于 0 的秒数")
+				c.setNotice(noticeError, "连接超时请填写大于 0 的秒数")
 				return false
 			}
 			c.file.Connection.Timeout = seconds + "s"
@@ -488,7 +508,7 @@ func (c *controller) prepareEditor() bool {
 	raw, err := c.proxy.encode()
 	if err != nil {
 		c.tab.Set("出站方式")
-		c.notice.Set(err.Error())
+		c.setNotice(noticeError, err.Error())
 		return false
 	}
 	c.file.Connection.Transport = ""

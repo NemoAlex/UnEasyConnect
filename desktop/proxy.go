@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 	"uneasyconnect/internal/socks5"
@@ -115,6 +116,11 @@ func (c *controller) outbound(cx *core.Scope) ui.FormSection {
 		form.Children = append(form.Children, yamlRow("连接超时"))
 		return form
 	}
-	form.Children = append(form.Children, ui.FormRow{Title: "连接超时", Control: box("flex-row items-center gap-2", box("w-24", ui.Input{Label: "连接超时", TestID: "连接超时", DefaultValue: c.seconds, Placeholder: "默认 15", Disabled: c.locked, OnChange: func(v string) { c.seconds = v; c.changed() }}), text("秒", ""))})
+	form.Children = append(form.Children, ui.FormRow{Title: "连接超时", Control: box("flex-row items-center gap-2",
+		inputControl(cx, base.Input{
+			Label: "连接超时", TestID: "连接超时", DefaultValue: c.seconds, Placeholder: "默认 15",
+			OnChange: func(v string) { c.seconds = v; c.changed() },
+		}, core.Pt(96), c.locked, nil),
+		text("秒", "text-xs text-text-muted"))})
 	return form
 }
