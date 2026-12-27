@@ -51,19 +51,46 @@ func TestTrayAnimation(t *testing.T) {
 
 func TestWindowsTrayGlyphs(t *testing.T) {
 	idle, left, right, connected := trayImages(core.OSWindows)
+	lightRim := core.RGBA(0x000000, 0.08)
+	darkRim := core.RGBA(0xffffff, 0.22)
 	for _, size := range []int{16, 20, 24, 32} {
-		for _, ink := range []core.Color{core.RGB(0x202020), core.RGB(0xffffff)} {
+		for _, rim := range []core.Color{lightRim, darkRim} {
 			seen := map[string]bool{}
 			for _, frame := range []trayFrame{idle, left, right, connected} {
-				img, err := core.RasterizeSVG(frame.svg, size, size, ink)
+				img, err := core.RasterizeSVG(frame.svg, size, size, rim)
 				if err != nil {
 					t.Fatal(err)
 				}
 				if img.RGBAAt(0, 0).A != 0 || seen[string(img.Pix)] {
-					t.Fatalf("opaque background or indistinguishable frames at %d px", size)
+					t.Fatalf("opaque corner or indistinguishable frames at %d px", size)
 				}
 				seen[string(img.Pix)] = true
 			}
+		}
+		// Connected icon should render brand colors (non-grayscale) and adapt its outer rim to taskbar theme.
+		lightConn, err := core.RasterizeSVG(connected.svg, size, size, lightRim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		darkConn, err := core.RasterizeSVG(connected.svg, size, size, darkRim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Equal(lightConn.Pix, darkConn.Pix) {
+			t.Fatalf("light and dark taskbar rims produced identical pixels at %d px", size)
+		}
+		colored := false
+		for y := 0; y < size && !colored; y++ {
+			for x := 0; x < size; x++ {
+				p := lightConn.RGBAAt(x, y)
+				if p.A > 0 && (p.R != p.G || p.G != p.B) {
+					colored = true
+					break
+				}
+			}
+		}
+		if !colored {
+			t.Fatalf("connected tray icon at %d px has no color pixels", size)
 		}
 	}
 }

@@ -23,7 +23,7 @@ import (
 //go:embed assets/Icon.png
 var appIcon []byte
 
-//go:embed assets/Tray*.png assets/Tray*.svg
+//go:embed assets/Tray*.png assets/TrayColor*.svg
 var trayAssets embed.FS
 
 type trayFrame struct {
@@ -45,7 +45,7 @@ func trayImages(os core.OS) (idle, left, right, connected trayFrame) {
 		}
 		f := trayFrame{png: read("Color" + name + ".png")}
 		if os == core.OSWindows {
-			f.svg = core.MustParseSVG(read(name + ".svg"))
+			f.svg = core.MustParseSVG(read("Color" + name + ".svg"))
 		}
 		return f
 	}
@@ -355,18 +355,19 @@ func start(app *core.Scope, dir string) *controller {
 		},
 	}
 	// On Windows the tray surface tracks the taskbar theme independently
-	// of the app theme and rasterizes SVG at the shell's actual icon size.
+	// of the app theme and rasterizes the color brand SVG at the shell's
+	// actual icon size, using currentColor for an adaptive outer rim.
 	var glyph *core.Signal[*core.SVG]
 	if idle.svg != nil {
 		glyph = core.NewSignal(app, idle.svg)
 		trayOptions.Width = 22
 		trayOptions.View = func(cx *core.Scope) core.Node {
 			return core.Icon{SVGFunc: glyph.Get, StyleFunc: func() core.Style {
-				ink := core.RGB(0x202020)
+				rim := core.RGBA(0x000000, 0.08)
 				if cx.Dark() {
-					ink = core.RGB(0xffffff)
+					rim = core.RGBA(0xffffff, 0.22)
 				}
-				return core.Style{Width: core.Pct(100), Height: core.Pct(100), Color: ink}
+				return core.Style{Width: core.Pct(100), Height: core.Pct(100), Color: rim}
 			}}
 		}
 	}
