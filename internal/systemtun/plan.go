@@ -1,11 +1,11 @@
 package systemtun
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -134,7 +134,7 @@ func Normalize(p Plan) (Plan, error) {
 			return p, errors.New("invalid VPN bypass prefix")
 		}
 	}
-	var routes []netip.Prefix
+	routes := make([]netip.Prefix, 0, len(p.Routes))
 	for _, r := range p.Routes {
 		if !r.IsValid() || !r.Addr().Is4() {
 			return p, errors.New("TUN supports IPv4 routes only")
@@ -142,6 +142,9 @@ func Normalize(p Plan) (Plan, error) {
 		r = r.Masked()
 		pieces := []netip.Prefix{r}
 		for _, reserved := range reservedPrefixes {
+			if !r.Overlaps(reserved) {
+				continue
+			}
 			var next []netip.Prefix
 			for _, piece := range pieces {
 				next = append(next, subtractPrefix(piece, reserved)...)
@@ -152,6 +155,9 @@ func Normalize(p Plan) (Plan, error) {
 			continue
 		}
 		for _, ip := range p.Exclude {
+			if !r.Contains(ip.Unmap()) {
+				continue
+			}
 			var next []netip.Prefix
 			for _, piece := range pieces {
 				next = append(next, subtractIP(piece, ip)...)
@@ -159,6 +165,9 @@ func Normalize(p Plan) (Plan, error) {
 			pieces = next
 		}
 		for _, bypass := range p.Bypass {
+			if !r.Overlaps(bypass) {
+				continue
+			}
 			var next []netip.Prefix
 			for _, piece := range pieces {
 				next = append(next, subtractPrefix(piece, bypass.Masked())...)
@@ -170,25 +179,14 @@ func Normalize(p Plan) (Plan, error) {
 		}
 		routes = append(routes, pieces...)
 	}
-	sort.Slice(routes, func(i, j int) bool {
-		if routes[i].Bits() != routes[j].Bits() {
-			return routes[i].Bits() < routes[j].Bits()
+	p.Routes = disjointPrefixes(routes)
+	// Preserve installation and diagnostic order.
+	slices.SortFunc(p.Routes, func(a, b netip.Prefix) int {
+		if d := cmp.Compare(a.Bits(), b.Bits()); d != 0 {
+			return d
 		}
-		return routes[i].Addr().Less(routes[j].Addr())
+		return a.Addr().Compare(b.Addr())
 	})
-	p.Routes = nil
-	for _, r := range routes {
-		covered := false
-		for _, previous := range p.Routes {
-			if previous.Contains(r.Addr()) {
-				covered = true
-				break
-			}
-		}
-		if !covered {
-			p.Routes = append(p.Routes, r)
-		}
-	}
 	// A broader prefix (including a manual default route) may have absorbed
 	// an original host route. Pin only addresses already covered after all
 	// exclusions. A guard must never introduce a new destination.
