@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"uneasyconnect/internal/atrust"
@@ -135,7 +137,7 @@ func (s *session) finalizeTUNPlan(ctx context.Context, self netip.Addr, p system
 			conflict = systemtun.RouteEvent{Prefix: netip.PrefixFrom(self, 32), Action: "failed", Reason: "self", Guarded: true}
 		}
 		reportRoute(ctx, conflict)
-		diag.Printf(ctx, "protocol.policy result=failed reason=restricted_route")
+		diag.Printf(ctx, "easyconnect.policy result=failed reason=restricted_route")
 		return p, &stopReconnectError{guardedRouteError(p, conflict)}
 	}
 	return p, err
@@ -147,18 +149,26 @@ type tunRuntimeSession struct {
 	errors <-chan error
 }
 type tunRuntime struct {
-	owner     *session
-	peers     []peerBypass
-	skipped   map[netip.Addr]bool
-	notices   chan string
-	open      func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error)
-	hosts     func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error)
-	addRoute  func(string, netip.Addr) error
-	keepalive keepaliveTimer
+	owner       *session
+	peers       []peerBypass
+	skipped     map[netip.Addr]bool
+	notices     chan string
+	open        func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error)
+	hosts       func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error)
+	addRoute    func(string, netip.Addr) error
+	removeRoute func(string, netip.Addr) error
+	keepalive   keepaliveTimer
 }
 
-func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p systemtun.Plan) func(netip.Addr) error {
-	added := map[netip.Addr]bool{}
+type learnedRoute struct {
+	retry    time.Time
+	retained bool // Borrowed routes remain reserved until the link closes.
+}
+type learnedRoutes map[netip.Addr]learnedRoute
+
+var errRetryRouteRemoval = errors.New("waiting to retry route removal")
+
+func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p systemtun.Plan, added learnedRoutes) func(netip.Addr) error {
 	var lastNotice string
 	var lastSent time.Time
 	return func(ip netip.Addr) error {
@@ -190,12 +200,15 @@ func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p syste
 			diag.Printf(ctx, "tun.route.dynamic result=failed reason=excluded ip=%s", ip)
 			return fmt.Errorf("domain resolves to excluded VPN underlay")
 		}
-		if p.Contains(ip) || added[ip] {
+		if _, installed := added[ip]; p.Contains(ip) || installed {
 			return nil
+		}
+		if len(added) >= 4096 {
+			return errors.New("VPN dynamic route limit exceeded")
 		}
 		if err := r.addRoute(name, ip); err != nil {
 			diag.Printf(ctx, "tun.route.dynamic result=failed ip=%s%s", ip, systemtun.SetupDiagnostic(err))
-			// Learn holds the policy lock. Never wait here for the UI or logs.
+			// Never wait here for the UI or logs.
 			if r.notices != nil && time.Since(lastSent) >= 30*time.Second {
 				if message := dynamicRouteNotice(ip, err); message != lastNotice {
 					select {
@@ -207,8 +220,8 @@ func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p syste
 			}
 			return err
 		}
-		diag.Printf(ctx, "tun.route.dynamic result=ok ip=%s", ip)
-		added[ip] = true
+		added[ip] = learnedRoute{}
+		diag.Printf(ctx, "tun.route.dynamic result=ok source=dns ip=%s active=%d", ip, len(added))
 		return nil
 	}
 }
@@ -297,6 +310,9 @@ func runTUN(ctx context.Context, c vpnClient, t *protocol.Tunnel, p systemtun.Pl
 		addRoute: func(name string, ip netip.Addr) error {
 			return owner.addRoute(name, ip, func(_ string, dst netip.Addr) error { return link.AddRoute(dst) })
 		},
+		removeRoute: func(name string, ip netip.Addr) error {
+			return owner.changeRoute(name, ip, false, func(_ string, dst netip.Addr) error { return link.RemoveRoute(dst) })
+		},
 		keepalive: newKeepaliveTimer(c),
 	})
 }
@@ -319,9 +335,6 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 	}
 	t.DebugRouteRules(ctx, affected)
 	if err == nil {
-		if t.Policy != nil && !p.Manual {
-			defer t.Policy.SetRouteHandler(nil)
-		}
 		defer func() { err = joinCleanup(err, session.close()) }()
 		err = runtime.applySkips(&p, report)
 	}
@@ -331,7 +344,7 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 	}
 	if t.Policy != nil && !p.Manual {
 		runtime.notices = make(chan string, 1)
-		t.Policy.SetRouteHandler(runtime.domainRouteHandler(ctx, session.name, p))
+		defer runtime.trackRoutes(ctx, session.name, p, t.Policy)()
 	}
 	closeHosts, hostErrors, err := runtime.hosts(ctx, c, t, session.name, p, hosts)
 	diag.Printf(ctx, "tun.hosts count=%d result=%s", len(hosts), diag.Result(err))
@@ -363,4 +376,69 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 	return waitOnline(ctx, out, &runtime.keepalive, onlineEvents{
 		hosts: hostErrors, link: session.errors, session: t.SessionErrors(), notices: runtime.notices, initialNotice: initialNotice,
 	})
+}
+
+// Own the learned set per link, independent of the protocol's callback
+// scheduling. Never hold the manager or packet policy lock during OS work.
+// Stop the sweeper and detach callbacks before closing the link.
+func (r tunRuntime) trackRoutes(ctx context.Context, name string, p systemtun.Plan, policy protocol.RoutePolicy) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var updates sync.Mutex
+	added := make(learnedRoutes)
+	add := r.domainRouteHandler(ctx, name, p, added)
+	policy.SetRouteHandler(func(ip netip.Addr) error {
+		updates.Lock()
+		defer updates.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := add(ip)
+		var rollback *systemtun.RouteRollbackError
+		if errors.As(err, &rollback) {
+			cancel() // Reject even cached grants while the failed link is closing.
+		}
+		return err
+	})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case now := <-tick.C:
+				policy.ExpireRoutes(now, func(ip netip.Addr) error {
+					updates.Lock()
+					defer updates.Unlock()
+					route, ok := added[ip]
+					if !ok || route.retained || r.removeRoute == nil {
+						return nil
+					}
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					if now.Before(route.retry) {
+						return errRetryRouteRemoval
+					}
+					err := r.removeRoute(name, ip)
+					switch {
+					case errors.Is(err, systemtun.ErrRouteNotOwned):
+						// Drop the expired authorization but keep the reservation.
+						added[ip] = learnedRoute{retained: true}
+						diag.Printf(ctx, "tun.route.expire ip=%s result=retained active=%d", ip, len(added))
+						return nil
+					case err == nil:
+						delete(added, ip)
+					default:
+						added[ip] = learnedRoute{retry: time.Now().Add(30 * time.Second)}
+					}
+					diag.Printf(ctx, "tun.route.expire ip=%s result=%s active=%d", ip, diag.Result(err), len(added))
+					return err
+				})
+			}
+		}
+	}()
+	return func() { cancel(); <-done; policy.SetRouteHandler(nil) }
 }

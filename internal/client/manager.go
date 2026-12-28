@@ -49,7 +49,7 @@ type Manager struct {
 	// OnDomainSaved applies just the saved domain to a matching editor revision.
 	OnDomainSaved     func(apply func(*ProfileFile) bool)
 	OnDomainSaveError func(path, message string)
-	// OnTunnel receives the initial network and subsequent successful route additions.
+	// OnTunnel receives the initial network and subsequent successful route changes.
 	// It must enqueue the update without blocking or calling back into Manager.
 	OnTunnel func(path string, info TunnelInfo)
 	mu       sync.Mutex
@@ -68,6 +68,9 @@ type session struct {
 	label          string
 	name           string
 	endpoints      map[netip.Addr]bool
+	pending        map[netip.Addr]bool
+	dynamic        map[netip.Addr]bool
+	generation     uint64
 	plan           systemtun.Plan
 	ip             netip.Addr
 	listen         string
@@ -254,10 +257,14 @@ func (m *Manager) ConnectDomain(ctx context.Context, path string, out io.Writer,
 func (s *session) beginRetry() {
 	s.manager.mu.Lock()
 	defer s.manager.mu.Unlock()
+	s.generation++
 	s.retrying = true
 	s.domains = nil
 	s.tunReady = false
 	clear(s.endpoints)
+	// This attempt's link is closed. A failed rollback no longer needs
+	// to block reservations on the next attempt.
+	clear(s.pending)
 }
 
 func (s *session) protect(ip netip.Addr) error {
@@ -271,7 +278,7 @@ func (s *session) protect(ip netip.Addr) error {
 		if other == s && s.retrying {
 			continue
 		}
-		if other.ip == ip || contains(other.plan.Routes, ip) {
+		if other.pending[ip] || other.ip == ip || contains(other.plan.Routes, ip) {
 			return &stopReconnectError{&sessionConflict{fmt.Errorf("连接 VPN 需要的地址 %s 正由「%s」使用。请检查分流规则后重试。", ip, other.displayName())}}
 		}
 	}
@@ -332,6 +339,11 @@ func (s *session) reserveTUN(ip netip.Addr, p systemtun.Plan, automatic bool) (s
 	var peers []peerBypass
 	requested := p.Routes
 	for _, peer := range s.manager.sessions {
+		for addr := range peer.pending {
+			if addr == ip || contains(requested, addr) {
+				return p, nil, &sessionConflict{peerRouteError(addr, peer.displayName())}
+			}
+		}
 		for addr := range peer.endpoints {
 			if addr == ip || contains(requested, addr) {
 				if p.Report != nil {
@@ -356,6 +368,8 @@ func (s *session) reserveTUN(ip netip.Addr, p systemtun.Plan, automatic bool) (s
 	}
 	// systemtun.Open re-normalizes its copy. Keep our shared slices independent.
 	p.Report = nil
+	s.generation++
+	s.dynamic = nil
 	s.ip, s.plan = ip, p
 	s.plan.Routes = slices.Clone(p.Routes)
 	s.plan.Domains = slices.Clone(p.Domains)
@@ -372,28 +386,72 @@ func (s *session) reportTunnel(name string) {
 	}
 }
 
+// A pending addition excludes conflicting endpoints and plans while the
+// operating system (or the privileged helper) is working. Removal keeps
+// the committed reservation until the OS has acknowledged the deletion.
 func (s *session) addRoute(name string, ip netip.Addr, add func(string, netip.Addr) error) error {
+	return s.changeRoute(name, ip, true, add)
+}
+
+func (s *session) changeRoute(name string, ip netip.Addr, adding bool, apply func(string, netip.Addr) error) error {
 	if s == nil {
-		return add(name, ip)
+		return apply(name, ip)
 	}
-	s.manager.mu.Lock()
-	defer s.manager.mu.Unlock()
-	if s.manager.sessions[s.label] != s {
-		return errors.New("session closed")
+	m := s.manager
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.sessions[s.label] != s || s.retrying {
+		return errors.New("inactive TUN session")
 	}
-	if contains(s.plan.Routes, ip) {
-		return nil
+	if s.pending[ip] {
+		return errors.New("route update in progress")
 	}
-	for _, peer := range s.manager.sessions {
-		if peer.endpoints[ip] || peer.ip == ip || contains(peer.plan.Routes, ip) {
-			return &systemtun.SetupError{Stage: "route_add", Reason: "session_conflict", Source: "session", Prefix: netip.PrefixFrom(ip, 32),
-				Err: peerRouteError(ip, peer.displayName())}
+	if adding {
+		if contains(s.plan.Routes, ip) {
+			return nil
 		}
+		for _, peer := range m.sessions {
+			if peer.pending[ip] || peer.endpoints[ip] || peer.ip == ip || contains(peer.plan.Routes, ip) {
+				return &systemtun.SetupError{Stage: "route_add", Reason: "session_conflict", Source: "session", Prefix: netip.PrefixFrom(ip, 32), Err: peerRouteError(ip, peer.displayName())}
+			}
+		}
+	} else if !s.dynamic[ip] {
+		return errors.New("not a dynamic route")
 	}
-	if err := add(name, ip); err != nil {
+	generation := s.generation
+	if s.pending == nil {
+		s.pending = make(map[netip.Addr]bool)
+	}
+	s.pending[ip] = true
+	m.mu.Unlock()
+	err := apply(name, ip)
+	m.mu.Lock()
+	if m.sessions[s.label] != s || generation != s.generation {
+		return errors.New("TUN session changed")
+	}
+	var rollback *systemtun.RouteRollbackError
+	if adding && errors.As(err, &rollback) {
+		// The OS may still route to this link. Do not publish the IP as
+		// usable, or let a peer claim it before teardown.
 		return err
 	}
-	s.plan.Routes = append(s.plan.Routes, netip.PrefixFrom(ip, 32))
+	delete(s.pending, ip)
+	if err != nil {
+		return err
+	}
+	prefix := netip.PrefixFrom(ip, 32)
+	if adding {
+		if s.dynamic == nil {
+			s.dynamic = make(map[netip.Addr]bool)
+		}
+		s.dynamic[ip] = true
+		s.plan.Routes = append(s.plan.Routes, prefix)
+	} else {
+		delete(s.dynamic, ip)
+		if i := slices.Index(s.plan.Routes, prefix); i >= 0 {
+			s.plan.Routes = append(s.plan.Routes[:i:i], s.plan.Routes[i+1:]...)
+		}
+	}
 	s.reportTunnel(name)
 	return nil
 }

@@ -191,7 +191,7 @@ func TestTUNDynamicConflicts(t *testing.T) {
 	}
 	var debug strings.Builder
 	ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(line string) { debug.WriteString(line) }), "easyconnect")
-	learn := runtime.domainRouteHandler(ctx, "test", p)
+	learn := runtime.domainRouteHandler(ctx, "test", p, make(learnedRoutes))
 	if SessionConflictMessage(learn(ip("192.0.2.20"))) == "" || learn(ip("192.0.2.180")) == nil || attempts != 0 || len(notices) != 0 {
 		t.Fatal("surrendered route accepted or reinstalled")
 	}
