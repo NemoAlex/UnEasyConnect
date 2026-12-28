@@ -196,6 +196,7 @@ func TestSPAWebStreamAndPrivateProbe(t *testing.T) {
 		domain: "https://internal.test:" + strconv.Itoa(int(port)), model: "TP-WEB-7", dnsProxy: true, enableLan: true, lan: []string{"127.0.0.1:4441"},
 	}})
 	match := c.TCPMatcher()
+	scope := c.TCPConflictMatcher()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	accept := func() {
@@ -227,6 +228,10 @@ func TestSPAWebStreamAndPrivateProbe(t *testing.T) {
 	c.invalidateSession()
 	if match("internal.test", port) {
 		t.Fatal("grant retained after invalidation")
+	}
+	c.Close()
+	if !scope("internal.test", port) || scope("internal.test", port+1) {
+		t.Fatal("last advertised scope lost on close")
 	}
 }
 
@@ -322,12 +327,21 @@ func TestSPASignedWebDeliveryAndWithdrawal(t *testing.T) {
 	if probes.Load() != 2 {
 		t.Fatal("expected a private DNS probe on both heartbeats")
 	}
+	c.core = ref.NewClient(ref.ClientOptions{})
+	scope := c.TCPConflictMatcher()
+	c.core = nil // This web-only session does not have an IP tunnel.
+	if !scope("signed.test", port) {
+		t.Fatal("missing advertised scope")
+	}
 	policy.Store(makeSignedSPAConfigBody(t, portal.Certificate().Raw, []byte(`{"proxyAddresses":[],"tpResource":[]}`)))
 	if err := c.KeepAlive(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, ok := c.spaWeb.match("signed.test", port); ok {
 		t.Fatal("removed signed resource remained accessible")
+	}
+	if scope("signed.test", port) {
+		t.Fatal("withdrawn scope retained")
 	}
 	c.Close()
 	if _, _, err := c.Applications(); err == nil || c.spaPlan.webLoaded {

@@ -108,17 +108,19 @@ func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tu
 			return &stopReconnectError{err}
 		}
 		hub = cfg.session.hub
-		var match func(string, uint16) bool
+		var match, scope func(string, uint16) bool
 		if ac, ok := c.(*atrust.Client); ok {
-			match = ac.TCPMatcher()
+			match, scope = ac.TCPMatcher(), ac.TCPConflictMatcher()
 		} else if tunnel.Policy != nil {
 			match = tunnel.Policy.TCPMatcher()
+			scope = match
 		} else {
 			return &stopReconnectError{errors.New("统一入口缺少网关授权策略")}
 		}
 		hosts := cfg.Hosts
 		allowed := func(host string, port uint16) bool { return len(hosts[host]) == 0 && match(host, port) }
-		defer cfg.session.hub.publish(runCtx, cfg.unifiedOwner(), network, allowed)()
+		advertised := func(host string, port uint16) bool { return len(hosts[host]) == 0 && scope(host, port) }
+		defer cfg.session.hub.publishWithScope(runCtx, cfg.unifiedOwner(), network, allowed, advertised)()
 		fmt.Fprintln(out, "VPN ready; 统一 SOCKS5 网关:", cfg.Listen)
 	} else {
 		host, _, err := net.SplitHostPort(cfg.Listen)

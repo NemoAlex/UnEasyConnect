@@ -2,9 +2,51 @@ package client
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+
+	"uneasyconnect/internal/socks5"
 )
+
+func TestOfflineSPAConflict(t *testing.T) {
+	live := true
+	h := &unifiedHub{online: map[string]*unifiedPeer{}, snapshots: map[string]func(string, uint16) bool{}}
+	d1, d2 := new(mockGateway), new(mockGateway)
+	scope := func(host string, p uint16) bool { return host == "shared.example" && p == 443 }
+	matchA := func(host string, p uint16) bool { return live && scope(host, p) }
+	if !matchA("shared.example", 443) {
+		t.Fatal("fixture")
+	}
+	offA := h.publishWithScope(t.Context(), "A", d1, matchA, scope)
+	defer h.publish(t.Context(), "B", d2, func(host string, p uint16) bool { return host == "shared.example" && p == 443 })()
+	dial := func(state string) {
+		conn, err := h.DialContext(t.Context(), "tcp", "shared.example:443")
+		if conn != nil {
+			conn.Close()
+		}
+		t.Logf("%s: A snapshot=%t, B dial count=%d, err=%v", state, h.snapshots["A"]("shared.example", 443), d2.calls.Load(), err)
+		if !errors.Is(err, socks5.ErrDenied) {
+			t.Errorf("conflict should stay blocked: %s", state)
+		}
+	}
+	dial("online")
+	offA()
+	dial("unpublished")
+	live = false
+	dial("A closed")
+	if d2.calls.Load() != 0 {
+		t.Fatal("dialed a peer without an explicit route")
+	}
+	defer h.publish(t.Context(), "A", d1, func(string, uint16) bool { return false })()
+	conn, err := h.DialContext(t.Context(), "tcp", "shared.example:443")
+	if conn != nil {
+		conn.Close()
+	}
+	if err != nil || d2.calls.Load() != 1 {
+		t.Fatalf("scope not replaced on reconnect: %v", err)
+	}
+}
 
 func TestInactiveSource(t *testing.T) {
 	t.Setenv("UEC_REVIEW_MODE", "unified_socks")

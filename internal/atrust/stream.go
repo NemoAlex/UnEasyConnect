@@ -116,3 +116,26 @@ func (c *Client) TCPMatcher() func(string, uint16) bool {
 		return ok && !known(key.host, key.port)
 	}
 }
+
+// TCPConflictMatcher tracks explicit policy updates, including withdrawals.
+// It must never be used to authorize a dial. Session shutdown clears live
+// authorization but is not a policy withdrawal.
+func (c *Client) TCPConflictMatcher() func(string, uint16) bool {
+	tunnel := c.core.TCPMatcher()
+	if c.spaWeb == nil {
+		return tunnel
+	}
+	advertised, known := &c.spaWeb.advertised, c.core.TCPResourceKnown()
+	return func(host string, port uint16) bool {
+		if tunnel(host, port) {
+			return true
+		}
+		scope := advertised.Load()
+		if scope == nil {
+			return false
+		}
+		key := webEndpoint{webHost(host), port}
+		_, ok := (*scope)[key]
+		return ok && !known(key.host, port)
+	}
+}

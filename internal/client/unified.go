@@ -111,17 +111,23 @@ func (s *session) joinUnified(cfg *Config) error {
 }
 
 func (h *unifiedHub) publish(ctx context.Context, id string, d socks5.ContextDialer, allowed func(string, uint16) bool) func() {
+	return h.publishWithScope(ctx, id, d, allowed, allowed)
+}
+
+func (h *unifiedHub) publishWithScope(ctx context.Context, id string, d socks5.ContextDialer, allowed, scope func(string, uint16) bool) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	peer := &unifiedPeer{ctx: ctx, dial: d, allowed: allowed}
 	h.mu.Lock()
 	h.online[id] = peer
 	// Keep the last advertised scope during outages. It can block a conflict,
 	// but never grant access to an offline connection.
-	h.snapshots[id] = allowed
+	h.snapshots[id] = scope
 	h.mu.Unlock()
 	return func() {
 		h.mu.Lock()
-		delete(h.online, id)
+		if h.online[id] == peer {
+			delete(h.online, id)
+		}
 		h.mu.Unlock()
 		cancel()
 		peer.pending.Wait()

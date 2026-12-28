@@ -43,6 +43,8 @@ type spaWebRoutes struct {
 // retain the session, activation code or controller cookies in a matcher.
 type spaWebAccess struct {
 	current atomic.Pointer[spaWebRoutes]
+	// The hub retains only endpoint names and ports across disconnects.
+	advertised atomic.Pointer[map[webEndpoint]struct{}]
 }
 
 func (a *spaWebAccess) clear() {
@@ -335,6 +337,7 @@ func (c *Client) updateSPAWeb(ctx context.Context) {
 	r := c.spaPlan.webRoutes(c.d)
 	if r == nil {
 		c.spaWeb.clear()
+		c.spaWeb.advertised.Store(nil)
 		return
 	}
 	prior := c.spaWeb.current.Load()
@@ -342,6 +345,11 @@ func (c *Client) updateSPAWeb(ctx context.Context) {
 		r = prior
 	} else {
 		// Apply revocations before probing without taking other apps offline.
+		scope := make(map[webEndpoint]struct{}, len(r.apps))
+		for key := range r.apps {
+			scope[key] = struct{}{}
+		}
+		c.spaWeb.advertised.Store(&scope)
 		c.spaWeb.current.Store(r)
 	}
 	if dialer, ok := c.d.spa.(resourceDialer); ok {
