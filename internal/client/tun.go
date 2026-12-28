@@ -360,27 +360,7 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 		RouteNotice(ctx, initialNotice)
 	}
 	ready()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case message := <-runtime.notices:
-			fmt.Fprintln(out, message)
-			RouteNotice(ctx, strings.TrimSpace(initialNotice+"\n"+message))
-		case err := <-hostErrors:
-			return &stopReconnectError{err}
-		case err := <-session.errors:
-			return err
-		case err := <-t.SessionErrors():
-			return err
-		case <-runtime.keepalive.spaTicks:
-			if err := runtime.keepalive.checkSPA(ctx, out); err != nil {
-				return err
-			}
-		case <-runtime.keepalive.ticks:
-			if err := runtime.keepalive.check(ctx, out); err != nil {
-				return err
-			}
-		}
-	}
+	return waitOnline(ctx, out, &runtime.keepalive, onlineEvents{
+		hosts: hostErrors, link: session.errors, session: t.SessionErrors(), notices: runtime.notices, initialNotice: initialNotice,
+	})
 }

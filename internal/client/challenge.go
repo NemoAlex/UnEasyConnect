@@ -23,6 +23,10 @@ type ChallengeUI interface {
 	PromptChallenge(context.Context, string, protocol.Challenge) (string, error)
 }
 
+// challengeState is cleared immediately after login and on every exit
+// from an attempt, even when a protocol fails during setup.
+type challengeState struct{ captchaWeb *captchaServer }
+
 func (cfg *Config) challenge(ctx context.Context, ch protocol.Challenge) (answer string, err error) {
 	diag.Printf(ctx, "challenge.begin kind=%s choices=%d", ch.Kind, len(ch.Choices))
 	defer func() {

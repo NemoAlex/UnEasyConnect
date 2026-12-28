@@ -99,8 +99,8 @@ func TestGatewayCAOnlyLoadedWhenVerifying(t *testing.T) {
 			}))
 			defer gateway.Close()
 			path := filepath.Join(t.TempDir(), "profile.yaml")
-			cfg := Config{Protocol: protocol, Server: gateway.URL, Mode: "login", Outbound: "direct",
-				Username: "demo", Password: "test", Timeout: "2s", CA: path + ".missing"}
+			cfg := Config{connectionState: connectionState{Username: "demo", Password: "test"}, Protocol: protocol, Server: gateway.URL, Mode: "login", Outbound: "direct",
+				Timeout: "2s", CA: path + ".missing"}
 			run := func() error { return runConfigured(context.Background(), &cfg, path, io.Discard, false, nil) }
 			if err := run(); !os.IsNotExist(err) || reached.Load() {
 				t.Fatalf("expected missing CA to stop login, got %v", err)

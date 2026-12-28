@@ -161,6 +161,9 @@ Host *
 	for i := 0; i < 100 && active.Load() != 0; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
+	if cfg.Proxy != "" {
+		t.Fatal("temporary SSH listener persisted across attempts")
+	}
 	if attempts != 2 || hops.Load() != 3 || active.Load() != 0 {
 		t.Fatalf("forwarded %d, active %d", hops.Load(), active.Load())
 	}

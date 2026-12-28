@@ -159,10 +159,8 @@ func sshFailure(log string) error {
 	return fmt.Errorf("SSH 隧道断开，请检查 OpenSSH 配置和跳板机连接: %w", io.ErrUnexpectedEOF)
 }
 
-func runSSH(ctx context.Context, base *Config, path string, out io.Writer, reconnecting bool, ready func()) error {
-	// The listener and route exclusions belong to this attempt. Preserve any
-	// interactive VPN credential change for the next automatic login.
-	cfg := *base
+func runSSH(ctx context.Context, cfg *Config, path string, out io.Writer, reconnecting bool, ready func()) error {
+	var route outboundPath
 	// Custom SSH ProxyCommands may only expose the first hop via manual exclusions.
 	if cfg.Exclude != "" {
 		for _, addr := range strings.Split(cfg.Exclude, ",") {
@@ -179,20 +177,6 @@ func runSSH(ctx context.Context, base *Config, path string, out io.Writer, recon
 		}
 	}
 
-	defer func() {
-		base.Username = cfg.Username
-		base.externalUsername = cfg.externalUsername
-		base.Password = cfg.Password
-		base.externalPassword = cfg.externalPassword
-		base.ATrustDomain = cfg.ATrustDomain
-		base.domainPinned = cfg.domainPinned
-		base.ATrustDeviceID = cfg.ATrustDeviceID
-		base.TopsecDeviceID = cfg.TopsecDeviceID
-		base.revision = cfg.revision
-		base.certificateConfirmed = cfg.certificateConfirmed
-		base.fingerprints, base.tunnelPins = cfg.fingerprints, cfg.tunnelPins
-		base.Listen = cfg.Listen
-	}()
 	timeout, _ := time.ParseDuration(cfg.Timeout)
 	setup, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
@@ -213,7 +197,7 @@ func runSSH(ctx context.Context, base *Config, path string, out io.Writer, recon
 					if err := cfg.session.protectEndpoint(ctx, ip); err != nil {
 						return err
 					}
-					cfg.sshFirstHop = append(cfg.sshFirstHop, ip.Unmap())
+					route.firstHop = append(route.firstHop, ip.Unmap())
 				}
 			}
 		}
@@ -221,8 +205,8 @@ func runSSH(ctx context.Context, base *Config, path string, out io.Writer, recon
 	return retrySSHPort(setup, func(addr string) error {
 		return sshForward(ctx, setup, cfg.SSH, addr, func(session context.Context) error {
 			stop()
-			cfg.Proxy = "socks5h://" + addr
-			return runConfigured(session, &cfg, path, out, reconnecting, ready)
+			route.proxy = "socks5h://" + addr
+			return route.run(session, cfg, path, out, reconnecting, ready)
 		})
 	})
 }

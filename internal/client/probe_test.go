@@ -179,7 +179,7 @@ func TestATrustBrowserProbe(t *testing.T) {
 		{"cas", "missing", false},
 		{"https_oauth2", "office", false},
 	} {
-		cfg := Config{probeSummary: true, ATrustMethod: tc.method, ATrustDomain: tc.domain}
+		cfg := Config{connectionState: connectionState{ATrustDomain: tc.domain}, probeSummary: true, ATrustMethod: tc.method}
 		var out strings.Builder
 		if err := writeProbe(&out, &cfg, entries); err != nil {
 			t.Fatal(err)
@@ -195,7 +195,7 @@ func TestATrustBrowserProbe(t *testing.T) {
 }
 
 func TestATrustSameDomainProbe(t *testing.T) {
-	cfg := Config{probeSummary: true, ATrustMethod: "feishu", ATrustDomain: "office"}
+	cfg := Config{connectionState: connectionState{ATrustDomain: "office"}, probeSummary: true, ATrustMethod: "feishu"}
 	entry := auth.AuthInfo{AuthType: "auth/feishu", LoginDomain: "office", AuthID: "private-a", LoginURL: "https://private-login/?state=private-state"}
 	entries := []auth.AuthInfo{entry, entry, entry}
 	entries[2].LoginDomain = "other"

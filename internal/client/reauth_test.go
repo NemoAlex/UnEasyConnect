@@ -148,16 +148,15 @@ func TestReauthenticationUsesFreshHTTPSState(t *testing.T) {
 				}
 			}))
 			defer gateway.Close()
-			cfg := &Config{
+			cfg := &Config{connectionState: connectionState{Username: "test", Password: "secret"},
 				Protocol: "easyconnect", Mode: "login", Outbound: "direct", Server: gateway.URL,
-				Username: "test", Password: "secret", Timeout: "1s", Insecure: true,
+				Timeout: "1s", Insecure: true,
 				EasyConnectHID: &easyconnect.DeviceIdentity{
 					HID:      strings.Repeat("A", 32),
 					AllHID:   strings.Repeat("A", 96),
 					MAC:      "12-34-56-78-9a-bc",
 					HostName: "dGVzdA==",
-				},
-			}
+				}}
 			attempts := 0
 			err = superviseSessions(context.Background(), true, io.Discard, func(ctx context.Context, reconnecting bool, ready func()) error {
 				attempts++
@@ -187,7 +186,7 @@ func TestCancelDuringReauthentication(t *testing.T) {
 	var requests atomic.Int32
 	gateway := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); cancel(); <-r.Context().Done() }))
 	defer gateway.Close()
-	cfg := &Config{Protocol: "easyconnect", Mode: "login", Outbound: "direct", Server: gateway.URL, Username: "test", Password: "secret", Timeout: "5s", Insecure: true}
+	cfg := &Config{connectionState: connectionState{Username: "test", Password: "secret"}, Protocol: "easyconnect", Mode: "login", Outbound: "direct", Server: gateway.URL, Timeout: "5s", Insecure: true}
 	err := runReconnect(ctx, true, io.Discard, func(ctx context.Context, _ bool, ready func()) error {
 		return runConfigured(ctx, cfg, "", io.Discard, true, ready)
 	})

@@ -29,62 +29,68 @@ type Profile config.Profile
 
 func (p Profile) LoginMethod() string { return config.Profile(p).LoginMethod() }
 
-type Config struct {
-	resourceSearch string
-
+// connectionState survives reconnects. Login and trust callbacks update this
+// one instance regardless of the outbound transport used by an attempt.
+type connectionState struct {
 	domainPinned         bool
-	spaAddress, spaCode  string
 	certificateConfirmed bool // At most one certificate approval per manual connection.
+	externalUsername     bool
+	externalPassword     bool
+	passwordUI           PasswordUI
+	revision             [32]byte
+	unified              *GatewaySettings
+	session              *session
+	ATrustDeviceID       string `json:"atrust_device_id,omitempty" yaml:"atrust_device_id"`
+	TopsecDeviceID       string `json:"topsec_device_id,omitempty" yaml:"topsec_device_id"`
+	ATrustDomain         string `json:"atrust_domain" yaml:"atrust_domain"`
+	Username             string `json:"username" yaml:"username"`
+	Password             string `json:"password" yaml:"password"`
+	fingerprints         protocol.Fingerprints
+	tunnelPins           map[string]protocol.Fingerprints
+	Listen               string `json:"listen" yaml:"listen"`
+}
 
-	sources          Sources
-	externalUsername bool
-	externalPassword bool
-	resolved         map[string]string
-	totpCode         string
+// Config combines normalized connection parameters with per-connection
+// state. The YAML schema lives in config.Profile.
+type Config struct {
+	connectionState
+	challengeState
+
+	resourceSearch      string
+	spaAddress, spaCode string
+	sources             Sources
+	resolved            map[string]string
+	totpCode            string
 
 	ATrustCaptcha  string `json:"-" yaml:"-"`
 	probeSummary   bool
 	editorProbe    bool // The editor handles trust in the unsaved draft.
-	passwordUI     PasswordUI
-	captchaWeb     *captchaServer
 	profilePath    string
-	revision       [32]byte
-	unified        *GatewaySettings
 	unifiedID      string
-	session        *session
-	sshFirstHop    []netip.Addr
 	SSH            SSHOptions
 	Reconnect      bool
 	Hosts          map[string][]netip.Addr
 	ATrustMethod   string                      `json:"-" yaml:"-"`
 	TopsecMethod   string                      `json:"-" yaml:"-"`
-	ATrustDeviceID string                      `json:"atrust_device_id,omitempty" yaml:"atrust_device_id"`
-	TopsecDeviceID string                      `json:"topsec_device_id,omitempty" yaml:"topsec_device_id"`
 	CertLogin      bool                        `json:"-" yaml:"-"`
 	EasyConnectHID *easyconnect.DeviceIdentity `json:"-" yaml:"-"`
 	TOTPSecret     string                      `json:"totp_secret" yaml:"totp_secret"`
 	ClientCert     string                      `json:"client_cert" yaml:"client_cert"`
 	ClientKey      string                      `json:"client_key" yaml:"client_key"`
 	Protocol       string                      `json:"protocol" yaml:"protocol"`
-	ATrustDomain   string                      `json:"atrust_domain" yaml:"atrust_domain"`
 	Server         string                      `json:"server" yaml:"server"`
 	Mode           string                      `json:"mode" yaml:"mode"`
 	Outbound       string                      `json:"outbound" yaml:"outbound"`
 	Proxy          string                      `json:"proxy" yaml:"proxy"`
-	Username       string                      `json:"username" yaml:"username"`
-	Password       string                      `json:"password" yaml:"password"`
-	fingerprints   easyconnect.Fingerprints
-	tunnelPins     map[string]easyconnect.Fingerprints
-	Insecure       bool   `json:"insecure" yaml:"insecure"`
-	CA             string `json:"ca" yaml:"ca"`
-	Listen         string `json:"listen" yaml:"listen"`
-	Routes         string `json:"routes" yaml:"routes"`
-	DNS            string `json:"dns" yaml:"dns"`
-	DNSDomains     string `json:"dns_domains" yaml:"dns_domains"`
-	Exclude        string `json:"exclude" yaml:"exclude"`
-	Target         string `json:"target" yaml:"target"`
-	TargetInsecure bool   `json:"target_insecure" yaml:"target_insecure"`
-	Timeout        string `json:"timeout" yaml:"timeout"`
+	Insecure       bool                        `json:"insecure" yaml:"insecure"`
+	CA             string                      `json:"ca" yaml:"ca"`
+	Routes         string                      `json:"routes" yaml:"routes"`
+	DNS            string                      `json:"dns" yaml:"dns"`
+	DNSDomains     string                      `json:"dns_domains" yaml:"dns_domains"`
+	Exclude        string                      `json:"exclude" yaml:"exclude"`
+	Target         string                      `json:"target" yaml:"target"`
+	TargetInsecure bool                        `json:"target_insecure" yaml:"target_insecure"`
+	Timeout        string                      `json:"timeout" yaml:"timeout"`
 }
 
 func loadConfig(path string) (Config, error) { return loadCommandConfig(path, "", "", false) }

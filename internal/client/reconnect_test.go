@@ -138,7 +138,7 @@ func TestSOCKSSessionRecreatedAfterCode8(t *testing.T) {
 	}
 	address := ln.Addr().String()
 	ln.Close()
-	cfg := &Config{Protocol: "easyconnect", Mode: "socks", Listen: address, Username: "test", Password: "secret", Timeout: "1s", DNS: "auto"}
+	cfg := &Config{connectionState: connectionState{Listen: address, Username: "test", Password: "secret"}, Protocol: "easyconnect", Mode: "socks", Timeout: "1s", DNS: "auto"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var clients []*reconnectClient
@@ -149,7 +149,7 @@ func TestSOCKSSessionRecreatedAfterCode8(t *testing.T) {
 		clients = append(clients, c)
 		contexts = append(contexts, ctx)
 		defer c.Close()
-		return runClientSession(ctx, cfg, c, &out, reconnecting, func() {
+		return (outboundPath{}).runClientSession(ctx, cfg, c, &out, reconnecting, func() {
 			ready()
 			if len(clients) == 1 {
 				close(c.packets.failed)

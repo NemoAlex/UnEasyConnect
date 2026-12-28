@@ -1,9 +1,11 @@
 package client
 
 import (
+	"net"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"uneasyconnect/internal/protocol"
 )
@@ -133,6 +135,21 @@ func TestDiagnosticWritebackKeepsNetworkSources(t *testing.T) {
 				t.Fatal("writeback changed unrelated fields", err)
 			}
 		})
+	}
+}
+
+func TestProtocolFactoryFailureReturnsNil(t *testing.T) {
+	for _, proto := range []string{"atrust", "easyconnect", "topsec"} {
+		c, err := newProtocolClient(t.Context(), &Config{Protocol: proto, Mode: "probe"}, "", protocol.Options{}, nil, false)
+		if err == nil || c != nil {
+			t.Error(proto, "expected nil interface on error")
+		}
+	}
+	// SPA initialization can fail after aTrust already allocated a client.
+	opts := protocol.Options{Server: "https://vpn.example", Timeout: time.Second, Dialer: &net.Dialer{}}
+	cfg := &Config{Protocol: "atrust", Mode: "probe", spaAddress: "other.example:443"}
+	if c, err := newATrustClient(t.Context(), cfg, "", opts, false); err == nil || c != nil {
+		t.Fatal("returned closed client")
 	}
 }
 

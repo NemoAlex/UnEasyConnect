@@ -17,6 +17,7 @@ import (
 
 	"github.com/boombuler/barcode"
 	"github.com/boombuler/barcode/qr"
+
 	"uneasyconnect/internal/resourceinfo"
 )
 
@@ -73,7 +74,7 @@ func TestWebOnlyATrust(t *testing.T) {
 		t.Fatal("expected one web-only snapshot, no extra request", reads.Load(), catalog)
 	}
 	var cli bytes.Buffer
-	showWebApps(&Config{session: &session{manager: &Manager{}}}, catalog, &cli, true)
+	showWebApps(&Config{connectionState: connectionState{session: &session{manager: &Manager{}}}}, catalog, &cli, true)
 	if !strings.Contains(cli.String(), "https://site.test/office") {
 		t.Fatal("CLI web output missing")
 	}

@@ -86,11 +86,13 @@ func TestSimultaneousSOCKS(t *testing.T) {
 	start := func(s *session) (string, func()) {
 		ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 		t.Cleanup(cancel)
-		cfg := &Config{session: s, Mode: "socks", Listen: "127.0.0.1:0", Timeout: "2s"}
+		cfg := &Config{connectionState: connectionState{session: s, Listen: "127.0.0.1:0"}, Mode: "socks", Timeout: "2s"}
 		client := &reconnectClient{ip: netip.MustParseAddr("10.1.1.1"), packets: &reconnectPackets{closed: make(chan struct{})}}
 		ready := make(chan string, 1)
 		done := make(chan error, 1)
-		go func() { done <- runClientSession(ctx, cfg, client, io.Discard, false, func() { ready <- cfg.Listen }) }()
+		go func() {
+			done <- (outboundPath{}).runClientSession(ctx, cfg, client, io.Discard, false, func() { ready <- cfg.Listen })
+		}()
 		select {
 		case addr := <-ready:
 			return addr, func() {

@@ -232,7 +232,7 @@ func TestUnifiedLifecycle(t *testing.T) {
 	m := &Manager{}
 	a, b := testSession(t, m, "a"), testSession(t, m, "b")
 	u := GatewaySettings{Listen: unifiedAddress(t), Routes: map[string]string{"same.example:443": "a", "10.0.0.1:80": "b"}}
-	cfg := Config{Server: "a", Mode: "unified_socks", Protocol: "easyconnect", Username: "alice", unified: &u}
+	cfg := Config{connectionState: connectionState{Username: "alice", unified: &u}, Server: "a", Mode: "unified_socks", Protocol: "easyconnect"}
 	if err := u.validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -341,8 +341,8 @@ func TestUnifiedMixedProfiles(t *testing.T) {
 	u := GatewaySettings{Listen: unifiedAddress(t)}
 	v := GatewaySettings{Listen: u.Listen}
 	a, b := testSession(t, m, "office"), testSession(t, m, "lab")
-	first := Config{Protocol: "easyconnect", Mode: "unified_socks", Username: "alice", Server: "https://vpn.example", unifiedID: "office", unified: &u}
-	second := Config{Protocol: "atrust", Mode: "unified_socks", Username: "bob", Server: first.Server, ATrustDomain: "staff", unifiedID: "lab", unified: &v}
+	first := Config{connectionState: connectionState{Username: "alice", unified: &u}, Protocol: "easyconnect", Mode: "unified_socks", Server: "https://vpn.example", unifiedID: "office"}
+	second := Config{connectionState: connectionState{Username: "bob", ATrustDomain: "staff", unified: &v}, Protocol: "atrust", Mode: "unified_socks", Server: first.Server, unifiedID: "lab"}
 	if err := a.joinUnified(&first); err != nil {
 		t.Fatal(err)
 	}

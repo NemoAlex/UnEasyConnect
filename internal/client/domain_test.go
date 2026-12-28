@@ -97,7 +97,7 @@ func TestDomainUnified(t *testing.T) {
 					id = "office"
 				}
 				peer := testSession(t, &m, "peer")
-				if err := peer.joinUnified(&Config{Protocol: "atrust", Server: url, Username: user, ATrustDomain: "staff", unifiedID: id, unified: &u}); err != nil {
+				if err := peer.joinUnified(&Config{connectionState: connectionState{Username: user, ATrustDomain: "staff", unified: &u}, Protocol: "atrust", Server: url, unifiedID: id}); err != nil {
 					t.Fatal(err)
 				}
 			}

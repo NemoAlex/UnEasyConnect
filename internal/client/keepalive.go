@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"uneasyconnect/internal/atrust"
@@ -126,4 +127,52 @@ func resumeTicks(read func() (bool, bool)) (<-chan time.Time, func()) {
 		}
 	}()
 	return out, func() { close(stop) }
+}
+
+// Each access mode supplies only its active channels. Cleanup remains with
+// the owner of each listener, tunnel or timer and runs before the next retry.
+type onlineEvents struct {
+	hub                                     *unifiedHub
+	hosts, link, session, listener, network <-chan error
+	notices                                 <-chan string
+	initialNotice                           string
+}
+
+func waitOnline(ctx context.Context, out io.Writer, k *keepaliveTimer, e onlineEvents) error {
+	var unifiedDone <-chan struct{}
+	if e.hub != nil {
+		unifiedDone = e.hub.done
+	}
+	for {
+		var err error
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-unifiedDone:
+			return &stopReconnectError{fmt.Errorf("统一 SOCKS5 网关监听停止: %w", e.hub.serveErr)}
+		case err = <-e.hosts:
+			return &stopReconnectError{err}
+		case err = <-e.link:
+			return err
+		case err = <-e.network:
+			return fmt.Errorf("VPN data channel closed: %w", err)
+		case err = <-e.listener:
+			return err
+		case err = <-e.session:
+			return err
+		case message := <-e.notices:
+			fmt.Fprintln(out, message)
+			RouteNotice(ctx, strings.TrimSpace(e.initialNotice+"\n"+message))
+		case <-k.spaTicks:
+			err = k.checkSPA(ctx, out)
+		case <-k.ticks:
+			err = k.check(ctx, out)
+		}
+		if err != nil {
+			if e.network != nil {
+				return fmt.Errorf("VPN keepalive: %w", err)
+			}
+			return err
+		}
+	}
 }

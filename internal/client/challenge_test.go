@@ -151,7 +151,7 @@ func TestCaptchaActionDiagnostics(t *testing.T) {
 		var log strings.Builder
 		ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(line string) { log.WriteString(line) }), "atrust")
 		manager := Manager{ChallengeUI: challengePromptFunc(func(easyconnect.Challenge) (string, error) { return "secret-answer", tc.action })}
-		cfg := Config{session: &session{manager: &manager}}
+		cfg := Config{connectionState: connectionState{session: &session{manager: &manager}}}
 		_, err := cfg.challenge(ctx, easyconnect.Challenge{Kind: "captcha", CanSwitchCaptcha: true})
 		if err == nil || !strings.Contains(log.String(), "result="+tc.want) || strings.Contains(log.String(), "secret-answer") {
 			t.Fatal(log.String())
