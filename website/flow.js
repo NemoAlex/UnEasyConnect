@@ -41,7 +41,7 @@ function rulesSettings() {
     fields.push(["排除地址", "10.20.0.9"]);
   }
   if (state.dns === "手动") fields.push(["DNS 服务器", "10.20.0.53"]);
-  if (state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
+  if (tun && state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
   fields.push(["域名映射", "app.internal.example=10.20.0.8"]);
   return (
     (tun ? choices("路由模式", "route", ["网关下发", "全局代理", "自定义"]) : "") +
