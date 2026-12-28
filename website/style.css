@@ -51,7 +51,7 @@ nav,
   letter-spacing: -0.8px;
 }
 nav {
-  gap: 28px;
+  gap: 18px;
   font-weight: 500;
   font-size: 15px;
 }
@@ -229,21 +229,25 @@ h3 {
 #multi {
   padding: 88px 0;
 }
+#resources,
 #multi,
 #otp {
   grid-template-columns: 44% 48%;
   gap: 8%;
 }
+#resources p,
 #multi p,
 #otp p {
   margin: 16px 0;
 }
+#resources a,
 #multi a,
 .otp-links,
 output {
   color: var(--blue);
   font-weight: 600;
 }
+#resources,
 #otp {
   margin-bottom: 88px;
 }
@@ -268,7 +272,7 @@ output {
   height: 68px;
   gap: 12px;
 }
-.demo label {
+#routing label.row {
   border-top: 1px solid var(--line);
   cursor: pointer;
 }
@@ -276,7 +280,7 @@ output {
   font-weight: 400;
   margin-right: auto;
 }
-.demo input {
+#routing input {
   appearance: none;
   cursor: pointer;
   background: #b0bfd6;
@@ -286,10 +290,10 @@ output {
   margin: 0;
   padding: 4px;
 }
-.demo input:checked {
+#routing input:checked {
   background: var(--blue);
 }
-.demo input:before {
+#routing input:before {
   content: "";
   display: block;
   width: 18px;
@@ -298,12 +302,73 @@ output {
   border-radius: 50%;
   transition: 0.2s;
 }
-.demo input:checked:before {
+#routing input:checked:before {
   transform: translateX(18px);
 }
-.demo label:has(input:not(:checked)) i {
+#routing label.row:has(input:not(:checked)) i {
   background: #b0bfd6;
   box-shadow: none;
+}
+.demo select,
+#directory input {
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-family: inherit;
+  font-size: 14px;
+  color: inherit;
+  background: white;
+  border: 1px solid #ced9ea;
+  border-radius: 10px;
+}
+.demo select {
+  cursor: pointer;
+}
+.route-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #f1f7ff;
+  padding: 14px;
+  border-radius: 14px;
+  margin: 4px 0 10px;
+  font-size: 14px;
+}
+#target {
+  flex: 1 1 200px;
+}
+#result {
+  width: 100%;
+}
+#directory input {
+  width: 100%;
+  line-height: 1.6;
+}
+#directory ul {
+  padding: 0;
+  margin: 10px 0;
+  min-height: 280px;
+}
+#directory li:not([hidden]) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+#directory small {
+  color: #2557cb;
+}
+#directory span {
+  grid-column: 1 / -1;
+  color: #536580;
+  font: 13px/1.6 ui-monospace, monospace;
+  overflow-wrap: anywhere;
+}
+#directory output {
+  font-size: 14px;
 }
 footer {
   border-top: 1px solid var(--line);
@@ -328,10 +393,21 @@ footer .brand {
   .cards {
     gap: 12px;
   }
+  #resources,
   #multi,
   #otp {
     grid-template-columns: 44% 52%;
     gap: 4%;
+  }
+}
+@media (max-width: 1100px) {
+  nav a[href="#ways"] {
+    display: none;
+  }
+}
+@media (max-width: 1000px) {
+  nav a[href="#otp"] {
+    display: none;
   }
 }
 @media (max-width: 900px) {
@@ -348,7 +424,7 @@ footer .brand {
     gap: 6px;
   }
 }
-@media (min-width: 821px) and (max-width: 980px), (max-width: 360px) {
+@media (min-width: 821px) and (max-width: 1100px), (max-width: 360px) {
   .community .github {
     width: 40px;
     padding: 0;
@@ -366,6 +442,7 @@ footer .brand {
   }
   .split,
   .cards,
+  #resources,
   #multi,
   #otp {
     grid-template-columns: 1fr;
@@ -424,6 +501,7 @@ footer .brand {
     padding: 54px 0;
     gap: 30px;
   }
+  #resources,
   #otp {
     gap: 24px;
     margin-bottom: 54px;

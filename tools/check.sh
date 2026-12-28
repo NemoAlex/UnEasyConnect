@@ -13,6 +13,7 @@ check_module() {
 python3 -B -m unittest discover -s tools
 node --check website/download.js
 node --check website/flow.js
+node --check website/demos.js
 node --test tools/flow.test.cjs
 
 check_module ./cmd/... ./internal/...

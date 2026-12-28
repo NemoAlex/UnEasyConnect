@@ -9,7 +9,7 @@
       content="支持直连、SOCKS5 代理和 SSH 隧道的开源 VPN 客户端，可同时连接多个 VPN，适用于 macOS、Windows 和 Linux。"
     />
     <link rel="icon" href="logo.svg" />
-    <link rel="stylesheet" href="style.css?v=654deb0ca0" />
+    <link rel="stylesheet" href="style.css?v=b2ae114214" />
   </head>
   <body>
     <header>
@@ -20,6 +20,7 @@
           <a href="#flow">桌面版</a>
           <a href="#cli">命令行版</a>
           <a href="#multi">多 VPN 连接</a>
+          <a href="#resources">内网资源</a>
           <a href="#otp">OTP 自由</a>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md">配置说明 ↗</a>
         </nav>
@@ -157,7 +158,7 @@
           <div class="settings"></div>
         </div>
       </section>
-      <script src="flow.js"></script>
+      <script src="flow.js?v=ffdc9dc805"></script>
       <section class="wrap split" id="cli">
         <div>
           <h2>命令行版</h2>
@@ -166,7 +167,7 @@
             另存为 <code>vpn.local.yaml</code>，填写网关地址、用户名和密码。
           </p>
           <p>
-            模板默认使用 TUN 模式。macOS 和 Linux 需加 <code>sudo</code>，Windows 请以管理员身份打开 PowerShell。
+            同时连接多个 VPN 时，可重复指定 <code>-config</code>。模板默认使用 TUN 模式。macOS 和 Linux 需加 <code>sudo</code>，Windows 请以管理员身份打开 PowerShell。
             按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 断开连接。
           </p>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md">详细配置说明 ↗</a>
@@ -185,24 +186,58 @@
       </section>
       <section class="wrap split" id="multi">
         <div>
-          <h2>多个 VPN，独立管理</h2>
-          <p>
-            办公网和实验室内网可以同时在线。桌面版可在「连接概览」中分别连接并查看路由，命令行版可重复指定 <code>-config</code>。断开其中一条，其他连接继续运行。
-          </p>
-          <p>TUN 和 SOCKS5 可混用。多条 TUN 连接要避开路由和 DNS 冲突。</p>
-          <a href="https://github.com/NemoAlex/UnEasyConnect#多个-vpn-的路由和端口">查看路由和端口注意事项 →</a>
+          <h2>多个 VPN，自动分流</h2>
+          <p>办公网、实验室和测试环境可以同时在线。每条连接独立登录，保留各自的访问权限和 DNS。断开一条，其他连接照常使用。</p>
+          <p>同一客户端的多个 TUN 连接共用一张虚拟网卡。用账号密码登录的 EasyConnect 和 aTrust 连接还可共用一个 SOCKS5 端口。</p>
+          <p>两种模式都能根据访问目标自动选择 VPN。遇到冲突时，可在「本机接入 → 网络设置」中按 IP、网段、域名或 TCP 端口指定连接。</p>
+          <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md#网络设置与冲突规则">查看分流与冲突规则 →</a>
         </div>
-        <div class="demo">
-          <div class="row">连接演示 <output aria-live="polite">3 / 3 在线</output></div>
-          <label class="row"
-            ><i></i>办公网 <small>EasyConnect</small><input type="checkbox" role="switch" checked
-          /></label>
-          <label class="row"
-            ><i></i>实验室 <small>aTrust</small><input type="checkbox" role="switch" checked
-          /></label>
-          <label class="row"
-            ><i></i>测试环境 <small>天融信 TopSAP</small><input type="checkbox" role="switch" checked
-          /></label>
+        <div class="demo" id="routing">
+          <div class="row">TUN 分流演示 <output aria-live="polite"></output></div>
+          <label class="row"><i></i>办公网 <small>EasyConnect</small><input type="checkbox" role="switch" value="办公网" checked /></label>
+          <label class="row"><i></i>实验室 <small>aTrust</small><input type="checkbox" role="switch" value="实验室" checked /></label>
+          <label class="row"><i></i>测试环境 <small>天融信 TopSAP</small><input type="checkbox" role="switch" value="测试环境" checked /></label>
+          <div class="route-preview">
+            <label for="target">访问目标</label>
+            <select id="target">
+              <option value="办公网">oa.example.com</option>
+              <option value="实验室">lab.example.com</option>
+              <option value="测试环境">10.30.0.8:8080</option>
+              <option value="办公网,实验室">10.0.0.8:443（地址冲突）</option>
+            </select>
+            <select id="preferred" aria-label="为冲突地址指定连接" hidden>
+              <option value="">自动匹配</option>
+              <option value="办公网">指定办公网</option>
+              <option value="实验室">指定实验室</option>
+            </select>
+            <output id="result" aria-live="polite"></output>
+          </div>
+        </div>
+      </section>
+      <section class="wrap split" id="resources">
+        <div>
+          <h2>内网资源，一目了然</h2>
+          <p>连接后，在「连接概览」中查看网关下发的应用和网络资源。按名称、分组、类型、地址或端口搜索，用默认浏览器一键打开支持直达的网页应用。</p>
+          <p>命令行版也能登录后查询资源，无需建立隧道。</p>
+          <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md#资源信息">查看资源查询命令 →</a>
+        </div>
+        <div class="demo" id="directory">
+          <div class="row">资源列表示例
+            <select aria-label="筛选 VPN">
+              <option value="">全部 VPN</option>
+              <option>办公网</option>
+              <option>实验室</option>
+              <option>测试环境</option>
+            </select>
+          </div>
+          <input type="search" placeholder="搜索名称、分组、类型、地址或端口" aria-label="搜索示例资源" />
+          <ul>
+            <li><strong>办公门户</strong><small>办公网 · 行政</small><span>网页 · oa.example.com:443</span></li>
+            <li><strong>财务系统</strong><small>办公网 · 财务</small><span>TCP · 10.20.0.9:8443</span></li>
+            <li><strong>实验数据平台</strong><small>实验室 · 科研</small><span>网页 · lab.example.com:443</span></li>
+            <li><strong>测试控制台</strong><small>测试环境 · 研发</small><span>网页 · 10.30.0.8:8080</span></li>
+          </ul>
+          <output aria-live="polite"></output>
         </div>
       </section>
       <section class="wrap split" id="otp">
@@ -212,7 +247,7 @@
             密码无需写入配置文件。安装并授权 1Password、Bitwarden 或 pass 的命令行工具后，桌面版和命令行版都能读取账号和密码。
           </p>
           <p>
-            EasyConnect 或 aTrust 要求动态口令时，可从密码管理器获取六位验证码，也可用 TOTP 密钥在本机自动生成，或手动输入。
+            EasyConnect、aTrust 或天融信 TopSAP 要求动态口令时，可从密码管理器获取六位验证码，也可用 TOTP 密钥在本机自动生成，或手动输入。
           </p>
           <div class="otp-links">
             <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/desktop/PASSWORD_MANAGERS.md">密码管理器配置指南 ↗</a>
@@ -314,13 +349,6 @@
         ><a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/LICENSE">AGPL-3.0</a>
       </div>
     </footer>
-    <script>
-      const demo = document.querySelector(".demo");
-      function updateCount() {
-        demo.querySelector("output").value = demo.querySelectorAll(":checked").length + " / 3 在线";
-      }
-      demo.addEventListener("change", updateCount);
-      updateCount();
-    </script>
+    <script src="demos.js?v=9b46d21ee9"></script>
   </body>
 </html>

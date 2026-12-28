@@ -8,6 +8,7 @@ const state = {
   outbound: "直连",
   protocol: "EasyConnect",
   login: "账号密码",
+  domain: "自动获取",
   reconnect: "开启",
   verify: "开启",
 };
@@ -23,28 +24,48 @@ function examples(rows) {
   return `<dl>${rows.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
+const loginMethods = {
+  EasyConnect: ["账号密码", "客户端证书"],
+  aTrust: ["账号密码", "手机号短信", "证书", "扫码", "CAS", "OAuth2", "HTTPS OAuth2", "钉钉", "浙政钉", "企业微信", "飞书", "一键登录", "浏览器交接"],
+  "天融信 TopSAP": ["账号密码", "短信登录", "文件证书", "证书加密码", "手机 TopSAP 扫码", "企业微信", "钉钉", "浏览器单点登录"],
+};
+
+function accessModes() {
+  const modes = ["系统 TUN", "独立 SOCKS5"];
+  if (state.protocol !== "天融信 TopSAP" && state.login === "账号密码") modes.push("统一 SOCKS5");
+  if (state.protocol === "aTrust") modes.push("网页应用");
+  return modes;
+}
+
 function localSettings() {
-  return (
-    choices("本机接入模式", "local", ["系统 TUN", "SOCKS5"]) +
-    (state.local === "系统 TUN"
-      ? "<p>应用无需设置代理，系统按路由规则转发流量。桌面版连接时请按系统提示授权，最后一条 TUN 连接结束后，辅助进程会自动退出。</p>"
-      : "<p>把浏览器或其他应用的代理指向本地监听地址。端口填 0 可自动分配。</p>" +
-        examples([["本地监听地址", "127.0.0.1:1081"]]))
-  );
+  const descriptions = {
+    "系统 TUN": "应用无需设置代理。按系统提示授权后，多个连接共用一张虚拟网卡，按目标自动分流。",
+    "独立 SOCKS5": "每条连接使用独立端口。将应用代理指向本地监听地址，端口填 0 可自动分配。",
+    "统一 SOCKS5": "多个连接共用一个端口，按目标自动分流。仅支持 TCP，适用于 EasyConnect 和 aTrust 账号密码登录。",
+    "网页应用": "仅保持 aTrust 网页应用会话，不建立隧道。浏览器可能需要单独登录。",
+  };
+  let content = choices("本机接入模式", "local", accessModes()) + "<p>" + descriptions[state.local] + "</p>";
+  if (state.local === "独立 SOCKS5") content += examples([["本地监听地址", "127.0.0.1:1081"]]);
+  if (state.local === "统一 SOCKS5") content += examples([["全局监听地址", "127.0.0.1:17890"]]);
+  return content;
+}
+
+function usesRoutes() {
+  return state.local === "系统 TUN" || state.local === "统一 SOCKS5";
 }
 
 function rulesSettings() {
-  const tun = state.local === "系统 TUN";
+  if (state.local === "网页应用") return "<p>网页应用使用浏览器的网络与 DNS 设置。</p>";
   const fields = [];
-  if (tun) {
+  if (usesRoutes()) {
     if (state.route === "自定义") fields.push(["包含网段", "10.20.0.0/16"]);
     fields.push(["排除地址", "10.20.0.9"]);
   }
   if (state.dns === "手动") fields.push(["DNS 服务器", "10.20.0.53"]);
-  if (tun && state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
+  if (state.local === "系统 TUN" && state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
   fields.push(["域名映射", "app.internal.example=10.20.0.8"]);
   return (
-    (tun ? choices("路由模式", "route", ["网关下发", "全局代理", "自定义"]) : "") +
+    (usesRoutes() ? choices("路由模式", "route", ["网关下发", "全局代理", "自定义"]) : "") +
     choices("DNS 模式", "dns", ["自动", "手动", "禁用"]) +
     examples(fields)
   );
@@ -66,30 +87,34 @@ function outboundSettings() {
 }
 
 function gatewaySettings() {
-  const easy = state.protocol === "EasyConnect";
   const atrust = state.protocol === "aTrust";
-  const sms = atrust && state.login === "手机号短信";
-  const browser = atrust && ["CAS", "HTTPS OAuth2"].includes(state.login);
+  const password = state.login === "账号密码";
+  const handoff = ["一键登录", "浏览器交接"].includes(state.login);
   const fields = [["网关地址", "https://vpn.example.com"]];
-  if (sms) fields.push(["手机号", "138****5678"]);
-  else if (!browser) fields.push(["用户名", "demo"], ["密码", "••••••••"]);
-  if (easy) fields.push(["TOTP 密钥", "Base32 或 otpauth://totp/ 链接"], ["客户端证书", "client.pem"], ["证书私钥", "client.key"]);
-  else if (state.protocol === "aTrust") fields.push(["TOTP 密钥", "Base32 或 otpauth://totp/ 链接"], ["认证域", "留空自动获取"], ["设备 ID", "留空自动生成并复用"]);
-  else fields.push(["设备 ID", "留空自动生成"]);
+  if (password) fields.push(["用户名", "demo"], ["密码", "••••••••"], ["TOTP 密钥", "Base32 或 otpauth://totp/ 链接"]);
+  if (state.login === "手机号短信") fields.push(["手机号", "138****5678"]);
+  if (state.login === "短信登录") fields.push(["用户名或手机号", "demo"]);
+  if (state.login.includes("证书") || (password && state.protocol !== "天融信 TopSAP")) {
+    fields.push(["客户端证书", "client.pem"], ["证书私钥", "client.key"]);
+  }
+  if (state.login === "证书加密码") fields.push(["密码", "••••••••"]);
+  if (state.protocol !== "EasyConnect") fields.push(["设备 ID", "留空自动生成并复用"]);
   if (state.verify === "开启") fields.push(["CA 证书路径", "ca.pem"]);
   return (
-    choices("VPN 协议", "protocol", ["EasyConnect", "aTrust", "天融信 TopSAP"]) +
-    (atrust ? choices("登录方式", "login", ["账号密码", "手机号短信", "CAS", "HTTPS OAuth2"]) : "") +
-    (sms || browser ? "" : choices("断线自动重连", "reconnect", ["开启", "关闭"])) +
-    choices("TLS 证书验证（YAML）", "verify", ["开启", "关闭"]) +
+    choices("VPN 协议", "protocol", Object.keys(loginMethods)) +
+    choices("登录方式", "login", loginMethods[state.protocol]) +
+    (atrust && !handoff ? choices("认证域示例", "domain", ["自动获取", "员工", "访客"]) : "") +
+    (password ? choices("断线自动重连", "reconnect", ["开启", "关闭"]) : "") +
+    (password ? choices("TLS 证书验证（YAML）", "verify", ["开启", "关闭"]) : "") +
+    (!password && state.login !== "手机号短信" ? "<p>此登录方式为实验性功能，可用性取决于网关配置。" +
+      (handoff ? "需先在本机官方客户端登录同一网关。" : "") + "</p>" : "") +
     examples(fields)
   );
 }
 
 function showStep() {
-  const tun = state.local === "系统 TUN";
-  const rules = tun ? (state.route === "自定义" ? "自定义路由" : state.route) : "DNS 与映射";
-  nodes[1].querySelector("strong").textContent = tun ? "分流规则" : "域名解析";
+  const rules = usesRoutes() ? (state.route === "自定义" ? "自定义路由" : state.route) : state.local === "网页应用" ? "浏览器设置" : "DNS 与映射";
+  nodes[1].querySelector("strong").textContent = usesRoutes() ? "分流规则" : "域名解析";
   const summary = [state.local, rules, state.outbound, state.protocol];
   nodes.forEach((node, index) => {
     node.setAttribute("aria-pressed", index === step);
@@ -104,6 +129,12 @@ flow.addEventListener("click", (event) => {
   const key = button.dataset.key;
   if (key) {
     state[key] = button.textContent;
+    if (key === "protocol") state.login = "账号密码";
+    if (key === "protocol" || key === "login") {
+      state.verify = "开启";
+      state.domain = "自动获取";
+      if (!accessModes().includes(state.local)) state.local = "独立 SOCKS5";
+    }
     showStep();
     panel.querySelector(`[data-key="${key}"][aria-pressed="true"]`).focus({ preventScroll: true });
   } else {

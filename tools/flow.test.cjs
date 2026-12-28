@@ -34,11 +34,12 @@ function demo() {
 
 test("split DNS and TUN route fields follow the active access mode", () => {
   const rules = demo();
-  for (const mode of ["系统 TUN", "SOCKS5"]) {
+  for (const mode of ["系统 TUN", "独立 SOCKS5", "统一 SOCKS5"]) {
     for (const dns of ["自动", "手动", "禁用"]) {
       const html = rules(mode, dns);
       assert.equal(html.includes("分域后缀"), mode === "系统 TUN" && dns !== "禁用");
-      assert.equal(html.includes("排除地址"), mode === "系统 TUN");
+      assert.equal(html.includes("排除地址"), mode !== "独立 SOCKS5");
+      assert.equal(html.includes("路由模式"), mode !== "独立 SOCKS5");
       assert.equal(html.includes("DNS 服务器"), dns === "手动");
       assert.ok(html.includes("域名映射"));
     }
