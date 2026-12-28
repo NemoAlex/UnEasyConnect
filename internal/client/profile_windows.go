@@ -8,20 +8,19 @@ import (
 
 func preserveProfileOwner(*os.File, os.FileInfo) error { return nil }
 
-// Share delete so that the holder can replace the original. Lock beyond EOF
-// to serialize cooperating writers without preventing normal profile reads.
+// MoveFileEx can reject replacement while the destination is open, even
+// with FILE_SHARE_DELETE. Hold a separate lock through the revision check
+// and rename. CREATE_NEW ensures we never delete a pre-existing file.
 func lockProfile(path string) (*os.File, error) {
-	name, err := windows.UTF16PtrFromString(path)
+	lockPath := path + ".uneasyconnect.lock"
+	name, err := windows.UTF16PtrFromString(lockPath)
 	if err != nil {
 		return nil, err
 	}
-	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	h, err := windows.CreateFile(name, windows.GENERIC_WRITE|windows.DELETE, 0, nil,
+		windows.CREATE_NEW, windows.FILE_ATTRIBUTE_TEMPORARY|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
 	if err != nil {
 		return nil, err
 	}
-	if err = windows.LockFileEx(h, windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &windows.Overlapped{OffsetHigh: 1}); err != nil {
-		windows.CloseHandle(h)
-		return nil, err
-	}
-	return os.NewFile(uintptr(h), path), nil
+	return os.NewFile(uintptr(h), lockPath), nil
 }

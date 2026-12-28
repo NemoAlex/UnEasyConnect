@@ -275,11 +275,6 @@ func (f *ProfileFile) prepareReplacement(tmp *os.File, path string) error {
 }
 
 func (f *ProfileFile) writeProfile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".uneasyconnect-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
 	if path == f.Path {
 		lock, e := lockProfile(path)
 		if e != nil {
@@ -287,6 +282,11 @@ func (f *ProfileFile) writeProfile(path string, data []byte) error {
 		}
 		defer lock.Close()
 	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".uneasyconnect-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(data)
 	if err == nil && path == f.Path {
 		err = f.prepareReplacement(tmp, path)

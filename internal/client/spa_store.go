@@ -131,7 +131,7 @@ func writeSPAStore(profile string, old, data []byte) error {
 	if err != nil || !bytes.Equal(current, old) {
 		return errors.New("SPA 换发凭据已变更")
 	}
-	info, err := lock.Stat()
+	info, err := os.Stat(profile)
 	if err != nil {
 		return err
 	}
