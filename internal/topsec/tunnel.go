@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const naConnect = "CONNECT 127.0.0.1:4430 HTTP/1.1\r\nhost:127.0.0.1\r\nUser-Agent: VONE-NA\r\nProxy-Connection: Keep-Alive\r\n\r\n"
@@ -47,7 +47,7 @@ func (c *Client) dialData(ctx context.Context) (net.Conn, error) {
 
 // OpenTunnel opens the verified NG/SM4 data channel without changing OS routes.
 // The caller owns the returned packet transport and must close it.
-func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
+func (c *Client) OpenTunnel(ctx context.Context) (*protocol.Tunnel, error) {
 	if c.closed || c.session == "" || c.dataEndpoint == "" {
 		return nil, errors.New("TopSAP authenticated session required")
 	}
@@ -124,7 +124,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (*easyconnect.Tunnel, error) {
 	}
 	c.tunnel = p
 	ok = true
-	return &easyconnect.Tunnel{IP: config.Address, PacketConn: p}, nil
+	return &protocol.Tunnel{IP: config.Address, PacketConn: p}, nil
 }
 
 type packetConn struct {
@@ -226,6 +226,6 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 }
 
 // Resources exposes authenticated split-route topology and DNS, never portal advertisements.
-func (c *Client) Resources() (easyconnect.Resources, error) {
+func (c *Client) Resources() (protocol.Resources, error) {
 	return parseRouteResources(c.loginInfo)
 }

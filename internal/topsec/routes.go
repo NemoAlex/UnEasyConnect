@@ -8,16 +8,16 @@ import (
 	"net/netip"
 	"strings"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // parseRouteResources recovers route topology, not a packet authorization policy.
 // As in ConfigureRouteForACL, source/port/time/action restrictions remain enforced
 // by the gateway. A deny rule must not punch a routing hole for overlapping grants.
-func parseRouteResources(data []byte) (easyconnect.Resources, error) {
+func parseRouteResources(data []byte) (protocol.Resources, error) {
 	cfg, err := parseNetworkConfig(data)
 	if err != nil {
-		return easyconnect.Resources{}, err
+		return protocol.Resources{}, err
 	}
 	var doc struct {
 		Net struct {
@@ -33,17 +33,17 @@ func parseRouteResources(data []byte) (easyconnect.Resources, error) {
 		} `json:"acl_list"`
 	}
 	if json.Unmarshal(data, &doc) != nil || doc.ACL == nil || len(doc.ACL) > 500 {
-		return easyconnect.Resources{}, errors.New("invalid or missing TopSAP route ACL (maximum 500 entries)")
+		return protocol.Resources{}, errors.New("invalid or missing TopSAP route ACL (maximum 500 entries)")
 	}
 	if doc.Net.Permit == nil || *doc.Net.Permit != 1 || doc.Net.Type == nil || *doc.Net.Type != 0 {
-		return easyconnect.Resources{}, errors.New("TopSAP automatic routes require split ACL mode (acl_permit=1, tunnel_type=0)")
+		return protocol.Resources{}, errors.New("TopSAP automatic routes require split ACL mode (acl_permit=1, tunnel_type=0)")
 	}
-	result := easyconnect.Resources{DNS: cfg.DNS}
+	result := protocol.Resources{DNS: cfg.DNS}
 	seen := map[netip.Prefix]bool{}
 	bypass := map[netip.Prefix]bool{}
 	for i, entry := range doc.ACL {
-		invalid := func() (easyconnect.Resources, error) {
-			return easyconnect.Resources{}, fmt.Errorf("unsupported or malformed TopSAP route ACL entry %d", i)
+		invalid := func() (protocol.Resources, error) {
+			return protocol.Resources{}, fmt.Errorf("unsupported or malformed TopSAP route ACL entry %d", i)
 		}
 		if len(entry.Exclusive) > 255 || len(entry.Extended) > 63 {
 			return invalid()
@@ -86,7 +86,7 @@ func parseRouteResources(data []byte) (easyconnect.Resources, error) {
 		}
 	}
 	if len(result.Routes) == 0 {
-		return easyconnect.Resources{}, errors.New("TopSAP ACL contains no IPv4 split routes")
+		return protocol.Resources{}, errors.New("TopSAP ACL contains no IPv4 split routes")
 	}
 	return result, nil
 }

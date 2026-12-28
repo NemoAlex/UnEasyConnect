@@ -17,12 +17,13 @@ import (
 
 	"github.com/boombuler/barcode/qr"
 	"github.com/pquerna/otp/totp"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 const reloginPath = "/vone/login/user_pswd_r"
 
-func (c *Client) prompt(ctx context.Context, ae *AuthError, ch easyconnect.Challenge) (string, error) {
+func (c *Client) prompt(ctx context.Context, ae *AuthError, ch protocol.Challenge) (string, error) {
 	if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
 		return "", ae
 	}
@@ -63,7 +64,7 @@ func (c *Client) challengeForm(ctx context.Context, ae *AuthError, user string, 
 }
 
 func (c *Client) promptCode(ctx context.Context, ae *AuthError, body []byte, cookies []*http.Cookie) (string, string, error) {
-	ch := easyconnect.Challenge{Kind: "sms"}
+	ch := protocol.Challenge{Kind: "sms"}
 	var reply struct {
 		ValidTime json.Number `json:"sms_valid_time"`
 	}
@@ -133,7 +134,7 @@ func (c *Client) totpForm(ctx context.Context, ae *AuthError, user, password str
 		if qrErr != nil {
 			return nil, qrErr
 		}
-		code, err = c.prompt(ctx, ae, easyconnect.Challenge{Kind: "bind-totp", Image: image})
+		code, err = c.prompt(ctx, ae, protocol.Challenge{Kind: "bind-totp", Image: image})
 	case c.opts.TOTPProvider != nil:
 		code, err = c.opts.TOTPProvider(ctx)
 	case c.opts.TOTPSecret != "":
@@ -142,7 +143,7 @@ func (c *Client) totpForm(ctx context.Context, ae *AuthError, user, password str
 			return nil, errors.New("TopSAP 无法生成 TOTP 动态口令")
 		}
 	default:
-		code, err = c.prompt(ctx, ae, easyconnect.Challenge{Kind: "totp"})
+		code, err = c.prompt(ctx, ae, protocol.Challenge{Kind: "totp"})
 	}
 	if err != nil {
 		return nil, err
@@ -206,7 +207,7 @@ func (c *Client) confirmRelogin(ctx context.Context, ae *AuthError, path string)
 	if !c.hasLoginCookie(path, "sv_un", "topsecsvkkk") {
 		return errors.New("TopSAP 缺少登录冲突凭据，未结束旧会话，请重新连接")
 	}
-	answer, err := c.prompt(ctx, ae, easyconnect.Challenge{
+	answer, err := c.prompt(ctx, ae, protocol.Challenge{
 		Kind: "topsec-kick", Message: "此账号已在其他设备登录。继续登录会断开旧会话，正在使用的连接也会中断。",
 	})
 	if err != nil {

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/atrustref/internal/zctcpip"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -22,7 +22,7 @@ func TestVIPChangeOnActiveSocket(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			bridge, server, _ := tunFixture(t)
 			tunnel := bridge.l3.l3Tunnel
-			transport := &easyconnect.Tunnel{IP: tunnel.localIP, PacketConn: bridge.l3}
+			transport := &protocol.Tunnel{IP: tunnel.localIP, PacketConn: bridge.l3}
 			dest := "10.20.0.2:53"
 			if mode == "tun" {
 				transport.PacketConn = bridge

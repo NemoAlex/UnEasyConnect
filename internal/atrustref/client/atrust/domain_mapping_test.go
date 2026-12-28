@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/atrustref/client"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -22,7 +22,7 @@ const mappedServices = `{"data":{"appList":{"data":{"appInfo":[{"apps":[
 		{"host":"api.test","port":"8443","protocol":"udp","ip":["10.0.0.5"]}]}
 ]}]}}}}`
 
-func mappedFixture(t *testing.T) (*Client, *routeServer, *easyconnect.Tunnel) {
+func mappedFixture(t *testing.T) (*Client, *routeServer, *protocol.Tunnel) {
 	t.Helper()
 	c, a, b := routeFixture(t)
 	if err := c.parseResource([]byte(mappedServices)); err != nil {
@@ -41,7 +41,7 @@ func mappedFixture(t *testing.T) (*Client, *routeServer, *easyconnect.Tunnel) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return c, a, &easyconnect.Tunnel{IP: ip, PacketConn: packet}
+	return c, a, &protocol.Tunnel{IP: ip, PacketConn: packet}
 }
 
 func TestTUNServiceMapping(t *testing.T) {

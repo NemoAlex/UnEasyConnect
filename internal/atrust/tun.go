@@ -10,10 +10,11 @@ import (
 	"strings"
 
 	"inet.af/netaddr"
+
 	refclient "uneasyconnect/internal/atrustref/client"
 	ref "uneasyconnect/internal/atrustref/client/atrust"
-	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/mappingdns"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -37,7 +38,7 @@ func tunDomainNames(rules refclient.DomainResources, dnsEnabled bool) ([]string,
 			continue
 		}
 		name := strings.TrimPrefix(key, ".")
-		if normalized, e := easyconnect.NormalizeHost(name); e != nil || normalized != name || len(grants) == 0 {
+		if normalized, e := protocol.NormalizeHost(name); e != nil || normalized != name || len(grants) == 0 {
 			continue
 		}
 		if strings.HasPrefix(key, ".") {
@@ -154,7 +155,7 @@ func domainPool(p systemtun.Plan, resources []refclient.IPResource, avoid []neti
 	return netip.Prefix{}
 }
 
-func (c *Client) EnableTUN(ctx context.Context, t *easyconnect.Tunnel, p systemtun.Plan, manualHosts map[string][]netip.Addr) error {
+func (c *Client) EnableTUN(ctx context.Context, t *protocol.Tunnel, p systemtun.Plan, manualHosts map[string][]netip.Addr) error {
 	o := c.tunOptions
 	if !o.Pool.IsValid() {
 		// Manual overrides have a single address list for every service.
@@ -186,7 +187,7 @@ func (c *Client) EnableTUN(ctx context.Context, t *easyconnect.Tunnel, p systemt
 		}
 		pool := o.Pool
 		o.AllowIP = func(ip netip.Addr) bool {
-			return easyconnect.ValidHostIP(ip) && !systemtun.IsReserved(ip) && ip != t.IP && !pool.Contains(ip) &&
+			return protocol.ValidHostIP(ip) && !systemtun.IsReserved(ip) && ip != t.IP && !pool.Contains(ip) &&
 				!slices.Contains(p.Exclude, ip) && !slices.ContainsFunc(p.Bypass, func(r netip.Prefix) bool { return r.Contains(ip) }) &&
 				(!p.Manual || p.Contains(ip))
 		}

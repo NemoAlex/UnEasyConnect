@@ -11,7 +11,8 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 	"golang.zx2c4.com/wireguard/tun/netstack"
-	"uneasyconnect/internal/easyconnect"
+
+	vpnproto "uneasyconnect/internal/protocol"
 )
 
 // A domain-aware packet transport may need an internal destination to keep
@@ -25,7 +26,7 @@ type Network struct {
 	network  *netstack.Net
 	resolver *HostResolver
 	device   tun.Device
-	tunnel   *easyconnect.Tunnel
+	tunnel   *vpnproto.Tunnel
 	router   packetRouter
 	once     sync.Once
 	errors   chan error
@@ -33,7 +34,7 @@ type Network struct {
 	wg       sync.WaitGroup
 }
 
-func New(t *easyconnect.Tunnel, dns []netip.Addr, hosts ...map[string][]netip.Addr) (*Network, error) {
+func New(t *vpnproto.Tunnel, dns []netip.Addr, hosts ...map[string][]netip.Addr) (*Network, error) {
 	device, network, err := netstack.CreateNetTUN([]netip.Addr{t.IP}, dns, 1400)
 	if err != nil {
 		return nil, err
@@ -127,7 +128,7 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 		}
 		dest, parseErr := netip.ParseAddr(host)
 		if parseErr != nil {
-			host, err = easyconnect.NormalizeHost(host)
+			host, err = vpnproto.NormalizeHost(host)
 			if err != nil {
 				return nil, err
 			}
@@ -145,7 +146,7 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 		mapped := len(n.resolver.hosts[host]) > 0
 		if protocol == "tcp" && n.tunnel.StreamDial != nil {
 			conn, err := n.tunnel.StreamDial(ctx, host, int(number), mapped, lookup)
-			if !errors.Is(err, easyconnect.ErrStreamUnhandled) {
+			if !errors.Is(err, vpnproto.ErrStreamUnhandled) {
 				return conn, err
 			}
 		}

@@ -7,8 +7,8 @@ import (
 	"net/netip"
 	"sort"
 
-	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/mappingdns"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -29,7 +29,7 @@ func prepareTUNHosts(p systemtun.Plan, self netip.Addr, sources ...map[string][]
 	hosts := make(map[string][]netip.Addr)
 	for _, source := range sources {
 		for name, ips := range source {
-			host, err := easyconnect.NormalizeHost(name)
+			host, err := protocol.NormalizeHost(name)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -40,7 +40,7 @@ func prepareTUNHosts(p systemtun.Plan, self netip.Addr, sources ...map[string][]
 	for host, ips := range hosts {
 		for _, ip := range ips {
 			allowed := p.Contains(ip)
-			if !easyconnect.ValidHostIP(ip) || ip == self {
+			if !protocol.ValidHostIP(ip) || ip == self {
 				allowed = false
 			}
 			for _, excluded := range p.Exclude {
@@ -63,7 +63,7 @@ func prepareTUNHosts(p systemtun.Plan, self netip.Addr, sources ...map[string][]
 	return hosts, domains, nil
 }
 
-func startTUNHosts(ctx context.Context, t *easyconnect.Tunnel, p systemtun.Plan, hosts map[string][]netip.Addr, install func(netip.AddrPort) (func() error, error)) (func() error, <-chan error, error) {
+func startTUNHosts(ctx context.Context, t *protocol.Tunnel, p systemtun.Plan, hosts map[string][]netip.Addr, install func(netip.AddrPort) (func() error, error)) (func() error, <-chan error, error) {
 	noop := func() error { return nil }
 	var dynamic []mappingdns.Dynamic
 	if d, ok := t.PacketConn.(mappingdns.Dynamic); ok && len(d.MappingNames()) > 0 {
@@ -87,7 +87,7 @@ func startTUNHosts(ctx context.Context, t *easyconnect.Tunnel, p systemtun.Plan,
 	}, dynamic...)
 }
 
-func startMappingDNS(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy *easyconnect.ResourcePolicy, install func(netip.AddrPort, []string) (func() error, error), dynamic ...mappingdns.Dynamic) (func() error, <-chan error, error) {
+func startMappingDNS(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy protocol.DomainLearner, install func(netip.AddrPort, []string) (func() error, error), dynamic ...mappingdns.Dynamic) (func() error, <-chan error, error) {
 	domains := make([]string, 0, len(hosts))
 	for host := range hosts {
 		domains = append(domains, host)

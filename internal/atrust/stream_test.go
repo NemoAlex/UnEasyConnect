@@ -11,6 +11,7 @@ import (
 	refclient "uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/resolve"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -180,7 +181,7 @@ func TestStreamUsesMappedIPAndRejectsOnlyOneConnection(t *testing.T) {
 		right.Close()
 		return left, nil
 	}}
-	tunnel := &easyconnect.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local, StreamDial: newStreamDial(core)}
+	tunnel := &protocol.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local, StreamDial: newStreamDial(core)}
 	n, err := vpn.New(tunnel, nil, map[string][]netip.Addr{"git.example": {netip.MustParseAddr("10.1.1.1")}}, map[string][]netip.Addr{"git.example": {ip}})
 	if err != nil {
 		t.Fatal(err)

@@ -10,7 +10,7 @@ import (
 	"unicode"
 
 	"uneasyconnect/internal/browserlogin"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const providerPath = "/vone/login/oauth2"
@@ -91,7 +91,7 @@ func (c *Client) loginProvider(ctx context.Context) error {
 	if c.method == "dingtalk" {
 		name = "钉钉扫码登录"
 	}
-	ch := easyconnect.Challenge{Kind: "oauth2", Message: name, LoginURL: entry.String(), OpenCAS: func(ctx context.Context) (string, error) {
+	ch := protocol.Challenge{Kind: "oauth2", Message: name, LoginURL: entry.String(), OpenCAS: func(ctx context.Context) (string, error) {
 		return browserlogin.OpenTopsec(ctx, entry.String(), portal.Host)
 	}}
 	raw, err := c.opts.ChallengeHandler(ctx, ch)

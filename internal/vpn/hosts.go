@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"sync"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type HostResolver struct {
@@ -14,20 +14,20 @@ type HostResolver struct {
 	next   map[string]uint64
 	mu     sync.Mutex
 	dns    func(context.Context, string) ([]string, error)
-	policy *easyconnect.ResourcePolicy
+	policy protocol.DomainLearner
 }
 
 // Later maps override earlier maps, so user mappings override server mappings.
-func NewHostResolver(dns func(context.Context, string) ([]string, error), policy *easyconnect.ResourcePolicy, sources ...map[string][]netip.Addr) (*HostResolver, error) {
+func NewHostResolver(dns func(context.Context, string) ([]string, error), policy protocol.DomainLearner, sources ...map[string][]netip.Addr) (*HostResolver, error) {
 	r := &HostResolver{hosts: make(map[string][]netip.Addr), next: make(map[string]uint64), dns: dns, policy: policy}
 	for _, source := range sources {
 		for name, ips := range source {
-			host, err := easyconnect.NormalizeHost(name)
+			host, err := protocol.NormalizeHost(name)
 			if err != nil || len(ips) == 0 {
 				return nil, errors.New("invalid static hostname mapping")
 			}
 			for _, ip := range ips {
-				if !easyconnect.ValidHostIP(ip) {
+				if !protocol.ValidHostIP(ip) {
 					return nil, errors.New("invalid static IPv4 address")
 				}
 			}
@@ -41,7 +41,7 @@ func (r *HostResolver) Lookup(ctx context.Context, name string) (netip.Addr, err
 	if err := ctx.Err(); err != nil {
 		return netip.Addr{}, err
 	}
-	host, err := easyconnect.NormalizeHost(name)
+	host, err := protocol.NormalizeHost(name)
 	if err != nil {
 		return netip.Addr{}, err
 	}

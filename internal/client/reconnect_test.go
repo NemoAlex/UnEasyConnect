@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 func TestReconnectPolicy(t *testing.T) {
@@ -124,8 +125,8 @@ type reconnectClient struct {
 
 func (c *reconnectClient) Login(context.Context, string, string) error { c.logins++; return nil }
 func (c *reconnectClient) Close()                                      { c.closed = true }
-func (c *reconnectClient) OpenTunnel(context.Context) (*easyconnect.Tunnel, error) {
-	return &easyconnect.Tunnel{IP: c.ip, PacketConn: c.packets}, nil
+func (c *reconnectClient) OpenTunnel(context.Context) (*protocol.Tunnel, error) {
+	return &protocol.Tunnel{IP: c.ip, PacketConn: c.packets}, nil
 }
 func (c *reconnectClient) Resources() (easyconnect.Resources, error) { return c.resources, nil }
 func (c *reconnectClient) KeepAlive(context.Context) error           { return easyconnect.ErrSessionExpired }

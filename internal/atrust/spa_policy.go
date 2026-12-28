@@ -10,7 +10,7 @@ import (
 	ref "uneasyconnect/internal/atrustref/client/atrust"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // verifiedSPAPolicy is the output from the controller's standalone
@@ -37,7 +37,7 @@ type spaResource struct {
 // only when it has a usable TP domain. Bare names do not authorize dials.
 func (p verifiedSPAPolicy) hasResourceDomain() bool {
 	valid := func(domain string) bool {
-		_, err := easyconnect.NormalizeHost(strings.TrimPrefix(strings.TrimSpace(domain), "*."))
+		_, err := protocol.NormalizeHost(strings.TrimPrefix(strings.TrimSpace(domain), "*."))
 		return err == nil
 	}
 	for _, r := range p.tpResources {

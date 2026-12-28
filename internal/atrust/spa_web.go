@@ -14,7 +14,7 @@ import (
 	"time"
 
 	ref "uneasyconnect/internal/atrustref/client/atrust"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/resourceinfo"
 )
 
@@ -55,7 +55,7 @@ func webHost(host string) string {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return ip.Unmap().String()
 	}
-	h, _ := easyconnect.NormalizeHost(host)
+	h, _ := protocol.NormalizeHost(host)
 	return h
 }
 

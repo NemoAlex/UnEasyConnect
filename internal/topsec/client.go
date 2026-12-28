@@ -11,7 +11,7 @@ import (
 	"net/url"
 
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type Client struct {
@@ -22,7 +22,7 @@ type Client struct {
 	passwordChangeCredential [32]byte
 	entry                    *url.URL
 	http                     *http.Client
-	opts                     easyconnect.Options
+	opts                     protocol.Options
 	authHTTP                 *http.Client
 	session                  string
 	pendingSession           string
@@ -50,7 +50,7 @@ type ProbeResult struct {
 	Limitation     string `json:"limitation"`
 }
 
-func gatewayTLSConfig(o easyconnect.Options) *tls.Config {
+func gatewayTLSConfig(o protocol.Options) *tls.Config {
 	cfg := o.GatewayTLSConfig()
 	// Some TopWebServer portals require RSA key exchange, disabled by Go's
 	// defaults. Limit the explicit compatibility suites to AES, never RC4/3DES.
@@ -61,11 +61,11 @@ func gatewayTLSConfig(o easyconnect.Options) *tls.Config {
 	return cfg
 }
 
-func New(o easyconnect.Options) (*Client, error) {
+func New(o protocol.Options) (*Client, error) {
 	return NewWithMethod(o, "")
 }
 
-func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
+func NewWithMethod(o protocol.Options, method string) (*Client, error) {
 	switch method {
 	case "password":
 		method = ""
@@ -77,12 +77,11 @@ func NewWithMethod(o easyconnect.Options, method string) (*Client, error) {
 	default:
 		return nil, errors.New("TopSAP 登录方式无效")
 	}
-	validator, err := easyconnect.New(o)
+	u, _, err := o.Validate()
 	if err != nil {
 		return nil, err
 	}
-	validator.Close()
-	u, _ := url.Parse(o.Server)
+
 	cfg := gatewayTLSConfig(o)
 	tr := &http.Transport{DialContext: o.Dialer.DialContext, TLSClientConfig: cfg, TLSHandshakeTimeout: o.Timeout, ResponseHeaderTimeout: o.Timeout, MaxResponseHeaderBytes: 64 << 10}
 	jar, _ := cookiejar.New(nil)
@@ -125,7 +124,7 @@ func (c *Client) Probe(ctx context.Context) (ProbeResult, error) {
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return result, fmt.Errorf("TopSAP auth configuration: %w", &easyconnect.HTTPStatusError{Status: res.StatusCode})
+		return result, fmt.Errorf("TopSAP auth configuration: %w", &protocol.HTTPStatusError{Status: res.StatusCode})
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
 	if err != nil {

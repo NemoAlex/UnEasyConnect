@@ -11,7 +11,7 @@ import (
 	"sync"
 
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/socks5"
 )
 
@@ -22,10 +22,10 @@ func unifiedTarget(address string) (string, uint16, error) {
 		return "", 0, errors.New("invalid target")
 	}
 	if ip, e := netip.ParseAddr(host); e == nil {
-		if !easyconnect.ValidHostIP(ip) {
+		if !protocol.ValidHostIP(ip) {
 			return "", 0, errors.New("invalid IPv4 target")
 		}
-	} else if host, err = easyconnect.NormalizeHost(host); err != nil {
+	} else if host, err = protocol.NormalizeHost(host); err != nil {
 		return "", 0, err
 	}
 	return host, uint16(n), nil

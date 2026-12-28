@@ -11,6 +11,7 @@ import (
 
 	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -100,7 +101,7 @@ func TestTUNCoexistenceNotice(t *testing.T) {
 	ctx = diagnostic.Start(diagnostic.WithSink(ctx, func(line string) { debug.WriteString(line + "\n") }), "easyconnect")
 	var notices []string
 	ctx = WithRouteNotice(ctx, func(message string) { notices = append(notices, message) })
-	tunnel := &easyconnect.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
+	tunnel := &protocol.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
 	if err := runTUN(ctx, &reconnectClient{}, tunnel, plan, nil, &output, cancel, current); err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +144,7 @@ func TestTUNPeerConflictBoundaries(t *testing.T) {
 	for _, kind := range []string{"manual", "pending-peer", "guarded", "mapped", "endpoint", "duplicate-domain"} {
 		t.Run(kind, func(t *testing.T) {
 			existing.tunReady = kind != "pending-peer"
-			tunnel := &easyconnect.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
+			tunnel := &protocol.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
 			p := systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/24")}}
 			var hosts map[string][]netip.Addr
 			want := "192.0.2.0/25"
@@ -226,7 +227,7 @@ func TestTUNOpenFailureDiagnostics(t *testing.T) {
 				plan.Report(systemtun.RouteEvent{Prefix: host, Action: "skip", Reason: "other_tunnel"})
 				return tunRuntimeSession{close: func() error { closed = true; return nil }}, nil
 			}}
-			err := runTUNRuntime(ctx, &reconnectClient{}, &easyconnect.Tunnel{}, p, nil, &output, func() { t.Fatal("unexpected readiness") }, runtime)
+			err := runTUNRuntime(ctx, &reconnectClient{}, &protocol.Tunnel{}, p, nil, &output, func() { t.Fatal("unexpected readiness") }, runtime)
 			if err == nil || retrySession(err) || closed != (kind == "invalid-skip") || output.Len() != 0 || strings.Contains(debug.String(), "private.example") {
 				t.Fatal("unsafe setup failure or missing cleanup")
 			}
@@ -288,7 +289,7 @@ func TestTUNPlainAutomaticAndVirtualPool(t *testing.T) {
 			}
 			return &testRouteLink{}, nil
 		}
-		tunnel := &easyconnect.Tunnel{IP: ip("203.0.113.2")}
+		tunnel := &protocol.Tunnel{IP: ip("203.0.113.2")}
 		if pool {
 			tunnel.PacketConn = &testPoolTransport{}
 		}

@@ -10,7 +10,6 @@ import (
 	"log"
 	"net"
 	"net/netip"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,21 +22,21 @@ import (
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/browserlogin"
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type transport struct {
 	spa interface {
-		easyconnect.Dialer
+		protocol.Dialer
 		KnockContext(context.Context, string) error
 	}
 	spaGateway string
 	spaMu      sync.RWMutex
 	spaRouted  func(netip.Addr) bool
 	spaNodes   map[string]bool // Immutable once published. Route probes read concurrently.
-	easyconnect.Dialer
+	protocol.Dialer
 	config     *tls.Config
-	tunnelPins map[string]easyconnect.Fingerprints
+	tunnelPins map[string]protocol.Fingerprints
 }
 
 func (d *transport) ExcludeIP(net.IP) {}
@@ -48,12 +47,12 @@ func (d *transport) TunnelTLSConfig(address string) *tls.Config {
 		return d.config
 	}
 	if pins := d.tunnelPins[address]; len(pins) > 0 {
-		return (easyconnect.Options{Fingerprints: pins}).GatewayTLSConfig()
+		return (protocol.Options{Fingerprints: pins}).GatewayTLSConfig()
 	}
 	return d.config
 }
 
-func (c *Client) SetTunnelFingerprints(pins map[string]easyconnect.Fingerprints) {
+func (c *Client) SetTunnelFingerprints(pins map[string]protocol.Fingerprints) {
 	c.d.tunnelPins = pins
 }
 
@@ -73,7 +72,7 @@ type Client struct {
 	spaWeb          *spaWebAccess
 	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
 	closed          bool
-	opts            easyconnect.Options
+	opts            protocol.Options
 	method          string
 	domain          string
 	rememberDomain  bool
@@ -87,17 +86,13 @@ type Client struct {
 	login           auth.LoginResult
 }
 
-func New(o easyconnect.Options, domain, device string) (*Client, error) {
-	validator, err := easyconnect.New(o)
+func New(o protocol.Options, domain, device string) (*Client, error) {
+	u, portText, err := o.Validate()
 	if err != nil {
 		return nil, err
 	}
-	validator.Close()
-	u, _ := url.Parse(o.Server)
-	port := 443
-	if u.Port() != "" {
-		port, _ = strconv.Atoi(u.Port())
-	}
+
+	port, _ := strconv.Atoi(portText)
 	return &Client{opts: o, device: device, domain: domain, host: u.Hostname(), port: port, d: &transport{Dialer: o.Dialer, config: o.GatewayTLSConfig()}}, nil
 }
 func (c *Client) newSession(ctx context.Context) *auth.Session {
@@ -125,7 +120,7 @@ func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
 			if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
 				return authchallenge.ExternalLoginResponse{}, errors.New("aTrust 浏览器登录需要手动连接")
 			}
-			prompt := easyconnect.Challenge{Kind: string(ch.Kind), LoginURL: ch.LoginURL, Scan: ch.Scan}
+			prompt := protocol.Challenge{Kind: string(ch.Kind), LoginURL: ch.LoginURL, Scan: ch.Scan}
 			if ch.Kind == authchallenge.ExternalLoginCAS {
 				gateway := net.JoinHostPort(c.host, strconv.Itoa(c.port))
 				prompt.OpenCAS = func(ctx context.Context) (string, error) { return browserlogin.OpenCAS(ctx, ch.LoginURL, gateway) }
@@ -140,7 +135,7 @@ func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
 			if (c.opts.NonInteractive && !c.AllowWebCaptcha) || c.opts.ChallengeHandler == nil {
 				return authchallenge.TextCaptchaResponse{}, errors.New("aTrust 需要字符验证码，请手动连接")
 			}
-			code, err := c.opts.ChallengeHandler(ctx, easyconnect.Challenge{Kind: "captcha", Image: ch.Image, CanSwitchCaptcha: true})
+			code, err := c.opts.ChallengeHandler(ctx, protocol.Challenge{Kind: "captcha", Image: ch.Image, CanSwitchCaptcha: true})
 			return authchallenge.TextCaptchaResponse{Code: code}, err
 		},
 		ClickCaptcha: func(ch authchallenge.ClickCaptchaChallenge) (authchallenge.ClickCaptchaResponse, error) {
@@ -159,7 +154,7 @@ func (c *Client) challenges(ctx context.Context) authchallenge.Handler {
 			if err := ctx.Err(); err != nil {
 				return authchallenge.CodeResponse{}, err
 			}
-			prompt := easyconnect.Challenge{Message: ch.Message, CanRebindTOTP: ch.CanRebindTOTP, Image: ch.Image, Recipient: ch.Recipient, Kind: string(ch.Kind), Required: ch.Required}
+			prompt := protocol.Challenge{Message: ch.Message, CanRebindTOTP: ch.CanRebindTOTP, Image: ch.Image, Recipient: ch.Recipient, Kind: string(ch.Kind), Required: ch.Required}
 			prompt.WaitForQR = ch.WaitForQR
 			for _, item := range ch.Choices {
 				prompt.Choices = append(prompt.Choices, displayLabel(item))
@@ -307,7 +302,7 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 			}
 		}
 	}
-	ch := easyconnect.Challenge{Kind: "domain", Choices: labels, Required: 1, Message: message}
+	ch := protocol.Challenge{Kind: "domain", Choices: labels, Required: 1, Message: message}
 	// Multiple browser entries can share a single domain.
 	if c.AllowRememberDomain && slices.ContainsFunc(domains[1:], func(d loginTarget) bool { return d.domain != domains[0].domain }) {
 		c.rememberDomain = true
@@ -499,7 +494,7 @@ func (c *Client) prepareTunnel(ctx context.Context) (ref.SetupOptions, error) {
 	}, nil
 }
 
-func (c *Client) OpenTunnel(ctx context.Context) (tunnel *easyconnect.Tunnel, err error) {
+func (c *Client) OpenTunnel(ctx context.Context) (tunnel *protocol.Tunnel, err error) {
 	defer func() {
 		if err != nil {
 			c.sessionMu.Lock()
@@ -540,11 +535,11 @@ func (c *Client) OpenTunnel(ctx context.Context) (tunnel *easyconnect.Tunnel, er
 	if c.spaWeb != nil && c.d.verifiedGateway() {
 		c.spaPlan.setWebApps(options.ResourceData, c.core.NodeGroups)
 	}
-	return &easyconnect.Tunnel{IP: addr, PacketConn: conn, StreamDial: c.streamDial(), ResourceInfo: entries}, nil
+	return &protocol.Tunnel{IP: addr, PacketConn: conn, StreamDial: c.streamDial(), ResourceInfo: entries}, nil
 }
 
-func (c *Client) Resources() (easyconnect.Resources, error) {
-	var r easyconnect.Resources
+func (c *Client) Resources() (protocol.Resources, error) {
+	var r protocol.Resources
 	if c.core == nil {
 		return r, errors.New("aTrust tunnel not initialized")
 	}
@@ -591,13 +586,13 @@ func (c *Client) AssignedDNS() ([]netip.Addr, error) {
 func staticHosts(mappings map[string][]net.IP) map[string][]netip.Addr {
 	var hosts map[string][]netip.Addr
 	for name, ips := range mappings {
-		host, err := easyconnect.NormalizeHost(name)
+		host, err := protocol.NormalizeHost(name)
 		if err != nil {
 			continue
 		}
 		for _, ip := range ips {
 			addr, ok := netip.AddrFromSlice(ip.To4())
-			if !ok || !easyconnect.ValidHostIP(addr) || slices.Contains(hosts[host], addr) {
+			if !ok || !protocol.ValidHostIP(addr) || slices.Contains(hosts[host], addr) {
 				continue
 			}
 			if hosts == nil {
@@ -640,7 +635,7 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 	// An invalid SID during keepalive is recoverable. A denied login is not.
 	if errors.Is(err, auth.ErrSessionInvalid) {
 		c.invalidateSession()
-		return easyconnect.ErrSessionExpired
+		return protocol.ErrSessionExpired
 	}
 	if ctx.Err() != nil {
 		c.stopSPA()

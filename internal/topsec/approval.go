@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 var errQRExpired = errors.New("TopSAP 登录二维码已过期，请重新连接")
@@ -23,8 +23,8 @@ func (c *Client) portalURL() url.URL {
 	return url.URL{Scheme: "https", Host: net.JoinHostPort(c.entry.Hostname(), port)}
 }
 
-func (c *Client) approvalChallenge(ctx context.Context) (easyconnect.Challenge, string, error) {
-	var ch easyconnect.Challenge
+func (c *Client) approvalChallenge(ctx context.Context) (protocol.Challenge, string, error) {
+	var ch protocol.Challenge
 	u := c.portalURL()
 	if c.method == "qrcode" {
 		b, headers, err := c.authRequestWithHeaders(ctx, c.authEndpoint, "/vone/login/qrcode", nil)
@@ -77,7 +77,7 @@ func (c *Client) loginApproval(ctx context.Context) error {
 	var session string
 	var err error
 	for attempt := 0; attempt < 2; attempt++ {
-		var ch easyconnect.Challenge
+		var ch protocol.Challenge
 		var query string
 		ch, query, err = c.approvalChallenge(ctx)
 		if err != nil {
@@ -99,7 +99,7 @@ func (c *Client) loginApproval(ctx context.Context) error {
 
 // The UI may close while it is awaiting a poll. Join the network worker
 // before returning so cancellation cannot race a refresh or Client.Close.
-func (c *Client) waitForApproval(ctx context.Context, ch easyconnect.Challenge, query string) (string, error) {
+func (c *Client) waitForApproval(ctx context.Context, ch protocol.Challenge, query string) (string, error) {
 	pollCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	start, done := make(chan struct{}), make(chan struct{})

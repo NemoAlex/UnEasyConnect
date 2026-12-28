@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // netTun hands packets to Read on an unbuffered channel. A final ACK or
@@ -18,7 +18,7 @@ func TestDrainDeviceAfterWriteFailure(t *testing.T) {
 	if err := local.SetWriteDeadline(time.Now().Add(-time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	n, err := New(&easyconnect.Tunnel{IP: netip.MustParseAddr("192.0.2.8"), PacketConn: local}, nil)
+	n, err := New(&protocol.Tunnel{IP: netip.MustParseAddr("192.0.2.8"), PacketConn: local}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -13,7 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -42,20 +43,20 @@ type Dynamic interface {
 	MappingNames() []string
 }
 
-func mappingResolvers(hosts map[string][]netip.Addr, policy *easyconnect.ResourcePolicy, dynamic []Dynamic) (map[string]resolver, error) {
+func mappingResolvers(hosts map[string][]netip.Addr, policy protocol.DomainLearner, dynamic []Dynamic) (map[string]resolver, error) {
 	static, err := vpn.NewHostResolver(nil, policy, hosts)
 	if err != nil {
 		return nil, err
 	}
 	resolvers := make(map[string]resolver, len(hosts))
 	for name := range hosts {
-		host, _ := easyconnect.NormalizeHost(name)
+		host, _ := protocol.NormalizeHost(name)
 		resolvers[host] = static
 	}
 	for _, d := range dynamic {
 		for _, name := range d.MappingNames() {
 			bare := strings.TrimPrefix(name, ".")
-			if normalized, err := easyconnect.NormalizeHost(bare); err != nil || normalized != bare {
+			if normalized, err := protocol.NormalizeHost(bare); err != nil || normalized != bare {
 				return nil, errors.New("invalid dynamic mapping name")
 			}
 			resolvers[name] = d
@@ -64,7 +65,7 @@ func mappingResolvers(hosts map[string][]netip.Addr, policy *easyconnect.Resourc
 	return resolvers, nil
 }
 
-func Start(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy *easyconnect.ResourcePolicy, dynamic ...Dynamic) (*Server, error) {
+func Start(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy protocol.DomainLearner, dynamic ...Dynamic) (*Server, error) {
 	resolvers, err := mappingResolvers(hosts, policy, dynamic)
 	if err != nil {
 		return nil, err
@@ -190,7 +191,7 @@ func (s *Server) reply(query []byte, network string) []byte {
 		return nil
 	}
 	q := request.Questions[0]
-	host, err := easyconnect.NormalizeHost(q.Name.String())
+	host, err := protocol.NormalizeHost(q.Name.String())
 	response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.Header.ID, Response: true, RecursionDesired: request.Header.RecursionDesired, RecursionAvailable: true}, Questions: request.Questions}
 	if err != nil || q.Class != dnsmessage.ClassINET {
 		response.Header.RCode = dnsmessage.RCodeRefused

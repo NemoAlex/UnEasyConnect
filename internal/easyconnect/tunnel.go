@@ -20,7 +20,9 @@ import (
 	"time"
 
 	utls "github.com/refraction-networking/utls"
+
 	diag "uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/resourceinfo"
 )
 
@@ -136,18 +138,13 @@ func (c *Client) token(ctx context.Context) ([48]byte, error) {
 	return token, nil
 }
 
-// ErrStreamUnhandled requests packet transport for the same resolved target.
-var ErrStreamUnhandled = errors.New("stream dialer declined")
+var ErrStreamUnhandled = protocol.ErrStreamUnhandled
 
-// StreamDialFunc can dial a domain directly or resolve it with the VPN resolver.
-// mapped lets an explicit host mapping take priority over remote resolution.
-type StreamDialFunc func(ctx context.Context, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (net.Conn, error)
+type StreamDialFunc = protocol.StreamDialFunc
 
 type Tunnel struct {
 	ResourceInfo    []resourceinfo.Entry // Optional read-only display data from the active protocol.
 	Policy          *ResourcePolicy
-	PacketConn      io.ReadWriteCloser // Packet-oriented transport supplied by other VPN protocols.
-	StreamDial      StreamDialFunc
 	IP              netip.Addr
 	control, tx, rx net.Conn
 	once            sync.Once
@@ -174,10 +171,6 @@ func (t *Tunnel) currentToken() [48]byte {
 
 func (t *Tunnel) Close() error {
 	t.once.Do(func() {
-		if t.PacketConn != nil {
-			t.PacketConn.Close()
-			return
-		}
 		t.mu.Lock()
 		t.closed = true
 		if t.cancel != nil {
@@ -197,13 +190,6 @@ func (t *Tunnel) Close() error {
 func (t *Tunnel) WritePacket(p []byte) error {
 	if t.Policy != nil && !t.Policy.Allow(p) {
 		return nil
-	}
-	if t.PacketConn != nil {
-		n, err := t.PacketConn.Write(p)
-		if err == nil && n != len(p) {
-			return io.ErrShortWrite
-		}
-		return err
 	}
 	if len(p) < 20 || p[0]>>4 != 4 || int(binary.BigEndian.Uint16(p[2:4])) != len(p) {
 		return errors.New("invalid outbound IPv4 packet")
@@ -239,11 +225,17 @@ func (t *Tunnel) writeIPv4Locked(p []byte) (bool, error) {
 // TLS is a stream: reconstruct packets using IPv4 total length rather than
 // assuming each Read corresponds to one IP packet.
 func (t *Tunnel) ReadPacket() ([]byte, error) {
-	if t.PacketConn != nil {
-		b := make([]byte, 65535)
-		n, err := t.PacketConn.Read(b)
-		return b[:n], err
+	return t.readPacket(nil)
+}
+
+func (t *Tunnel) ReadPacketInto(b []byte) ([]byte, error) {
+	if len(b) < protocol.MaxPacketSize {
+		return nil, io.ErrShortBuffer
 	}
+	return t.readPacket(b)
+}
+
+func (t *Tunnel) readPacket(b []byte) ([]byte, error) {
 	t.rxMu.Lock()
 	defer t.rxMu.Unlock()
 	for attempt := 0; attempt < 3; {
@@ -251,7 +243,7 @@ func (t *Tunnel) ReadPacket() ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		p, err := readIPv4(conn)
+		p, err := readIPv4Into(conn, b)
 		if err == nil {
 			if t.isDataHeartbeatReply(p) {
 				diag.Printf(t.ctx, "easyconnect.data heartbeat_ack")
@@ -284,7 +276,13 @@ func (t *Tunnel) ReadPacket() ([]byte, error) {
 	return nil, errors.New("VPN receive channel repeatedly closed")
 }
 func readIPv4(r io.Reader) ([]byte, error) {
-	h := make([]byte, 20)
+	return readIPv4Into(r, nil)
+}
+func readIPv4Into(r io.Reader, b []byte) ([]byte, error) {
+	if len(b) < 20 {
+		b = make([]byte, 20)
+	}
+	h := b[:20]
 	if _, err := io.ReadFull(r, h); err != nil {
 		return nil, err
 	}
@@ -293,8 +291,11 @@ func readIPv4(r io.Reader) ([]byte, error) {
 	if h[0]>>4 != 4 || ihl < 20 || size < ihl {
 		return nil, errors.New("invalid inbound IPv4 header")
 	}
-	p := make([]byte, size)
-	copy(p, h)
+	if len(b) < size {
+		b = make([]byte, size)
+		copy(b, h)
+	}
+	p := b[:size]
 	_, err := io.ReadFull(r, p[20:])
 	return p, err
 }
@@ -328,7 +329,7 @@ func (c *Client) OpenEnrolledTunnel(ctx context.Context, username, password stri
 		return nil, ctx.Err()
 	case <-time.After(time.Until(c.enrolledAt.Add(2 * time.Second))):
 	}
-	tunnel, err := c.OpenTunnel(ctx)
+	tunnel, err := c.openTunnel(ctx)
 	if err == nil || ctx.Err() != nil {
 		return tunnel, err
 	}
@@ -341,10 +342,10 @@ func (c *Client) OpenEnrolledTunnel(ctx context.Context, username, password stri
 	if err := c.login(ctx, username, password, true); err != nil {
 		return nil, fmt.Errorf("EasyConnect 设备登记后重新登录失败：%w", err)
 	}
-	return c.OpenTunnel(ctx)
+	return c.openTunnel(ctx)
 }
 
-func (c *Client) OpenTunnel(ctx context.Context) (t *Tunnel, err error) {
+func (c *Client) openTunnel(ctx context.Context) (t *Tunnel, err error) {
 	c.resourceView = nil
 	sessionCtx := context.WithoutCancel(ctx)
 	ctx, cancel := context.WithTimeout(ctx, c.timeout*4)
@@ -535,3 +536,29 @@ func (e *ChannelRejectedError) Error() string {
 }
 
 func (t *Tunnel) AllowsPacket(p []byte) bool { return t.Policy != nil && t.Policy.Allow(p) }
+
+// OpenTunnel adapts EasyConnect's framed TLS channels to packet I/O.
+func (c *Client) OpenTunnel(ctx context.Context) (*protocol.Tunnel, error) {
+	t, err := c.openTunnel(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return c.Transport(t), nil
+}
+func (c *Client) Transport(t *Tunnel) *protocol.Tunnel {
+	result := &protocol.Tunnel{ResourceInfo: t.ResourceInfo, PacketConn: t, IP: t.IP, StartKeepAlive: func() { c.StartKeepAlive(t) }}
+	if t.Policy != nil {
+		result.Policy = t.Policy
+	}
+	return result
+}
+func (t *Tunnel) Read(buf []byte) (int, error) {
+	packet, err := t.ReadPacketInto(buf)
+	return len(packet), err
+}
+func (t *Tunnel) Write(packet []byte) (int, error) {
+	if err := t.WritePacket(packet); err != nil {
+		return 0, err
+	}
+	return len(packet), nil
+}

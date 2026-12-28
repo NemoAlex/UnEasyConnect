@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"sync"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type Listener interface {
@@ -21,7 +21,7 @@ type Listener interface {
 // sockets: every exact hostname retains its own session's resource policy.
 var windowsDNS sharedDNS
 
-func StartTUN(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy *easyconnect.ResourcePolicy, dynamic ...Dynamic) (Listener, error) {
+func StartTUN(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.Addr, policy protocol.DomainLearner, dynamic ...Dynamic) (Listener, error) {
 	if runtime.GOOS != "windows" {
 		return Start(ctx, hosts, upstream, policy, dynamic...)
 	}
@@ -66,7 +66,7 @@ func (r *registration) Close() error {
 	return nil
 }
 
-func (d *sharedDNS) acquire(hosts map[string][]netip.Addr, policy *easyconnect.ResourcePolicy, addr netip.AddrPort, dynamic ...Dynamic) (*registration, error) {
+func (d *sharedDNS) acquire(hosts map[string][]netip.Addr, policy protocol.DomainLearner, addr netip.AddrPort, dynamic ...Dynamic) (*registration, error) {
 	resolvers, err := mappingResolvers(hosts, policy, dynamic)
 	if err != nil {
 		return nil, err

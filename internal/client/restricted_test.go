@@ -10,6 +10,7 @@ import (
 
 	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -64,11 +65,11 @@ func TestRestrictedTUNNotice(t *testing.T) {
 	defer cancel()
 	var out strings.Builder
 	noop := func() error { return nil }
-	err := runTUNRuntime(ctx, &reconnectClient{}, &easyconnect.Tunnel{}, p, nil, &out, cancel, tunRuntime{
+	err := runTUNRuntime(ctx, &reconnectClient{}, &protocol.Tunnel{}, p, nil, &out, cancel, tunRuntime{
 		open: func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error) {
 			return tunRuntimeSession{name: "mock", close: noop}, nil
 		},
-		hosts: func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
+		hosts: func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
 			return noop, nil, nil
 		},
 	})

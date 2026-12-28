@@ -10,7 +10,7 @@ import (
 	refclient "uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/resolve"
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type streamCore interface {
@@ -20,12 +20,12 @@ type streamCore interface {
 	DialTCP(context.Context, *net.TCPAddr) (net.Conn, error)
 }
 
-func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
+func newStreamDial(core streamCore) protocol.StreamDialFunc {
 	var tcp, l3, miss, dns sync.Once
 	return func(ctx context.Context, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (net.Conn, error) {
 		var domain refclient.DomainResource
 		if _, err := netip.ParseAddr(host); err != nil {
-			host, err = easyconnect.NormalizeHost(host)
+			host, err = protocol.NormalizeHost(host)
 			if err != nil {
 				return nil, err
 			}
@@ -43,7 +43,7 @@ func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
 				// ProxyTarget resolves and binds this name to a private stack
 				// destination. Never require an unrelated IP grant for it.
 				l3.Do(func() { diagnostic.Printf(ctx, "atrust.stream channel=l3") })
-				return nil, easyconnect.ErrStreamUnhandled
+				return nil, protocol.ErrStreamUnhandled
 			}
 			if mapped || domain.Mapping != nil {
 				domain.AddrPretend = false
@@ -75,7 +75,7 @@ func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
 		}
 		if domain.AppID == "" && core.HasL3TCP(addr.IP, port) {
 			l3.Do(func() { diagnostic.Printf(ctx, "atrust.stream channel=l3") })
-			return nil, easyconnect.ErrStreamUnhandled
+			return nil, protocol.ErrStreamUnhandled
 		}
 		miss.Do(func() { diagnostic.Printf(ctx, "atrust.stream result=no_resource") })
 		return nil, refclient.ErrResourceNotFound
@@ -84,7 +84,7 @@ func newStreamDial(core streamCore) easyconnect.StreamDialFunc {
 
 // Keep the existing tunnel and manual host rules authoritative. An SPA
 // proxy alone never grants access to a host, port or ordinary L3 resource.
-func (c *Client) streamDial() easyconnect.StreamDialFunc {
+func (c *Client) streamDial() protocol.StreamDialFunc {
 	tunnel := newStreamDial(c.core)
 	web, d := c.spaWeb, c.d
 	if web == nil || !d.verifiedGateway() {

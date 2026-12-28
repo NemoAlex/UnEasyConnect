@@ -8,7 +8,8 @@ import (
 
 	"gitee.com/Trisia/gotlcp/tlcp"
 	"github.com/emmansun/gmsm/smx509"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // TLCPConfig uses the SM-aware certificate parser. A crypto/x509.CertPool
@@ -28,7 +29,7 @@ func TLCPConfig(caPEM []byte, insecure bool) (*tlcp.Config, error) {
 // DialTLCP performs a handshake only. It preserves the selected direct/SOCKS
 // dialer, verifies certificates by default, and never retries using ordinary TLS.
 // Authentication, HTTP and exchange frames are separate layers.
-func DialTLCP(ctx context.Context, d easyconnect.Dialer, address string, timeout time.Duration, config *tlcp.Config) (*tlcp.Conn, error) {
+func DialTLCP(ctx context.Context, d protocol.Dialer, address string, timeout time.Duration, config *tlcp.Config) (*tlcp.Conn, error) {
 	if d == nil || config == nil || timeout <= 0 {
 		return nil, errors.New("TLCP dialer, config and positive timeout required")
 	}
@@ -85,15 +86,15 @@ func (c *Client) gatewayTLCPConfig(caPEM []byte) (*tlcp.Config, error) {
 		if len(state.PeerCertificates) < 2 {
 			return errors.New("国密网关缺少签名或加密证书")
 		}
-		var missing []easyconnect.GatewayCertificate
+		var missing []protocol.GatewayCertificate
 		for i, role := range []string{"签名证书", "加密证书"} {
 			cert := state.PeerCertificates[i]
 			if !pins.Matches(cert.Raw) {
-				missing = append(missing, easyconnect.NewGatewayCertificate(role, cert.Raw, cert.NotBefore, cert.NotAfter))
+				missing = append(missing, protocol.NewGatewayCertificate(role, cert.Raw, cert.NotBefore, cert.NotAfter))
 			}
 		}
 		if len(missing) > 0 {
-			return &easyconnect.FingerprintMismatch{Certificates: missing}
+			return &protocol.FingerprintMismatch{Certificates: missing}
 		}
 		return nil
 	}

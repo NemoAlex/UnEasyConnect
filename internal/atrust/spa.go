@@ -16,7 +16,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 func (c *Client) EnableSPA(address, code string) error {
@@ -116,7 +116,7 @@ func validSPAEndpoint(address string, validIP func(netip.Addr) bool) bool {
 	if ip, err := netip.ParseAddr(host); err == nil {
 		return validIP(ip)
 	}
-	_, err = easyconnect.NormalizeHost(host)
+	_, err = protocol.NormalizeHost(host)
 	return err == nil
 }
 

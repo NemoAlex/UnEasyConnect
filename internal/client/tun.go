@@ -13,7 +13,7 @@ import (
 
 	"uneasyconnect/internal/atrust"
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -34,11 +34,11 @@ func underlayIPs(ctx context.Context, raw string) ([]netip.Addr, error) {
 }
 
 // SOCKS and manual routes need no gateway ACL. Keep automatic routes strict.
-func networkResources(c vpnClient, autoRoutes bool) (easyconnect.Resources, error) {
+func networkResources(c vpnClient, autoRoutes bool) (protocol.Resources, error) {
 	if !autoRoutes {
 		if provider, ok := c.(interface{ AssignedDNS() ([]netip.Addr, error) }); ok {
 			dns, err := provider.AssignedDNS()
-			return easyconnect.Resources{DNS: dns}, err
+			return protocol.Resources{DNS: dns}, err
 		}
 	}
 	return c.Resources()
@@ -57,7 +57,7 @@ func parseExclusion(s string) (netip.Prefix, error) {
 func tunPlan(ctx context.Context, c vpnClient, routes, dns, domains, exclude, underlay string, sshFirstHop ...netip.Addr) (systemtun.Plan, error) {
 	var p systemtun.Plan
 	p.Manual = routes != "auto"
-	var resources easyconnect.Resources
+	var resources protocol.Resources
 	if !p.Manual || dns == "auto" {
 		var err error
 		resources, err = networkResources(c, !p.Manual)
@@ -135,7 +135,7 @@ func (s *session) finalizeTUNPlan(ctx context.Context, self netip.Addr, p system
 			conflict = systemtun.RouteEvent{Prefix: netip.PrefixFrom(self, 32), Action: "failed", Reason: "self", Guarded: true}
 		}
 		reportRoute(ctx, conflict)
-		diag.Printf(ctx, "easyconnect.policy result=failed reason=restricted_route")
+		diag.Printf(ctx, "protocol.policy result=failed reason=restricted_route")
 		return p, &stopReconnectError{guardedRouteError(p, conflict)}
 	}
 	return p, err
@@ -152,7 +152,7 @@ type tunRuntime struct {
 	skipped   map[netip.Addr]bool
 	notices   chan string
 	open      func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error)
-	hosts     func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error)
+	hosts     func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error)
 	addRoute  func(string, netip.Addr) error
 	keepalive keepaliveTimer
 }
@@ -213,7 +213,7 @@ func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p syste
 	}
 }
 
-func runTUN(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun.Plan, manualHosts map[string][]netip.Addr, out io.Writer, ready func(), owner *session) (err error) {
+func runTUN(ctx context.Context, c vpnClient, t *protocol.Tunnel, p systemtun.Plan, manualHosts map[string][]netip.Addr, out io.Writer, ready func(), owner *session) (err error) {
 	resources, _ := c.Resources()
 	hosts, domains, e := prepareTUNHosts(p, t.IP, routedGatewayHosts(p, t.IP, resources.Hosts), manualHosts)
 	if e != nil {
@@ -249,7 +249,7 @@ func runTUN(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun
 		affected = append(affected, event.Prefix)
 	}
 	if e != nil {
-		t.Policy.DebugRouteRules(ctx, affected)
+		t.DebugRouteRules(ctx, affected)
 		return &stopReconnectError{e}
 	}
 	for _, peer := range peers {
@@ -258,7 +258,7 @@ func runTUN(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun
 			reportRoute(ctx, systemtun.RouteEvent{Prefix: prefix, Action: "skip", Reason: "session_conflict", Source: "session"})
 		}
 	}
-	t.Policy.DebugRouteRules(ctx, affected)
+	t.DebugRouteRules(ctx, affected)
 	open := systemtun.Backend(systemtun.OpenLocal)
 	if owner != nil && owner.openTUN != nil {
 		open = owner.openTUN
@@ -291,7 +291,7 @@ func runTUN(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun
 			}
 			return tunRuntimeSession{session.InterfaceName(), closeLink, session.Errors()}, nil
 		},
-		hosts: func(ctx context.Context, _ vpnClient, t *easyconnect.Tunnel, _ string, p systemtun.Plan, h map[string][]netip.Addr) (func() error, <-chan error, error) {
+		hosts: func(ctx context.Context, _ vpnClient, t *protocol.Tunnel, _ string, p systemtun.Plan, h map[string][]netip.Addr) (func() error, <-chan error, error) {
 			return startTUNHosts(ctx, t, p, h, link.MapDNS)
 		},
 		addRoute: func(name string, ip netip.Addr) error {
@@ -301,7 +301,7 @@ func runTUN(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun
 	})
 }
 
-func runTUNRuntime(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p systemtun.Plan, hosts map[string][]netip.Addr, out io.Writer, ready func(), runtime tunRuntime) (err error) {
+func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p systemtun.Plan, hosts map[string][]netip.Addr, out io.Writer, ready func(), runtime tunRuntime) (err error) {
 	defer runtime.keepalive.stop()
 	if t.Policy != nil {
 		t.Policy.SetDNS(p.DNS)
@@ -317,7 +317,7 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *easyconnect.Tunnel, p sy
 			affected = append(affected, event.Prefix)
 		}
 	}
-	t.Policy.DebugRouteRules(ctx, affected)
+	t.DebugRouteRules(ctx, affected)
 	if err == nil {
 		if t.Policy != nil && !p.Manual {
 			defer t.Policy.SetRouteHandler(nil)

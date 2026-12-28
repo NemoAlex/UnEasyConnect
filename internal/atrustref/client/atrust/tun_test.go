@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"uneasyconnect/internal/atrustref/internal/zctcpip"
-	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/mappingdns"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -127,7 +127,7 @@ func tunFixture(t *testing.T) (*TUNConn, *routeServer, *routeServer) {
 
 func tunNetwork(t *testing.T, bridge *TUNConn) *vpn.Network {
 	t.Helper()
-	n, err := vpn.New(&easyconnect.Tunnel{IP: netip.MustParseAddr("192.0.2.8"), PacketConn: bridge}, nil)
+	n, err := vpn.New(&protocol.Tunnel{IP: netip.MustParseAddr("192.0.2.8"), PacketConn: bridge}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

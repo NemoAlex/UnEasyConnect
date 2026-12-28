@@ -10,6 +10,7 @@ import (
 
 	"uneasyconnect/internal/atrust"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 	"uneasyconnect/internal/topsec"
 )
@@ -61,7 +62,7 @@ func TestTUNRuntimeHandlesSPATicks(t *testing.T) {
 		open: func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error) {
 			return tunRuntimeSession{name: "fake", close: func() error { return nil }}, nil
 		},
-		hosts: func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
+		hosts: func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
 			return func() error { return nil }, nil, nil
 		},
 		keepalive: keepaliveTimer{
@@ -73,7 +74,7 @@ func TestTUNRuntimeHandlesSPATicks(t *testing.T) {
 			},
 		},
 	}
-	err := runTUNRuntime(ctx, &reconnectClient{}, &easyconnect.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
+	err := runTUNRuntime(ctx, &reconnectClient{}, &protocol.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
 		// Queue both timers before sending on spaTicks so checkSPA processes
 		// session revocation first if spaTicks wins the select.
 		ticks <- time.Now()
@@ -92,7 +93,7 @@ func TestTUNRuntimeHandlesSPATicks(t *testing.T) {
 		open: func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error) {
 			return tunRuntimeSession{name: "fake", close: func() error { return nil }}, nil
 		},
-		hosts: func(context.Context, vpnClient, *easyconnect.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
+		hosts: func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error) {
 			return func() error { return nil }, nil, nil
 		},
 		keepalive: keepaliveTimer{
@@ -101,7 +102,7 @@ func TestTUNRuntimeHandlesSPATicks(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		done <- runTUNRuntime(ctx2, &reconnectClient{}, &easyconnect.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
+		done <- runTUNRuntime(ctx2, &reconnectClient{}, &protocol.Tunnel{}, systemtun.Plan{}, nil, io.Discard, func() {
 			close(readyCh)
 		}, runtime2)
 	}()

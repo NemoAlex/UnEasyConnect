@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/resourceinfo"
 )
 
@@ -137,7 +137,7 @@ func (p PortalResource) destinations() string {
 				if prefix, err := ipv4MaskPrefix(ip, mask); err == nil {
 					add(prefix.String())
 				}
-			} else if _, err := easyconnect.NormalizeHost(strings.TrimPrefix(value, "*.")); err == nil {
+			} else if _, err := protocol.NormalizeHost(strings.TrimPrefix(value, "*.")); err == nil {
 				add(value)
 			}
 		}

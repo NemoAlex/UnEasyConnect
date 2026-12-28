@@ -7,7 +7,8 @@ import (
 	"net/netip"
 	"testing"
 	"time"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 func TestStaticHostsPrecedenceAndFallback(t *testing.T) {
@@ -44,7 +45,7 @@ func TestStaticHostsPrecedenceAndFallback(t *testing.T) {
 func TestMappedUDPWithoutDNS(t *testing.T) {
 	local, remote := net.Pipe()
 	defer remote.Close()
-	tunnel := &easyconnect.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local}
+	tunnel := &protocol.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local}
 	n, err := New(tunnel, nil, map[string][]netip.Addr{"app.internal": {netip.MustParseAddr("10.0.0.8")}})
 	if err != nil {
 		t.Fatal(err)

@@ -22,6 +22,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/resourceinfo"
 	"uneasyconnect/internal/socks5"
 	"uneasyconnect/internal/systemtun"
@@ -500,14 +501,15 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 	}
 	fmt.Fprintln(out, "Authentication succeeded; establishing VPN tunnel...")
 	diag.Printf(ctx, "tunnel.begin")
-	var tunnel *easyconnect.Tunnel
+	var tunnel *protocol.Tunnel
 	var err error
 	if ec, ok := c.(*easyconnect.Client); ok && ec.HasEnrollmentSession() {
-		tunnel, err = ec.OpenEnrolledTunnel(ctx, cfg.Username, cfg.Password)
+		native, err := ec.OpenEnrolledTunnel(ctx, cfg.Username, cfg.Password)
 		if err != nil {
 			// The ordinary reconnect loop must not replay enrollment startup.
 			return &stopReconnectError{err}
 		}
+		tunnel = ec.Transport(native)
 	} else {
 		tunnel, err = c.OpenTunnel(ctx)
 		if err != nil {
@@ -541,8 +543,8 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 			resultErr = errors.Join(resultErr, easyconnect.ErrSessionTerminated)
 		}
 	}()
-	if ec, ok := c.(*easyconnect.Client); ok && (*mode == "connect" || *mode == "socks" || *mode == "unified_socks") {
-		ec.StartKeepAlive(tunnel)
+	if tunnel.StartKeepAlive != nil && (*mode == "connect" || *mode == "socks" || *mode == "unified_socks") {
+		tunnel.StartKeepAlive()
 	}
 	if _, ok := c.(*atrust.Client); ok {
 		showWebApps(cfg, tunnel.ResourceInfo, out, false)
@@ -723,7 +725,7 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 
 const restrictedNotice = "部分资源受限，仅允许访问策略明确授权的端口。"
 
-func checkPolicyDNS(ctx context.Context, policy *easyconnect.ResourcePolicy, ips []netip.Addr) error {
+func checkPolicyDNS(ctx context.Context, policy protocol.RoutePolicy, ips []netip.Addr) error {
 	for _, ip := range ips {
 		if policy.RestrictedDNS([]netip.Addr{ip}) {
 			diag.Printf(ctx, "easyconnect.policy result=failed reason=restricted_dns ip=%s", ip.Unmap())
@@ -733,12 +735,7 @@ func checkPolicyDNS(ctx context.Context, policy *easyconnect.ResourcePolicy, ips
 	return nil
 }
 
-type vpnClient interface {
-	Close()
-	Login(context.Context, string, string) error
-	OpenTunnel(context.Context) (*easyconnect.Tunnel, error)
-	Resources() (easyconnect.Resources, error)
-}
+type vpnClient = protocol.Client
 
 func showWebApps(cfg *Config, entries []resourceinfo.Entry, out io.Writer, webOnly bool) int {
 	var links []resourceinfo.Entry

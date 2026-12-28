@@ -16,7 +16,8 @@ import (
 
 	"github.com/emmansun/gmsm/sm2"
 	"github.com/emmansun/gmsm/smx509"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // Unlock only after probing the selected method on a verified gateway.
@@ -26,7 +27,7 @@ func (c *Client) loadCertificate(ctx context.Context) error {
 		if c.opts.NonInteractive || c.opts.ChallengeHandler == nil {
 			return errors.New("TopSAP 需要在桌面版或交互式终端中解锁客户端证书")
 		}
-		password, err := c.opts.ChallengeHandler(ctx, easyconnect.Challenge{Kind: "cert-password", Message: "证书密码或软件 PIN"})
+		password, err := c.opts.ChallengeHandler(ctx, protocol.Challenge{Kind: "cert-password", Message: "证书密码或软件 PIN"})
 		if err != nil {
 			return err
 		}

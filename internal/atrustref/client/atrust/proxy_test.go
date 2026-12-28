@@ -10,7 +10,7 @@ import (
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/resolve"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/vpn"
 )
 
@@ -41,7 +41,7 @@ func TestProxyAndTUNDomainL3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	proxy, err := vpn.New(&easyconnect.Tunnel{IP: local, PacketConn: packet}, nil, mappings)
+	proxy, err := vpn.New(&protocol.Tunnel{IP: local, PacketConn: packet}, nil, mappings)
 	if err != nil {
 		t.Fatal(err)
 	}

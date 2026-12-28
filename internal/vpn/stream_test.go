@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 func TestStreamUsesVPNDNSAndKeepsCheckedAddress(t *testing.T) {
@@ -22,7 +23,7 @@ func TestStreamUsesVPNDNSAndKeepsCheckedAddress(t *testing.T) {
 			defer remote.Close()
 			ip := netip.MustParseAddr("10.2.2.2")
 			other := netip.MustParseAddr("10.3.3.3")
-			tunnel := &easyconnect.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local}
+			tunnel := &protocol.Tunnel{IP: netip.MustParseAddr("172.20.0.5"), PacketConn: local}
 			checked := make(chan netip.Addr, 1)
 			tunnel.StreamDial = func(ctx context.Context, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (net.Conn, error) {
 				got, err := lookup()
