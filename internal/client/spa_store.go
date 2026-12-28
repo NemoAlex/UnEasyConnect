@@ -121,11 +121,9 @@ func readSPAStore(path string) ([]byte, error) {
 }
 
 func writeSPAStore(profile string, old, data []byte) error {
-	lock, err := lockProfile(profile)
-	if err != nil {
-		return err
-	}
-	defer lock.Close()
+	profileWriteMu.Lock()
+	defer profileWriteMu.Unlock()
+
 	path := profile + SPAStoreSuffix
 	current, err := readSPAStore(path)
 	if err != nil || !bytes.Equal(current, old) {

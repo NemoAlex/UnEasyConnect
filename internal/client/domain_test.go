@@ -43,16 +43,6 @@ func TestDomainProfileWriters(t *testing.T) {
 	}
 	cfg.ATrustDomain = "office"
 	var out bytes.Buffer
-	lock, err := lockProfile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg.saveLoginDomain(&out)
-	lock.Close()
-	if !strings.Contains(out.String(), "未能保存") {
-		t.Fatal(out.String())
-	}
-	out.Reset()
 	done := make(chan error, 1)
 	editor.VPN.Username = "edited"
 	go func() { done <- editor.Save(path) }()

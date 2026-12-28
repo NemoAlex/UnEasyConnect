@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -274,14 +275,14 @@ func (f *ProfileFile) prepareReplacement(tmp *os.File, path string) error {
 	return preserveProfileOwner(tmp, info)
 }
 
+// Serialize the final revision check and replacement for profile and SPA
+// writers in this process. Other processes do not participate.
+var profileWriteMu sync.Mutex
+
 func (f *ProfileFile) writeProfile(path string, data []byte) error {
-	if path == f.Path {
-		lock, e := lockProfile(path)
-		if e != nil {
-			return fmt.Errorf("无法锁定配置，请稍后重试：%w", e)
-		}
-		defer lock.Close()
-	}
+	profileWriteMu.Lock()
+	defer profileWriteMu.Unlock()
+
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".uneasyconnect-*")
 	if err != nil {
 		return err
