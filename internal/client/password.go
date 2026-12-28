@@ -11,7 +11,8 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/term"
-	"uneasyconnect/internal/atrustref/client/atrust/auth"
+
+	"uneasyconnect/internal/atrust"
 	"uneasyconnect/internal/easyconnect"
 )
 
@@ -50,7 +51,7 @@ func (r PasswordRequest) ValidateUsername(name string) error {
 	if !r.Rename {
 		return nil
 	}
-	return auth.ValidateNewUsername(strings.TrimSpace(name))
+	return atrust.ValidateNewUsername(strings.TrimSpace(name))
 }
 
 func (r PasswordRequest) Validate(next, confirm string) error {
@@ -111,7 +112,7 @@ func (cfg *Config) credentialsChanged(name, next string) {
 	var notice error
 	if name != "" {
 		cfg.Username = name
-		if cfg.sources["vpn.username"].present() {
+		if cfg.sources["vpn.username"].Present() {
 			cfg.externalUsername = true
 			notice = ErrExternalUsername
 		} else {
@@ -119,7 +120,7 @@ func (cfg *Config) credentialsChanged(name, next string) {
 		}
 	}
 	cfg.Password = next
-	if cfg.sources["vpn.password"].present() {
+	if cfg.sources["vpn.password"].Present() {
 		cfg.externalPassword = true
 		if notice == nil {
 			notice = ErrExternalPassword

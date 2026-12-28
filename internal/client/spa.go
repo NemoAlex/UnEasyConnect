@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"uneasyconnect/internal/atrustspa"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const spaCodeKey = "vpn.atrust.spa_code"
@@ -16,8 +16,8 @@ func (c *Config) prepareSPA(ctx context.Context, probeUI ChallengeUI) error {
 	if c.spaAddress == "" {
 		return nil
 	}
-	if c.spaCode == "" && !c.sources[spaCodeKey].present() {
-		ch := easyconnect.Challenge{Kind: "spa", Message: c.spaAddress}
+	if c.spaCode == "" && !c.sources[spaCodeKey].Present() {
+		ch := protocol.Challenge{Kind: "spa", Message: c.spaAddress}
 		var code string
 		var err error
 		if probeUI != nil {
@@ -52,7 +52,7 @@ func (c *Config) refreshSPA(ctx context.Context) error {
 	}
 	c.spaCode = ""
 	delete(c.resolved, spaCodeKey)
-	raw, err := src.read(ctx, c.profilePath, spaCodeKey)
+	raw, err := readSource(ctx, src, c.profilePath, spaCodeKey)
 	if err != nil {
 		return err
 	}

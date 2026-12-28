@@ -179,7 +179,7 @@ func TestSourceRedactionAndLimits(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(filepath.Dir(path), "large"), []byte(oversized), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = (ValueSource{File: "large"}).read(ctx, path, "vpn.password"); err == nil {
+	if _, err = readSource(ctx, ValueSource{File: "large"}, path, "vpn.password"); err == nil {
 		t.Fatal("oversized file")
 	}
 	var output sourceOutput

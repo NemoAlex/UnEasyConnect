@@ -10,10 +10,11 @@ import (
 	"unicode"
 
 	"gopkg.in/yaml.v3"
+
 	"uneasyconnect/internal/atrust"
-	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/topsec"
 )
 
@@ -80,12 +81,12 @@ func runProbe(ctx context.Context, cfg Config, fingerprint string) (string, erro
 	if len(req.Entries) != 1 || req.Entries[0].Address != "" {
 		return summary, err
 	}
-	if cfg.sources["connection.tls.fingerprint"].present() {
+	if cfg.sources["connection.tls.fingerprint"].Present() {
 		return "", errors.New("网关证书验证失败，请核对并更新外部来源中的证书指纹")
 	}
 	entry := req.Entries[0]
 	updated := appendFingerprints(fingerprint, entry.pins)
-	pins, parseErr := easyconnect.ParseFingerprints(updated)
+	pins, parseErr := protocol.ParseFingerprints(updated)
 	if parseErr != nil || len(pins) <= len(cfg.fingerprints) {
 		return "", err
 	}
@@ -117,7 +118,7 @@ func probeLabel(value string) string {
 
 func writeProbe(out io.Writer, cfg *Config, result any) error {
 	// Callback URLs can contain session state. Neither output format needs them.
-	if list, ok := result.([]auth.AuthInfo); ok && !cfg.probeSummary {
+	if list, ok := result.([]atrust.AuthInfo); ok && !cfg.probeSummary {
 		for i := range list {
 			list[i].LoginURL = ""
 		}
@@ -159,7 +160,7 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 		} else {
 			b.WriteString("当前未要求图形验证码\n")
 		}
-	case []auth.AuthInfo:
+	case []atrust.AuthInfo:
 		b.WriteString("aTrust · 网关公布的登录方式和认证域\n")
 		selected := atrust.AuthType(cfg.ATrustMethod)
 		match := false
@@ -173,7 +174,7 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 			if err := item.ExternalLoginError(); err != nil {
 				name += "（" + err.Error() + "）"
 			} else {
-				if auth.IsScan(item.AuthType) {
+				if atrust.IsScan(item.AuthType) {
 					if item.AutomaticScan() {
 						name += " · 本机扫码"
 					} else {
@@ -182,7 +183,7 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 				}
 				if item.AuthType == selected && (cfg.ATrustDomain == "" || item.LoginDomain == cfg.ATrustDomain) {
 					match = true
-					if auth.BrowserLogin(selected) {
+					if atrust.BrowserLogin(selected) {
 						key := [2]string{item.LoginDomain, item.AuthID}
 						ambiguous = ambiguous || seen[key]
 						seen[key] = true

@@ -10,7 +10,8 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // ProfileFile keeps a revision so a stale editor cannot silently replace an external edit.
@@ -31,7 +32,11 @@ func OpenProfile(path string) (ProfileFile, error) {
 	if err != nil {
 		return file, err
 	}
-	if !file.Sources.deferred() {
+	if file.Sources.deferred() {
+		if err := file.Sources.validateKnown(file.Profile, path, false); err != nil {
+			return file, err
+		}
+	} else {
 		cfg, err := normalizeProfile(file.Profile, file.Sources, path, "probe", "", false)
 		if err != nil {
 			return file, err
@@ -76,7 +81,7 @@ func (f *ProfileFile) Save(path string) error {
 	// Drop only a literal code on explicit save. An external switch is
 	// unresolved in the editor. Preserve its value and all source bindings.
 	// Copy the nested options so a failed save leaves the draft intact.
-	if at := edited.VPN.ATrust; at != nil && !at.SPAEnabled && at.SPACode != "" && !f.Sources["vpn.atrust.spa_enabled"].present() {
+	if at := edited.VPN.ATrust; at != nil && !at.SPAEnabled && at.SPACode != "" && !f.Sources["vpn.atrust.spa_enabled"].Present() {
 		clean := *at
 		clean.SPACode = ""
 		edited.VPN.ATrust = &clean
@@ -89,12 +94,16 @@ func (f *ProfileFile) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if !refs.deferred() {
+	if refs.deferred() {
+		if err := refs.validateKnown(profile, path, true); err != nil {
+			return err
+		}
+	} else {
 		cfg, err := normalizeProfile(profile, refs, path, "", "", false)
 		if err != nil {
 			return err
 		}
-		if _, err = cfg.loadTLSFiles(&easyconnect.Options{}); err != nil {
+		if _, err = cfg.loadTLSFiles(&protocol.Options{}); err != nil {
 			return err
 		}
 		profile.VPN.TOTPSecret = cfg.TOTPSecret
@@ -127,8 +136,8 @@ func (cfg *Config) canRememberDomain() bool {
 func (cfg *Config) fixedDomainSource() bool {
 	return cfg.Protocol == "atrust" && cfg.profilePath != "" &&
 		(cfg.Mode == "connect" || cfg.Mode == "socks" || cfg.Mode == "unified_socks" || cfg.Mode == "web") &&
-		!cfg.sources["vpn.atrust.auth_domain"].present() && !cfg.sources["vpn.server"].present() &&
-		!cfg.sources["vpn.protocol"].present() && !cfg.sources["vpn.atrust.login_method"].present()
+		!cfg.sources["vpn.atrust.auth_domain"].Present() && !cfg.sources["vpn.server"].Present() &&
+		!cfg.sources["vpn.protocol"].Present() && !cfg.sources["vpn.atrust.login_method"].Present()
 }
 
 func (cfg *Config) saveLoginDomain(out io.Writer) {
@@ -185,7 +194,7 @@ func (cfg *Config) updateProfileFields(edits []profileEdit, validate func(Config
 	for _, change := range edits {
 		node := doc.Content[0]
 		for depth, key := range change.keys {
-			if cfg.sources[strings.Join(change.keys[:depth+1], ".")].present() {
+			if cfg.sources[strings.Join(change.keys[:depth+1], ".")].Present() {
 				return file, errors.New("不能覆盖外部配置来源")
 			}
 			var child *yaml.Node

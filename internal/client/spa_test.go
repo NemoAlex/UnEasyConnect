@@ -13,6 +13,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	"uneasyconnect/internal/easyconnect"
 )
 
@@ -134,7 +135,7 @@ func TestSPASaveOnlyDropsDisabledLiteral(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if reopened.Sources[spaCodeKey].present() != tc.externalCode || reopened.Sources["vpn.atrust.spa_enabled"].present() != tc.externalSwitch {
+			if reopened.Sources[spaCodeKey].Present() != tc.externalCode || reopened.Sources["vpn.atrust.spa_enabled"].Present() != tc.externalSwitch {
 				t.Fatal("lost external SPA binding")
 			}
 			if !tc.literal && !tc.externalCode && strings.Contains(string(b), "spa_") {

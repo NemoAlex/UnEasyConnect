@@ -3,16 +3,13 @@ package client
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -20,186 +17,21 @@ import (
 
 	"github.com/pquerna/otp/totp"
 	"golang.org/x/term"
-	"gopkg.in/yaml.v3"
+
+	"uneasyconnect/internal/config"
 )
 
-// ValueSource is a reference, never the result of reading it.
-type ValueSource struct {
-	Env     string   `yaml:"env,omitempty"`
-	File    string   `yaml:"file,omitempty"`
-	Command []string `yaml:"command,omitempty,flow"`
-}
-
-func (v ValueSource) Validate() error {
-	n := 0
-	if v.Env != "" {
-		n++
-		if strings.ContainsAny(v.Env, "=\x00\r\n") {
-			return errors.New("无效的环境变量名")
-		}
-	}
-	if v.File != "" {
-		n++
-		if strings.ContainsRune(v.File, 0) {
-			return errors.New("无效的文件路径")
-		}
-	}
-	if v.Command != nil {
-		n++
-		if len(v.Command) == 0 || strings.TrimSpace(v.Command[0]) == "" {
-			return errors.New("command 需要非空的程序名和参数数组")
-		}
-		for _, arg := range v.Command {
-			if strings.ContainsRune(arg, 0) {
-				return errors.New("无效的命令参数")
-			}
-		}
-	}
-	if n != 1 {
-		return errors.New("请指定一种非空来源 env、file 或 command")
-	}
-	return nil
-}
-
-type Sources map[string]ValueSource
+type ValueSource = config.ValueSource
+type Sources config.Sources
 type ConfirmSource func(context.Context, string, string) bool
 
-// Use the Profile schema to distinguish a source from a section or map.
-// The final map key may itself contain dots (hostnames and tunnel endpoints).
-func sourcePath(key string) ([]string, reflect.Type) {
-	t := reflect.TypeOf(Profile{})
-	var parts []string
-	for key != "" {
-		if t.Kind() == reflect.Pointer {
-			t = t.Elem()
-		}
-		part, rest, _ := strings.Cut(key, ".")
-		switch t.Kind() {
-		case reflect.Struct:
-			var next reflect.Type
-			for i := 0; i < t.NumField(); i++ {
-				f := t.Field(i)
-				if strings.Split(f.Tag.Get("yaml"), ",")[0] == part {
-					next = f.Type
-					break
-				}
-			}
-			if next == nil {
-				return nil, nil
-			}
-			t = next
-		case reflect.Map:
-			part, rest, t = key, "", t.Elem()
-		default:
-			return nil, nil
-		}
-		parts = append(parts, part)
-		key = rest
-	}
-	if t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
-	if t.Kind() == reflect.Struct {
-		return nil, nil
-	}
-	return parts, t
-}
-
-func ValidSourceKey(key string) bool {
-	parts, t := sourcePath(key)
-	return t != nil && strings.Join(parts, ".") == key
-}
-
-// Extract only after structural validation. Never interpret data supplied by
-// an external source as another source, command or YAML document.
-func extractSources(n *yaml.Node, prefix string, refs Sources) error {
-	if n.Kind != yaml.MappingNode {
-		return nil
-	}
-	for i := 0; i < len(n.Content); i += 2 {
-		k, v := n.Content[i].Value, n.Content[i+1]
-		if v.Kind != yaml.MappingNode {
-			continue
-		}
-		key := prefix + k
-		_, t := sourcePath(key)
-		if t == nil || (t.Kind() == reflect.Map && !mapSource(key, v)) {
-			if err := extractSources(v, key+".", refs); err != nil {
-				return err
-			}
-			continue
-		}
-		var src ValueSource
-		if len(v.Content) != 2 || v.Decode(&src) != nil || src.Validate() != nil {
-			return fmt.Errorf("%s 的来源无效，请指定 env、file 或 command 数组", key)
-		}
-		if _, exists := refs[key]; exists {
-			return errors.New("重复的字段来源")
-		}
-		refs[key] = src
-		if err := v.Encode(reflect.Zero(t).Interface()); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// A pre-existing single host named "env" or "file" is still a host.
-func mapSource(key string, n *yaml.Node) bool {
-	if len(n.Content) != 2 || n.Content[1].Kind == yaml.MappingNode {
-		return false
-	}
-	if key == "network.hosts" {
-		if _, err := netip.ParseAddr(n.Content[1].Value); err == nil {
-			return false
-		}
-	}
-	return slices.Contains([]string{"env", "command", "file"}, n.Content[0].Value)
-}
-
-// Encode from the editable (unresolved) copy. Reinsert omitted optional keys.
+func ValidSourceKey(key string) bool { return config.ValidSourceKey(key) }
 func marshalSources(p Profile, refs Sources) ([]byte, error) {
-	if len(refs) == 0 {
-		return yaml.Marshal(p)
-	}
-	var root yaml.Node
-	if err := root.Encode(p); err != nil {
-		return nil, err
-	}
-	for key, src := range refs {
-		if !ValidSourceKey(key) {
-			return nil, errors.New("无效的配置字段路径")
-		}
-		if err := src.Validate(); err != nil {
-			return nil, err
-		}
-		parts, _ := sourcePath(key)
-		node := &root
-		for i, k := range parts {
-			if node.Kind != yaml.MappingNode || (i > 0 && refs[strings.Join(parts[:i], ".")].present()) {
-				return nil, errors.New("字段和子字段不能同时设置来源")
-			}
-			var child *yaml.Node
-			for j := 0; j < len(node.Content); j += 2 {
-				if node.Content[j].Value == k {
-					child = node.Content[j+1]
-					break
-				}
-			}
-			if child == nil {
-				child = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-				node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: k}, child)
-			}
-			node = child
-		}
-		if err := node.Encode(src); err != nil {
-			return nil, err
-		}
-	}
-	return yaml.Marshal(&root)
+	return config.Encode(config.Profile(p), config.Sources(refs))
 }
-
-func (v ValueSource) present() bool { return v.Env != "" || v.File != "" || v.Command != nil }
+func setSourceValue(p *Profile, key, value string) error {
+	return config.SetSourceValue((*config.Profile)(p), key, value)
+}
 
 const maxSourceSize = 64 << 10
 
@@ -212,7 +44,7 @@ func (w *sourceOutput) Write(p []byte) (int, error) {
 	return w.buf.Write(p)
 }
 
-func (v ValueSource) read(ctx context.Context, path, key string) (string, error) {
+func readSource(ctx context.Context, v ValueSource, path, key string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -317,104 +149,107 @@ func (refs Sources) authorize(ctx context.Context, path string, confirm ConfirmS
 	return errors.New("未获授权读取配置来源，外部命令需要交互确认")
 }
 
+// Select dependencies before authorizing any optional commands. Credentials
+// are authorized here but are still read only at login or an OTP challenge.
 func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic string, confirm ConfirmSource, resolved map[string]string) error {
-	active := Sources{}
-	for k, s := range refs {
-		if p.Network.Mode == "unified_socks" && k == "network.socks_listen" || p.Network.Mode != "" && p.Network.Mode != "unified_socks" && k == "network.unified_id" {
-			continue
+	read := func(keys ...string) error {
+		group := Sources{}
+		for _, key := range keys {
+			if source, ok := refs[key]; ok {
+				group[key] = source
+			}
 		}
-		if k == spaCodeKey {
-			continue
+		if err := group.authorize(ctx, path, confirm); err != nil {
+			return err
 		}
-		if diagnostic == "probe" && (isCredential(k) || strings.HasPrefix(k, "vpn.topsec.client_certificate.") || strings.HasPrefix(k, "network.") || strings.HasSuffix(k, ".device_id") || strings.HasPrefix(k, "vpn.easyconnect.hid.")) {
-			continue
+		for _, key := range keys {
+			src, ok := group[key]
+			if !ok || isCredential(key) {
+				continue
+			}
+			value, err := readSource(ctx, src, path, key)
+			if err != nil {
+				return err
+			}
+			if err = setSourceValue(p, key, value); err != nil {
+				return fmt.Errorf("%s 的来源返回了错误的类型", key)
+			}
+			resolved[key] = value
 		}
-		active[k] = s
+		return nil
 	}
-	if err := active.authorize(ctx, path, confirm); err != nil {
+	selectors := []string{"vpn.protocol", "connection.transport", "connection.use_proxy"}
+	if diagnostic == "" {
+		selectors = append(selectors, "network.mode")
+	}
+	if err := read(selectors...); err != nil {
 		return err
 	}
-	for key, s := range active {
-		if isCredential(key) {
+	tun := diagnostic == "routes" || diagnostic == "" && p.Network.Mode == "tun"
+	network := tun || diagnostic == "check" || diagnostic == "" && (p.Network.Mode == "socks" || p.Network.Mode == "unified_socks")
+	selectors = []string{"vpn." + p.VPN.Protocol + ".login_method"}
+	if p.VPN.Protocol == "atrust" {
+		selectors = append(selectors, "vpn.atrust.spa_enabled")
+	}
+	if tun {
+		selectors = append(selectors, "network.tun_routes.mode")
+	}
+	if network {
+		selectors = append(selectors, "network.dns.mode")
+	}
+	if err := read(selectors...); err != nil {
+		return err
+	}
+	var keys []string
+	for key := range refs {
+		if _, ok := resolved[key]; ok {
 			continue
 		}
-		value, err := s.read(ctx, path, key)
-		if err != nil {
-			return err
+		if diagnostic == "probe" && (isCredential(key) || strings.HasPrefix(key, "vpn.topsec.client_certificate.") || strings.HasSuffix(key, ".device_id") || strings.HasPrefix(key, "vpn.easyconnect.hid.")) {
+			continue
 		}
-		resolved[key] = value
-		if err = setSourceValue(p, key, value); err != nil {
-			return fmt.Errorf("%s 的来源返回了错误的类型", key)
+		if !sourceActive(*p, key, diagnostic, tun, network) {
+			continue
 		}
+		keys = append(keys, key)
 	}
-	// Resolve the switch before requesting access to a secret, including for probes.
-	if src, ok := refs[spaCodeKey]; ok && p.VPN.Protocol == "atrust" && p.VPN.ATrust != nil && p.VPN.ATrust.SPAEnabled {
-		if err := (Sources{spaCodeKey: src}).authorize(ctx, path, confirm); err != nil {
-			return err
-		}
-		value, err := src.read(ctx, path, spaCodeKey)
-		if err != nil {
-			return err
-		}
-		resolved[spaCodeKey] = value
-		p.VPN.ATrust.SPACode = value
-	}
-	return nil
+	slices.Sort(keys)
+	return read(keys...)
 }
 
-func setSourceValue(p *Profile, key, value string) error {
-	parts, t := sourcePath(key)
-	v := reflect.ValueOf(p).Elem()
-	for _, part := range parts {
-		if v.Kind() == reflect.Pointer {
-			if v.IsNil() {
-				v.Set(reflect.New(v.Type().Elem()))
-			}
-			v = v.Elem()
-		}
-		if v.Kind() == reflect.Map {
-			if v.IsNil() {
-				v.Set(reflect.MakeMap(v.Type()))
-			}
-			v.SetMapIndex(reflect.ValueOf(part), reflect.ValueOf(value))
-			return nil
-		}
-		for i := 0; i < v.NumField(); i++ {
-			if strings.Split(v.Type().Field(i).Tag.Get("yaml"), ",")[0] == part {
-				v = v.Field(i)
-				break
-			}
+func sourceActive(p Profile, k, diagnostic string, tun, network bool) bool {
+	switch k {
+	case "network.mode", "network.dns.mode", "network.tun_routes.mode":
+		return false // selectors already handled
+	case "network.socks_listen":
+		return diagnostic == "" && p.Network.Mode == "socks"
+	case "network.unified_id":
+		return diagnostic == "" && p.Network.Mode == "unified_socks"
+	case "network.tun_routes.include":
+		return tun && p.Network.Routes.Mode == "manual"
+	case "network.tun_routes.exclude":
+		return tun
+	case "network.dns.servers":
+		return network && p.Network.DNS.Mode == "manual"
+	case "network.dns.domains":
+		return tun && (p.Network.DNS.Mode == "auto" || p.Network.DNS.Mode == "manual")
+	case "connection.proxy_url":
+		return p.Connection.Transport == "socks5" || p.Connection.Transport == "" && p.Connection.UseProxy
+	case spaCodeKey:
+		return p.VPN.Protocol == "atrust" && p.VPN.ATrust != nil && p.VPN.ATrust.SPAEnabled
+	}
+	if strings.HasPrefix(k, "network.") {
+		return network
+	}
+	if strings.HasPrefix(k, "connection.ssh.") {
+		return p.Connection.Transport == "ssh"
+	}
+	for _, proto := range []string{"topsec", "atrust", "easyconnect"} {
+		if strings.HasPrefix(k, "vpn."+proto+".") && p.VPN.Protocol != proto {
+			return false
 		}
 	}
-	if v.Kind() == reflect.Pointer {
-		if v.IsNil() {
-			v.Set(reflect.New(v.Type().Elem()))
-		}
-		v = v.Elem()
-	}
-	switch t.Kind() {
-	case reflect.String:
-		v.SetString(value)
-	case reflect.Bool:
-		if value != "true" && value != "false" {
-			return errors.New("expected boolean")
-		}
-		v.SetBool(value == "true")
-	default:
-		var n yaml.Node
-		if !json.Valid([]byte(value)) || yaml.Unmarshal([]byte(value), &n) != nil || validateConfigNodeValues(n.Content[0], true) != nil {
-			return errors.New("expected JSON collection")
-		}
-		if t.Kind() == reflect.Map {
-			for i := 1; i < len(n.Content[0].Content); i += 2 {
-				if n.Content[0].Content[i].Tag != "!!str" {
-					return errors.New("expected string values")
-				}
-			}
-		}
-		return json.Unmarshal([]byte(value), v.Addr().Interface())
-	}
-	return nil
+	return true
 }
 
 func isCredential(k string) bool {
@@ -431,7 +266,7 @@ func (c *Config) loginValues(ctx context.Context) error {
 			continue
 		}
 		if s, ok := c.sources[key]; ok {
-			value, err := s.read(ctx, c.profilePath, key)
+			value, err := readSource(ctx, s, c.profilePath, key)
 			if err != nil {
 				return err
 			}
@@ -455,7 +290,7 @@ func (c *Config) otpProvider() func(context.Context) (string, error) {
 			value := c.totpCode
 			if ok {
 				var err error
-				value, err = src.read(ctx, c.profilePath, key)
+				value, err = readSource(ctx, src, c.profilePath, key)
 				if err != nil {
 					return "", err
 				}
@@ -505,10 +340,10 @@ func (c *Config) maskSourceError(err error) error {
 		}
 	}
 	mask(c.spaCode)
-	if c.sources["vpn.password"].present() {
+	if c.sources["vpn.password"].Present() {
 		mask(c.Password)
 	}
-	if c.sources["vpn.username"].present() {
+	if c.sources["vpn.username"].Present() {
 		mask(c.Username)
 	}
 	if msg != err.Error() {

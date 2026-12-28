@@ -663,7 +663,7 @@ func runClientSession(ctx context.Context, cfg *Config, c vpnClient, out io.Writ
 			result = make(chan error, 1)
 			go func() { defer close(result); result <- socks5.Serve(runCtx, ln, network) }()
 			defer func() { cancel(); <-result }()
-			if cfg.sources["network.socks_listen"].present() {
+			if cfg.sources["network.socks_listen"].Present() {
 				fmt.Fprintln(out, "VPN ready; 独立 SOCKS5 listening")
 			} else {
 				fmt.Fprintln(out, "VPN ready; 独立 SOCKS5:", ln.Addr())

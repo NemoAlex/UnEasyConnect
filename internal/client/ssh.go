@@ -18,7 +18,7 @@ func validSSHHost(host string) bool {
 	return host != "" && !strings.HasPrefix(host, "-") && !strings.ContainsAny(host, " \t\r\n\x00/\\;&|$\x60<>\"'()")
 }
 
-func (s SSHOptions) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
+func sshCommand(s SSHOptions, ctx context.Context, args ...string) (*exec.Cmd, error) {
 	exe := s.Executable
 	if exe == "" {
 		exe = "ssh"
@@ -49,12 +49,12 @@ func (s SSHOptions) command(ctx context.Context, args ...string) (*exec.Cmd, err
 
 // Follow the first jump recursively. OpenSSH handles all actual authentication
 // and forwarding. Arbitrary ProxyCommand programs have no inferable peer.
-func (s SSHOptions) firstHop(ctx context.Context) (string, error) {
+func sshFirstHop(s SSHOptions, ctx context.Context) (string, error) {
 	host := s.Host
 	seen := map[string]bool{}
 	for len(seen) < 32 && !seen[host] && validSSHHost(host) {
 		seen[host] = true
-		cmd, err := s.command(ctx, "-G", "-N", "-T", host)
+		cmd, err := sshCommand(s, ctx, "-G", "-N", "-T", host)
 		if err != nil {
 			return "", err
 		}
@@ -197,7 +197,7 @@ func runSSH(ctx context.Context, base *Config, path string, out io.Writer, recon
 	setup, stop := context.WithTimeout(ctx, timeout)
 	defer stop()
 	if cfg.Mode == "connect" || cfg.Mode == "plan" || cfg.session != nil {
-		hop, err := cfg.SSH.firstHop(setup)
+		hop, err := sshFirstHop(cfg.SSH, setup)
 		if err != nil {
 			return err
 		}
@@ -274,7 +274,7 @@ func sshForward(ctx, setup context.Context, opts SSHOptions, addr string, connec
 	process, stopProcess := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopProcess()
 	// Own a foreground process, even when the user's config enables multiplexing.
-	cmd, err := opts.command(process, "-N", "-T", "-o", "LogLevel=DEBUG1",
+	cmd, err := sshCommand(opts, process, "-N", "-T", "-o", "LogLevel=DEBUG1",
 		"-o", "BatchMode=yes", "-o", "ControlPath=none",
 		"-o", "GatewayPorts=no", "-o", "ExitOnForwardFailure=yes",
 		"-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
