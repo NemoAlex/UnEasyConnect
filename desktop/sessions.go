@@ -11,6 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/desktop/internal/elevate"
 	"uneasyconnect/internal/client"
 	"uneasyconnect/internal/diagnostic"
@@ -20,25 +21,25 @@ import (
 
 // The app thread owns the map and all connection display state.
 type connection struct {
-	resources         []resourceinfo.Entry
-	resourceWindow    *core.Window
-	domains           *client.DomainState
-	pendingSwitch     *client.DomainSwitch // waiting for old session cleanup
-	switching         *client.DomainSwitch // authenticating the selected domain
-	webApps           []client.WebApplication
-	state, listen     string
-	protocol, gateway string
-	connectedAt       time.Time
-	expanded          bool
-	tunnel            client.TunnelInfo
-	routeNotice       string
-	wasReady          bool
-	cancel            context.CancelFunc
-	done              chan struct{}
+	resources           []resourceinfo.Entry
+	resourceWindow      *core.Window
+	domains             *client.DomainState
+	pendingSwitch       *client.DomainSwitch // waiting for old session cleanup
+	switching           *client.DomainSwitch // authenticating the selected domain
+	webApps             []client.WebApplication
+	state, listen, mode string
+	protocol, gateway   string
+	connectedAt         time.Time
+	expanded            bool
+	tunnel              client.TunnelInfo
+	routeNotice         string
+	wasReady            bool
+	cancel              context.CancelFunc
+	done                chan struct{}
 }
 
-func (c *controller) active() bool { return c.status.Get() != "未连接" }
-func (c *controller) updateStatus() {
+func (c *sessionState) active() bool { return c.status.Get() != "未连接" }
+func (c *sessionState) updateStatus() {
 	ready := 0
 	for _, s := range c.sessions {
 		if s.state == "已连接" {
@@ -55,7 +56,7 @@ func (c *controller) updateStatus() {
 	c.changes.Set(c.changes.GetUntracked() + 1)
 }
 
-func (c *controller) stop(path string) {
+func (c *sessionState) stop(path string) {
 	if s := c.sessions[path]; s != nil {
 		s.pendingSwitch = nil
 		s.clearResources()
@@ -64,7 +65,7 @@ func (c *controller) stop(path string) {
 		c.updateStatus()
 	}
 }
-func (c *controller) stopAll() []chan struct{} {
+func (c *sessionState) stopAll() []chan struct{} {
 	var done []chan struct{}
 	for path, s := range c.sessions {
 		c.stop(path)
@@ -107,23 +108,11 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 		defer close(s.done)
 		defer cancel()
 		reportCtx := c.reportContext(ctx, path)
-		err := c.manager.ConnectDomain(reportCtx, path, sessionWriter{c, path}, func(ready bool, listen string) {
+		err := c.manager.ObserveDomain(reportCtx, path, sessionWriter{c, path}, func(event client.ConnectionEvent) {
 			c.app.Post(func() {
-				if c.sessions[path] != s || s.state == "正在断开" || s.pendingSwitch != nil {
-					return
+				if c.applyEvent(s, event, c.app.Now()) {
+					c.updateStatus()
 				}
-				s.state, s.listen = "重连中", ""
-				if ready {
-					s.switching = nil
-					s.wasReady = true
-					s.connectedAt = c.app.Now()
-					s.state, s.listen = "已连接", listen
-				} else {
-					s.clearResources()
-					s.tunnel = client.TunnelInfo{}
-					s.routeNotice = ""
-				}
-				c.updateStatus()
 			})
 		}, change)
 		c.app.Post(func() {
@@ -204,6 +193,10 @@ func (w sessionWriter) Write(b []byte) (int, error) {
 
 func (c *controller) log(path, line string) {
 	entry := time.Now().Format("15:04:05") + "  [" + c.name(path) + "] " + line
+	c.appendLog(path, entry)
+}
+
+func (c *logState) appendLog(path, entry string) {
 	appendEntry := func(old string) string {
 		if old != "" {
 			old += "\n"
@@ -250,7 +243,7 @@ func reportText(entries []reportLine) string {
 
 // Reports have their own bounded history. Raw output, including errors that
 // look like DEBUG lines, must never enter the shareable clipboard payload.
-func (c *controller) recordReport(path string, line reportLine) {
+func (c *logState) recordReport(path string, line reportLine) {
 	for _, key := range []string{"", path} {
 		lines := append(c.reports[key], line)
 		if len(lines) > 500 {

@@ -15,6 +15,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/desktop/internal/elevate"
 	"uneasyconnect/internal/client"
 	"uneasyconnect/internal/resourceinfo"
@@ -68,42 +69,26 @@ const (
 	noticeError
 )
 
+// The controller coordinates windows. Each model owns its own transitions
+// on the app thread. Worker callbacks only enqueue events.
 type controller struct {
-	theme                     *core.Theme
-	sourceKey                 string
-	drafts                    gatewayDrafts
-	sshAdvanced               *core.Signal[bool]
-	updates                   *core.Signal[updateState]
-	updateContext             context.Context
-	installDone               <-chan struct{}
-	openWindows               int
-	errorWindows              map[string]*core.Window
-	seconds                   string
-	proxy                     proxyForm
-	app                       *core.Scope
-	file                      client.ProfileFile
-	draftSummary              *core.Signal[profileSummary]
-	path, dir, pendingDelete  string
-	dialogPath                string
-	rulesDraft                networkDraft
-	paths                     []string
-	dialog                    *core.Signal[string]
-	dirty                     bool
-	editorRevision            uint64
-	advanced                  *core.Signal[bool]
-	suspendedFingerprint      string
-	pinChanged                *core.Signal[int]
-	refresh                   *core.Signal[int]
-	overview                  *core.Signal[bool]
-	status, notice, logs, tab *core.Signal[string]
-	noticeTone                noticeTone
-	manager                   client.Manager
-	sessions                  map[string]*connection
-	history                   map[string]string
-	reports                   map[string][]reportLine
-	reportVersion             *core.Signal[int]
-	changes                   *core.Signal[int]
-	quitting                  bool
+	editorState
+	sessionState
+	logState
+	updateManager
+	theme                          *core.Theme
+	app                            *core.Scope
+	manager                        client.Manager
+	dir, pendingDelete, dialogPath string
+	paths                          []string
+	dialog                         *core.Signal[string]
+	refresh                        *core.Signal[int]
+	overview                       *core.Signal[bool]
+	notice                         *core.Signal[string]
+	noticeTone                     noticeTone
+	openWindows                    int
+	errorWindows                   map[string]*core.Window
+	quitting                       bool
 }
 
 func (c *controller) setNotice(tone noticeTone, msg string) {
@@ -210,28 +195,16 @@ func start(app *core.Scope, dir string) *controller {
 	app.SetTheme(theme)
 	updateContext, cancelUpdates := context.WithCancel(app.Context())
 	c := &controller{
-		app:           app,
-		theme:         theme,
-		updates:       core.NewSignal(app, updateState{}),
-		updateContext: updateContext,
+		app: app, theme: theme,
+		editorState:   newEditorState(app),
+		sessionState:  newSessionState(app),
+		logState:      newLogState(app),
+		updateManager: updateManager{scope: app, updates: core.NewSignal(app, updateState{}), updateContext: updateContext},
 		errorWindows:  make(map[string]*core.Window),
-		sessions:      make(map[string]*connection),
-		history:       make(map[string]string),
-		reports:       make(map[string][]reportLine),
-		reportVersion: core.NewSignal(app, 0),
-		changes:       core.NewSignal(app, 0),
-		advanced:      core.NewSignal(app, false),
-		sshAdvanced:   core.NewSignal(app, false),
-		pinChanged:    core.NewSignal(app, 0),
-		refresh:       core.NewSignal(app, 0),
-		draftSummary:  core.NewSignal(app, profileSummary{}),
-		overview:      core.NewSignal(app, true),
-		status:        core.NewSignal(app, "未连接"),
-		notice:        core.NewSignal(app, ""),
-		logs:          core.NewSignal(app, ""),
-		tab:           core.NewSignal(app, "VPN 网关"),
-		dialog:        core.NewSignal(app, ""),
+		refresh:       core.NewSignal(app, 0), overview: core.NewSignal(app, true),
+		notice: core.NewSignal(app, ""), dialog: core.NewSignal(app, ""),
 	}
+	c.onInstalled = c.restartAfterUpdate
 	app.OnQuit(func(ctx context.Context) {
 		cancelUpdates()
 		if c.installDone != nil {

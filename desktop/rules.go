@@ -10,7 +10,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 type hostRow struct{ name, ip string }
@@ -62,7 +63,7 @@ func splitList(s string) []string {
 	return out
 }
 
-func (c *controller) applyRules() error {
+func (c *editorState) applyRules() error {
 	n := &c.file.Network
 	d := &c.rulesDraft
 	n.Routes.Include = splitList(strings.Join(d.include, ","))
@@ -83,7 +84,7 @@ func (c *controller) applyRules() error {
 		if name == "" && ip == "" {
 			continue
 		}
-		key, e := easyconnect.NormalizeHost(name)
+		key, e := protocol.NormalizeHost(name)
 		if e != nil {
 			return fmt.Errorf("请填写有效的映射域名，例如 app.example.com")
 		}
@@ -91,7 +92,7 @@ func (c *controller) applyRules() error {
 			return fmt.Errorf("映射域名「%s」重复", name)
 		}
 		addr, e := netip.ParseAddr(ip)
-		if e != nil || !easyconnect.ValidHostIP(addr) {
+		if e != nil || !protocol.ValidHostIP(addr) {
 			return fmt.Errorf("请为「%s」填写有效的 IPv4 地址", name)
 		}
 		hosts[key] = ip

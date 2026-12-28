@@ -185,6 +185,20 @@ func (m *Manager) Connect(ctx context.Context, path string, out io.Writer, obser
 
 // ConnectDomain uses a transient selection without editing the profile before authentication.
 func (m *Manager) ConnectDomain(ctx context.Context, path string, out io.Writer, observe func(bool, string), change *DomainSwitch) (result error) {
+	return m.ObserveDomain(ctx, path, out, func(event ConnectionEvent) {
+		if observe != nil {
+			observe(event.Ready, event.Listen)
+		}
+	}, change)
+}
+
+// ConnectionEvent describes one attempt using resolved, public access-mode names.
+type ConnectionEvent struct {
+	Path, Protocol, Mode, Listen string
+	Ready                        bool
+}
+
+func (m *Manager) ObserveDomain(ctx context.Context, path string, out io.Writer, observe func(ConnectionEvent), change *DomainSwitch) (result error) {
 	defer func() { diag.Printf(ctx, "session.end result=%s", diag.Result(result)) }()
 	name, _ := ctx.Value(profileNameKey{}).(string)
 	s, err := m.acquireNamed(path, name)
@@ -243,11 +257,14 @@ func (m *Manager) ConnectDomain(ctx context.Context, path string, out io.Writer,
 	}
 	return connect(context.WithValue(ctx, sessionKey{}, s), cfg, path, out, func(ready bool) {
 		if observe != nil {
-			if cfg.unified != nil {
-				observe(ready, cfg.unified.Listen)
-			} else {
-				observe(ready, s.listen)
+			event := ConnectionEvent{Path: path, Protocol: cfg.Protocol, Mode: cfg.Mode, Listen: s.listen, Ready: ready}
+			if event.Mode == "connect" {
+				event.Mode = "tun"
 			}
+			if cfg.unified != nil {
+				event.Listen = cfg.unified.Listen
+			}
+			observe(event)
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/internal/client"
 )
 
@@ -317,6 +318,10 @@ type profileSummary struct {
 	unified                         bool
 }
 
+func modeName(mode string) string {
+	return map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5 网关", "tun": "TUN", "web": "网页应用"}[mode]
+}
+
 func summarizeProfile(f client.ProfileFile) profileSummary {
 	var host string
 	if u, err := url.Parse(f.VPN.Server); err == nil {
@@ -324,7 +329,7 @@ func summarizeProfile(f client.ProfileFile) profileSummary {
 	}
 	p := profileSummary{
 		protocol: protocolName(f.VPN.Protocol),
-		mode:     map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5 网关", "tun": "TUN", "web": "网页应用"}[f.Network.Mode],
+		mode:     modeName(f.Network.Mode),
 		gateway:  host,
 		unified:  f.Network.Mode == "unified_socks",
 	}
@@ -339,7 +344,9 @@ func (p profileSummary) label(s *connection) string {
 		if s.protocol != "" {
 			p.protocol = s.protocol
 		}
-		if s.listen != "" {
+		if s.mode != "" {
+			p.mode = modeName(s.mode)
+		} else if s.listen != "" {
 			if p.mode != "统一 SOCKS5 网关" {
 				p.mode = "独立 SOCKS5"
 			}

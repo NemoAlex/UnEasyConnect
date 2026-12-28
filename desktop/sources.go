@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/internal/client"
 )
 
@@ -250,7 +251,7 @@ func (c *controller) sourceDialog(cx *core.Scope, panel ui.Dialog, cancel core.N
 }
 
 // YAML-only sources are never resolved by the editor.
-func (c *controller) external(keys ...string) bool {
+func (c *editorState) external(keys ...string) bool {
 	for _, key := range keys {
 		if _, ok := c.file.Sources[key]; ok {
 			return true

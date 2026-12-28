@@ -72,7 +72,8 @@ func TestDomainUnified(t *testing.T) {
 	url := unifiedDomainGateway(t, "demo", &calls, []string{"lab", "staff"})
 	u := GatewaySettings{Listen: unifiedAddress(t)}
 	settings := writeConfig(t, "listen: "+u.Listen+"\n")
-	for _, test := range []string{"switch", "shared", "conflict", "mismatch", "temporary"} {
+	t.Setenv("UEC_TEST_ACCESS", "unified_socks")
+	for _, test := range []string{"switch", "shared", "conflict", "mismatch", "temporary", "external-mode"} {
 		t.Run(test, func(t *testing.T) {
 			ctx, stop := context.WithTimeout(t.Context(), 12*time.Second)
 			defer stop()
@@ -80,7 +81,11 @@ func TestDomainUnified(t *testing.T) {
 			if test == "mismatch" {
 				user = "other"
 			}
-			path := writeConfig(t, fmt.Sprintf("vpn: {protocol: atrust, server: '%s', username: %s, password: fake}\nconnection: {reconnect: false, tls: {verify: false}}\nnetwork: {mode: unified_socks, unified_id: office}\n", url, user))
+			mode := "unified_socks"
+			if test == "external-mode" {
+				mode = "{env: UEC_TEST_ACCESS}"
+			}
+			path := writeConfig(t, fmt.Sprintf("vpn: {protocol: atrust, server: '%s', username: %s, password: fake}\nconnection: {reconnect: false, tls: {verify: false}}\nnetwork: {mode: %s, unified_id: office}\n", url, user, mode))
 			var domains *DomainState
 			prompts := 0
 			m := Manager{GatewaySettingsPath: settings, OnDomains: func(_ string, d *DomainState) { domains = d }, ChallengeUI: challengePromptFunc(func(ch easyconnect.Challenge) (string, error) {
@@ -105,8 +110,11 @@ func TestDomainUnified(t *testing.T) {
 			connect := func() error {
 				run, cancel := context.WithCancel(ctx)
 				defer cancel()
-				return m.ConnectDomain(run, path, io.Discard, func(ready bool, _ string) {
-					if !ready {
+				return m.ObserveDomain(run, path, io.Discard, func(event ConnectionEvent) {
+					if event.Path != path || event.Mode != "unified_socks" || event.Protocol != "atrust" || event.Listen != u.Listen {
+						t.Fatal("incorrect access event", event)
+					}
+					if !event.Ready {
 						return
 					}
 					defer cancel()

@@ -706,7 +706,7 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 	return form.Children
 }
 
-func (c *controller) ensureSocksListen() bool {
+func (c *editorState) ensureSocksListen() bool {
 	n := &c.file.Network
 	if n.Mode != "socks" || n.SocksListen != "" || c.external("network.socks_listen") {
 		return false

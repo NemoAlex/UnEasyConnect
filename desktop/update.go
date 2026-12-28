@@ -169,12 +169,12 @@ type updateState struct {
 	checking, checkFailed, installing, installed bool
 }
 
-func (c *controller) watchUpdates() {
+func (c *updateManager) watchUpdates() {
 	if releaseVersion == "" {
 		return
 	}
 	c.checkUpdate()
-	c.app.AfterFunc(12*time.Hour, c.watchUpdates)
+	c.scope.AfterFunc(12*time.Hour, c.watchUpdates)
 }
 
 func (c *controller) checkAndShowUpdate() {
@@ -182,7 +182,7 @@ func (c *controller) checkAndShowUpdate() {
 	c.showUpdate()
 }
 
-func (c *controller) checkUpdate() {
+func (c *updateManager) checkUpdate() {
 	s := c.updates.GetUntracked()
 	if s.checking || s.installing || s.installed {
 		return
@@ -191,7 +191,7 @@ func (c *controller) checkUpdate() {
 	c.updates.Set(s)
 	go func() {
 		p, err := latestUpdate(c.updateContext)
-		c.app.Post(func() {
+		c.scope.Post(func() {
 			if err != nil {
 				s.checking = false
 				s.checkFailed = true
@@ -203,7 +203,7 @@ func (c *controller) checkUpdate() {
 	}()
 }
 
-func (c *controller) installUpdate() {
+func (c *updateManager) installUpdate() {
 	s := c.updates.GetUntracked()
 	if s.checking || s.installing || s.installed || s.pkg.name == "" || releaseVersion == "" {
 		return
@@ -217,11 +217,11 @@ func (c *controller) installUpdate() {
 	go func() {
 		err := s.pkg.install(ctx)
 		close(done)
-		c.app.Post(func() { c.finishUpdate(err) })
+		c.scope.Post(func() { c.finishUpdate(err) })
 	}()
 }
 
-func (c *controller) finishUpdate(err error) {
+func (c *updateManager) finishUpdate(err error) {
 	s := c.updates.GetUntracked()
 	s.installing = false
 	s.installed = err == nil
@@ -230,7 +230,9 @@ func (c *controller) finishUpdate(err error) {
 		s.message = err.Error()
 	}
 	c.updates.Set(s)
-	c.restartAfterUpdate()
+	if s.installed && c.onInstalled != nil {
+		c.onInstalled()
+	}
 }
 
 func (c *controller) restartAfterUpdate() {
