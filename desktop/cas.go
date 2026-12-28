@@ -5,12 +5,13 @@ import (
 	"net/url"
 
 	"github.com/nsgo-dev/nsgo/core"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // Keep the manual form available even when the browser is missing, blocked
 // by local policy or closed before the CAS redirect.
-func casChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge, form core.Node, cancel func(), finish func(string)) core.Node {
+func casChallenge(cx *core.Scope, ctx context.Context, ch protocol.Challenge, form core.Node, cancel func(), finish func(string)) core.Node {
 	entry, _ := url.Parse(ch.LoginURL)
 	label := "CAS 登录"
 	if ch.Kind == "oauth2" && ch.Message != "" {

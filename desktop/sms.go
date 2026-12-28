@@ -8,7 +8,8 @@ import (
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // The timer only updates the label. The protocol enforces the deadline.
@@ -39,14 +40,14 @@ func codeCountdown(cx *core.Scope, expires time.Time) core.Node {
 	return core.Text{Class: "text-sm text-text-muted", ContentFunc: hint.Get}
 }
 
-func smsChallenge(cx *core.Scope, ctx context.Context, ch easyconnect.Challenge, cancel func(), finish func(string, error)) core.Node {
+func smsChallenge(cx *core.Scope, ctx context.Context, ch protocol.Challenge, cancel func(), finish func(string, error)) core.Node {
 	code := core.NewSignal(cx, "")
 	codeField := &core.Ref{}
 	sending := core.NewSignal(cx, false)
 	status := core.NewSignal(cx, ch.SMSStatus)
 	seconds := core.NewSignal(cx, int64(0))
 
-	countdown := func(s easyconnect.SMSResendStatus) {
+	countdown := func(s protocol.SMSResendStatus) {
 		if !s.Disabled && !s.RetryAt.IsZero() {
 			startCountdown(cx, s.RetryAt, seconds.Set)
 		}
