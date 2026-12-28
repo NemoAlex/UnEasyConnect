@@ -21,6 +21,22 @@ func box(class string, nodes ...core.Node) core.View { return core.View{Class: c
 
 func text(s, class string) core.Text { return core.Text{Content: s, Class: class} }
 
+func textColor(color func() core.Color) func() core.Style {
+	return func() core.Style { return core.Style{Color: color()} }
+}
+
+func fillColor(color func() core.Color) func() core.Style {
+	return func() core.Style { return core.Style{Background: color()} }
+}
+
+func tintedIcon(svg func() *core.SVG, size core.Points, tint func() core.Color) core.Icon {
+	return core.Icon{SVG: svg(), Style: core.Style{Width: core.Pt(size), Height: core.Pt(size)}, StyleFunc: textColor(tint)}
+}
+
+func styledText(content string, size core.Points, weight core.FontWeight, tint func() core.Color) core.Text {
+	return core.Text{Content: content, Style: core.Style{FontSize: size, FontWeight: weight}, StyleFunc: textColor(tint)}
+}
+
 func button(label string, primary bool, disabled func() bool, click func()) core.Node {
 	variant := ui.ButtonSecondary
 	if primary {
@@ -113,14 +129,14 @@ func inputControl(cx *core.Scope, in base.Input, width core.Length, disabled fun
 					return core.Style{
 						Hover:        &core.Style{Background: colors.Hover()},
 						Active:       &core.Style{Background: colors.Pressed()},
-						FocusVisible: ui.FocusRing(cx, 1),
+						FocusVisible: ui.FocusRing(1),
 					}
 				},
 				Children: []core.Node{core.Dynamic(func(*core.Scope) core.Node {
 					if revealed.Get() {
-						return ui.Icon(lucide.EyeOff, 13.5, colors.Muted)
+						return tintedIcon(lucide.EyeOff, 13.5, colors.Muted)
 					}
-					return ui.Icon(lucide.Eye, 13.5, colors.Muted)
+					return tintedIcon(lucide.Eye, 13.5, colors.Muted)
 				})},
 			},
 		}
@@ -132,7 +148,7 @@ func inputControl(cx *core.Scope, in base.Input, width core.Length, disabled fun
 		children = append(children,
 			core.View{
 				Style:     core.Style{Width: core.Pt(1), Height: core.Pct(100), FlexShrink: core.NoShrink},
-				StyleFunc: ui.Filled(colors.Line),
+				StyleFunc: fillColor(colors.Line),
 			},
 			trailing)
 	}
@@ -220,7 +236,7 @@ func inputAddonButton(cx *core.Scope, label, testID, tip string, disabled func()
 			return core.Style{
 				Hover:        &core.Style{Background: colors.Hover()},
 				Active:       &core.Style{Background: colors.Pressed()},
-				FocusVisible: ui.FocusRing(cx, 2),
+				FocusVisible: ui.FocusRing(2),
 			}
 		},
 		Children: []core.Node{content},
@@ -248,7 +264,7 @@ func disclosureRow(cx *core.Scope, title string, open *core.Signal[bool]) core.N
 			}
 			return core.Style{}
 		},
-		Children: []core.Node{ui.Icon(lucide.ChevronRight, 14, colors.Muted)},
+		Children: []core.Node{tintedIcon(lucide.ChevronRight, 14, colors.Muted)},
 	}
 	return base.Button{
 		Label: title, Expanded: open.Get,
@@ -262,7 +278,7 @@ func disclosureRow(cx *core.Scope, title string, open *core.Signal[bool]) core.N
 				Color:        colors.Text(),
 				Hover:        &core.Style{Background: colors.Hover()},
 				Active:       &core.Style{Background: colors.Pressed()},
-				FocusVisible: ui.FocusRing(cx, 2),
+				FocusVisible: ui.FocusRing(2),
 			}
 		},
 		Children: []core.Node{
@@ -300,7 +316,7 @@ func (c *controller) fileButton(cx *core.Scope, label, title, defaultDir string,
 			}
 			onPick(files[0].Path)
 		})
-	}, ui.Icon(lucide.FolderOpen, 14, colors.Muted))
+	}, tintedIcon(lucide.FolderOpen, 14, colors.Muted))
 }
 
 func (c *controller) fileField(cx *core.Scope, label, title, defaultDir string, value *string, hint string, disabled func() bool) ui.FormRow {
@@ -842,7 +858,7 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 			continue
 		}
 		if len(tray.Children) > 0 {
-			tray.Children = append(tray.Children, ui.Icon(lucide.ArrowRight, 14, colors.Faint))
+			tray.Children = append(tray.Children, tintedIcon(lucide.ArrowRight, 14, colors.Faint))
 		}
 		step := item
 		selected := func() bool { return c.tab.Get() == step.name }
@@ -868,14 +884,14 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 						Background: ui.Mix(colors.Surface(), colors.Accent(), 0.05), BorderColor: colors.Accent(),
 						OutlineWidth: 0.5, OutlineColor: colors.Accent(),
 						Shadows:      []core.BoxShadow{{Offset: core.Point{Y: 2}, Blur: 8, Color: ui.Alpha(colors.Accent(), 0.14)}},
-						FocusVisible: ui.FocusRing(cx, 2),
+						FocusVisible: ui.FocusRing(2),
 					}
 				}
 				return core.Style{
 					Background: colors.Surface(), BorderColor: colors.Border(),
 					Hover:        &core.Style{Background: ui.Mix(colors.Surface(), colors.Text(), 0.02), BorderColor: ui.Mix(colors.Border(), colors.Text(), 0.22)},
 					Active:       &core.Style{Background: colors.Hover()},
-					FocusVisible: ui.FocusRing(cx, 2),
+					FocusVisible: ui.FocusRing(2),
 				}
 			},
 			Children: []core.Node{
@@ -884,14 +900,14 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 						Width: core.Pt(28), Height: core.Pt(28), CornerRadius: 7, FlexShrink: core.NoShrink,
 						AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
 					},
-					StyleFunc: ui.Filled(iconBg),
-					Children:  []core.Node{ui.Icon(step.icon, 15, iconFg)},
+					StyleFunc: fillColor(iconBg),
+					Children:  []core.Node{tintedIcon(step.icon, 15, iconFg)},
 				},
 				core.View{
 					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 1},
 					Children: []core.Node{
-						core.Text{Content: step.name, MaxLines: 1, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold}, StyleFunc: ui.Colored(titleFg)},
-						core.Text{Content: step.detail, MaxLines: 1, Style: core.Style{FontSize: 11.5}, StyleFunc: ui.Colored(colors.Muted)},
+						core.Text{Content: step.name, MaxLines: 1, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold}, StyleFunc: textColor(titleFg)},
+						core.Text{Content: step.detail, MaxLines: 1, Style: core.Style{FontSize: 11.5}, StyleFunc: textColor(colors.Muted)},
 					},
 				},
 			},
@@ -950,8 +966,8 @@ func (c *controller) lockedBanner(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
-			ui.Icon(lucide.Lock, 14, tone),
-			ui.Text("此配置正在运行中，编辑已锁定。如需修改参数，请先断开连接。", 12, ui.Medium, tone),
+			tintedIcon(lucide.Lock, 14, tone),
+			styledText("此配置正在运行中，编辑已锁定。如需修改参数，请先断开连接。", 12, ui.Medium, tone),
 		},
 	}
 }
@@ -966,19 +982,19 @@ func (c *controller) noticeStatus(cx *core.Scope) core.Node {
 	fg := colors.Muted
 	switch c.noticeTone {
 	case noticeError:
-		leading = ui.Icon(lucide.CircleAlert, 14, colors.Danger)
+		leading = tintedIcon(lucide.CircleAlert, 14, colors.Danger)
 		fg = colors.Danger
 	case noticeSuccess:
-		leading = ui.Icon(lucide.CircleCheck, 14, colors.Up)
+		leading = tintedIcon(lucide.CircleCheck, 14, colors.Up)
 		fg = colors.Up
 	case noticeWarn:
 		if c.dirty && !c.locked() && msg == "有未保存的修改" {
 			leading = core.View{
 				Style:     core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
-				StyleFunc: ui.Filled(colors.Warn),
+				StyleFunc: fillColor(colors.Warn),
 			}
 		} else {
-			leading = ui.Icon(lucide.CircleAlert, 14, colors.Warn)
+			leading = tintedIcon(lucide.CircleAlert, 14, colors.Warn)
 			fg = colors.Warn
 		}
 	}
@@ -992,7 +1008,7 @@ func (c *controller) noticeStatus(cx *core.Scope) core.Node {
 		Content:   msg,
 		Class:     "flex-1 text-xs",
 		MaxLines:  2,
-		StyleFunc: ui.Colored(fg),
+		StyleFunc: textColor(fg),
 	})
 	return row
 }
@@ -1023,7 +1039,7 @@ func (c *controller) window(cx *core.Scope) core.Node {
 			return core.View{
 				TestID:    "窗口按钮分隔线",
 				Style:     core.Style{Position: core.Absolute, Right: core.Pt(0), Width: core.Pt(1), Height: core.Pt(18)},
-				StyleFunc: ui.Filled(colors.Border),
+				StyleFunc: fillColor(colors.Border),
 			}
 		}}
 	}
@@ -1065,7 +1081,7 @@ func (c *controller) window(cx *core.Scope) core.Node {
 		Content: []core.Node{
 			core.View{
 				Style:     core.Style{Height: core.Pt(1), FlexShrink: core.NoShrink},
-				StyleFunc: ui.Filled(colors.Line),
+				StyleFunc: fillColor(colors.Line),
 			},
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				if isOverview() {

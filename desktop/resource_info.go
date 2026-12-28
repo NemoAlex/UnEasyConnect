@@ -79,13 +79,13 @@ func resourceTile(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	case detail == "":
 		detail = e.Type
 	}
-	var detailNode core.Node = core.Text{Content: detail, MaxLines: 1, Style: core.Style{FontSize: 11}, StyleFunc: ui.Colored(tint)}
+	var detailNode core.Node = core.Text{Content: detail, MaxLines: 1, Style: core.Style{FontSize: 11}, StyleFunc: textColor(tint)}
 	if link != "" {
 		detailNode = core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3, MinWidth: core.Pt(0)},
 			Children: []core.Node{
-				core.Text{Content: detail, MaxLines: 1, Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 11}, StyleFunc: ui.Colored(tint)},
-				ui.Icon(lucide.ArrowUpRight, 11, colors.Accent),
+				core.Text{Content: detail, MaxLines: 1, Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 11}, StyleFunc: textColor(tint)},
+				tintedIcon(lucide.ArrowUpRight, 11, colors.Accent),
 			},
 		}
 	}
@@ -114,7 +114,7 @@ func resourceTile(cx *core.Scope, e resourceinfo.Entry) core.Node {
 		trigger = base.Link{
 			Label: name, Href: e.BrowserURL,
 			Style:     core.Style{Group: "tile", Cursor: core.CursorPointer, CornerRadius: 6},
-			StyleFunc: func() core.Style { return core.Style{FocusVisible: ui.FocusRing(cx, 1)} },
+			StyleFunc: func() core.Style { return core.Style{FocusVisible: ui.FocusRing(1)} },
 			Children:  []core.Node{tile},
 		}
 	}
@@ -166,7 +166,7 @@ func resourceInfoView(cx *core.Scope, entries []resourceinfo.Entry) core.Node {
 			return st
 		},
 		Children: []core.Node{
-			ui.Icon(lucide.Search, 14, colors.Faint),
+			tintedIcon(lucide.Search, 14, colors.Faint),
 			base.Input{
 				AutoFocus: true, Ref: searchRef, Label: "搜索资源", TestID: "搜索资源",
 				Placeholder: "搜索名称、分组、类型、地址或端口", NoAutoCorrect: true,
@@ -202,7 +202,7 @@ func resourceInfoView(cx *core.Scope, entries []resourceinfo.Entry) core.Node {
 					msg = "网关未下发可显示的资源"
 				}
 				return box("flex-1 items-center justify-center gap-2",
-					ui.Icon(lucide.LayoutGrid, 22, colors.Faint),
+					tintedIcon(lucide.LayoutGrid, 22, colors.Faint),
 					text(msg, "text-sm text-text-muted"))
 			}
 			pages := (len(items) + pageSize - 1) / pageSize
@@ -281,7 +281,7 @@ func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	if label := resourceLinkLabel(e); label != "" {
 		row.Children = append(row.Children, box("flex-row items-center gap-1",
 			ui.Link{Text: label, Href: e.BrowserURL},
-			ui.Icon(lucide.ArrowUpRight, 12, colors.Accent)))
+			tintedIcon(lucide.ArrowUpRight, 12, colors.Accent)))
 	} else {
 		if e.Address != "" {
 			copied := core.NewSignal(cx, false)
@@ -331,7 +331,7 @@ func resourceRow(cx *core.Scope, e resourceinfo.Entry) core.Node {
 	}
 	if e.Reason != "" {
 		row.Children = append(row.Children, box("flex-row items-center gap-1.5",
-			ui.Icon(lucide.CircleAlert, 13, colors.Danger),
+			tintedIcon(lucide.CircleAlert, 13, colors.Danger),
 			text("不可用 · "+e.Reason, "text-xs text-danger")))
 	}
 	return row

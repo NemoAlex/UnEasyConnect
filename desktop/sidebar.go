@@ -54,7 +54,7 @@ func windowsSidebarBrand(cx *core.Scope) core.Node {
 		},
 		Children: []core.Node{
 			core.Image{TestID: "应用图标", Class: "size-6", Source: core.ImageSource{Data: appIcon}, ResizeMode: core.Contain},
-			ui.Text(appName, 15, ui.Semibold, ui.ColorsOf(cx).Text),
+			styledText(appName, 15, ui.Semibold, ui.ColorsOf(cx).Text),
 		},
 	}
 }
@@ -110,15 +110,15 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 				return core.Style{
 					Selected:     &core.Style{Background: ui.Alpha(colors.Text(), 0.1)},
 					Hover:        &core.Style{Background: colors.Hover()},
-					FocusVisible: ui.FocusRing(cx, -2),
+					FocusVisible: ui.FocusRing(-2),
 				}
 			},
 			Children: []core.Node{
-				ui.Icon(lucide.LayoutDashboard, 16, colors.Accent),
+				tintedIcon(lucide.LayoutDashboard, 16, colors.Accent),
 				core.Text{
 					Content: "连接概览", MaxLines: 1,
 					Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 13},
-					StyleFunc: ui.Colored(colors.Text),
+					StyleFunc: textColor(colors.Text),
 				},
 			},
 		}},
@@ -132,7 +132,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 			core.Text{
 				Content: "我的配置", MaxLines: 1, Role: core.RoleHeader,
 				Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 12.5, FontWeight: ui.Semibold, Padding: core.Symmetric(3, 8)},
-				StyleFunc: ui.Colored(colors.Muted),
+				StyleFunc: textColor(colors.Muted),
 			},
 			sectionActions,
 		},
@@ -161,7 +161,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 							return st
 						},
 						Children: []core.Node{
-							ui.Icon(lucide.Search, 13, colors.Faint),
+							tintedIcon(lucide.Search, 13, colors.Faint),
 							base.Input{
 								AutoFocus: true, Label: "搜索配置", TestID: "搜索配置", Placeholder: "筛选配置名称…",
 								NoAutoCorrect: true, Ref: searchRef, Value: search.Get, OnChange: search.Set,
@@ -239,11 +239,11 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 									ContentFunc: func() string { c.refresh.Get(); return c.name(p) },
 									MaxLines:    1,
 									Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 13, LineHeight: 18},
-									StyleFunc:   ui.Colored(colors.Text),
+									StyleFunc:   textColor(colors.Text),
 								},
 								core.Dynamic(func(*core.Scope) core.Node {
 									if state := stateOf(); state != "" && state != "已连接" {
-										return ui.Text(state, 11, ui.Medium, colors.Warn)
+										return styledText(state, 11, ui.Medium, colors.Warn)
 									}
 									return nil
 								}),
@@ -260,7 +260,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 										MaxLines:    1, EllipsizeMode: core.EllipsizeHead,
 										AdjustsFontSizeToFit: true, MinimumFontScale: 0.85,
 										Style:     core.Style{FontSize: 11.5, LineHeight: 15},
-										StyleFunc: ui.Colored(colors.Muted),
+										StyleFunc: textColor(colors.Muted),
 									},
 								},
 							},
@@ -310,9 +310,9 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 					profiles.Items = append(profiles.Items, item)
 				}
 				if query != "" && len(profiles.Items) == 0 {
-					profiles.Note = ui.Text("没有匹配的配置", 12, ui.Regular, colors.Muted)
+					profiles.Note = styledText("没有匹配的配置", 12, ui.Regular, colors.Muted)
 				} else if len(c.paths) == 0 {
-					profiles.Note = ui.Text("暂无配置", 12, ui.Regular, colors.Faint)
+					profiles.Note = styledText("暂无配置", 12, ui.Regular, colors.Faint)
 				}
 				return []ui.SidebarSection{profiles}
 			},
@@ -340,7 +340,7 @@ func (c *controller) sidebarFooter(cx *core.Scope) []core.Node {
 			core.Text{
 				Content: version, MaxLines: 1,
 				Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), FontSize: 11.5},
-				StyleFunc: ui.Colored(colors.Faint),
+				StyleFunc: textColor(colors.Faint),
 			},
 			core.Dynamic(c.updateIcon),
 			ui.Tooltip{Text: "更多操作", Trigger: ui.Button{

@@ -33,7 +33,7 @@ func dialogWarning(cx *core.Scope, warning *core.Signal[string]) core.Node {
 			return core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 				Children: []core.Node{
-					ui.Icon(lucide.CircleAlert, 14, colors.Danger),
+					tintedIcon(lucide.CircleAlert, 14, colors.Danger),
 					core.Text{Class: "flex-1 text-xs text-danger", ContentFunc: warning.Get},
 				},
 			}
@@ -46,7 +46,7 @@ func (c *controller) sourceButton(cx *core.Scope, label, key string) core.Node {
 	return inputAddonButton(cx, label+"来源", label+"来源", "字段来源", c.locked, func() {
 		c.sourceKey = key
 		c.dialog.Set("字段来源 · " + label)
-	}, ui.Icon(lucide.Ellipsis, 14, colors.Muted))
+	}, tintedIcon(lucide.Ellipsis, 14, colors.Muted))
 }
 
 func (c *controller) sourceField(cx *core.Scope, key, label string, value *string, hint string, secret bool) core.Node {

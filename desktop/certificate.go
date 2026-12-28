@@ -73,9 +73,9 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 			break
 		}
 	}
-	headerIcon := ui.Icon(lucide.ShieldCheck, 20, colors.Accent)
+	headerIcon := tintedIcon(lucide.ShieldCheck, 20, colors.Accent)
 	if anyChanged {
-		headerIcon = ui.Icon(lucide.ShieldAlert, 20, colors.Danger)
+		headerIcon = tintedIcon(lucide.ShieldAlert, 20, colors.Danger)
 	}
 	header := box("gap-2",
 		box("flex-row items-center gap-2", headerIcon, text("请核对证书指纹", "text-lg font-semibold")),
@@ -118,13 +118,13 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 				warning = "证书指纹已变更，请单独核对并勾选"
 			}
 			row.Children = append(row.Children, box("flex-row items-center gap-1.5",
-				ui.Icon(lucide.CircleAlert, 14, colors.Danger),
+				tintedIcon(lucide.CircleAlert, 14, colors.Danger),
 				text(warning, "text-xs font-semibold text-danger")))
 		}
 		row.Children = append(row.Children, core.Text{
 			Content: entry.Message, Selectable: core.SelectableOn,
 			Style:     core.Style{FontFamily: ui.Mono, FontSize: 12, LineHeight: 18},
-			StyleFunc: ui.Colored(colors.Code),
+			StyleFunc: textColor(colors.Code),
 		})
 		rows.Children = append(rows.Children, row)
 	}

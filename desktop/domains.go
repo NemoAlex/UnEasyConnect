@@ -27,8 +27,8 @@ func (c *controller) domainCell(cx *core.Scope, path string, s *connection) core
 			return core.Style{Hover: &core.Style{Background: colors.Hover()}, Active: &core.Style{Background: colors.Pressed()}}
 		},
 		Children: []core.Node{
-			core.Text{Content: label, MaxLines: 1, Style: core.Style{FontSize: 12.5, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, StyleFunc: ui.Colored(colors.Accent)},
-			ui.Icon(lucide.ChevronDown, 13, colors.Accent),
+			core.Text{Content: label, MaxLines: 1, Style: core.Style{FontSize: 12.5, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}, StyleFunc: textColor(colors.Accent)},
+			tintedIcon(lucide.ChevronDown, 13, colors.Accent),
 		},
 		OnPress: func(core.PressEvent) {
 			ref.Measure(func(_, page core.Bounds, ok bool) {

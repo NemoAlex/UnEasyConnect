@@ -353,7 +353,7 @@ func (c *controller) showLogs(path string) {
 		return box("flex-1 bg-background", toolbar, core.Scroll{
 			Ref: scroll, TestID: "session-logs",
 			Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinHeight: core.Pt(0), Padding: core.All(16)},
-			StyleFunc: ui.Filled(colors.Inset),
+			StyleFunc: fillColor(colors.Inset),
 			Children: []core.Node{core.Text{
 				ContentFunc: content.Get, Selectable: core.SelectableOn,
 				Style: core.Style{FontFamily: ui.Mono, FontSize: 12, LineHeight: 19},

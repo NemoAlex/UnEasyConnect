@@ -143,7 +143,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					if len(idle.Children) > 0 {
 						idle.Children = append(idle.Children, core.View{
 							Style:     core.Style{Height: core.Pt(1), Margin: core.Edges{Left: 16, Right: 16}},
-							StyleFunc: ui.Filled(colors.Line),
+							StyleFunc: fillColor(colors.Line),
 						})
 					}
 					idle.Children = append(idle.Children, c.idleProfileRow(cx, path, summary))
@@ -175,9 +175,9 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 							Children: []core.Node{
 								core.View{
 									Style:    core.Style{Padding: core.Edges{Top: 1}, FlexShrink: core.NoShrink},
-									Children: []core.Node{ui.Icon(lucide.CircleAlert, 14, colors.Warn)},
+									Children: []core.Node{tintedIcon(lucide.CircleAlert, 14, colors.Warn)},
 								},
-								core.Text{Content: s.routeNotice, Class: "flex-1 text-xs", Style: core.Style{LineHeight: 17}, Selectable: core.SelectableOn, StyleFunc: ui.Colored(colors.Warn)},
+								core.Text{Content: s.routeNotice, Class: "flex-1 text-xs", Style: core.Style{LineHeight: 17}, Selectable: core.SelectableOn, StyleFunc: textColor(colors.Warn)},
 							},
 						})
 					}
@@ -272,7 +272,7 @@ func stateBadge(cx *core.Scope, state string) core.Node {
 	} else {
 		indicator = core.View{
 			Style:     core.Style{Width: core.Pt(6), Height: core.Pt(6), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink},
-			StyleFunc: ui.Filled(fg),
+			StyleFunc: fillColor(fg),
 		}
 	}
 	return core.View{
@@ -280,20 +280,20 @@ func stateBadge(cx *core.Scope, state string) core.Node {
 			Direction: core.Row, AlignItems: core.AlignCenter, AlignSelf: core.AlignCenter,
 			Gap: 5, Padding: core.Symmetric(2, 8), CornerRadius: ui.RadiusFull, FlexShrink: core.NoShrink,
 		},
-		StyleFunc: ui.Filled(bg),
+		StyleFunc: fillColor(bg),
 		Children: []core.Node{
 			indicator,
-			ui.Text(state, 11.5, ui.Medium, fg),
+			styledText(state, 11.5, ui.Medium, fg),
 		},
 	}
 }
 
 func subtlePill(cx *core.Scope, label string) core.Node {
-	return pillView(cx, ui.Text(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted))
+	return pillView(cx, styledText(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted))
 }
 
 func listPill(cx *core.Scope, label string) core.View {
-	value := ui.Text(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted)
+	value := styledText(label, 11.5, ui.Regular, ui.ColorsOf(cx).Muted)
 	// Keep the port or interface suffix visible when space is tight.
 	value.MaxLines, value.EllipsizeMode = 1, core.EllipsizeHead
 	value.AdjustsFontSizeToFit, value.MinimumFontScale = true, 0.85
@@ -308,7 +308,7 @@ func pillView(cx *core.Scope, content core.Node) core.View {
 		Style: core.Style{
 			Padding: core.Symmetric(2, 7), CornerRadius: 6, AlignSelf: core.AlignCenter, FlexShrink: core.NoShrink,
 		},
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: fillColor(colors.Inset),
 		Children:  []core.Node{content},
 	}
 }
@@ -435,7 +435,7 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 			Content: s.gateway, MaxLines: 1, Selectable: core.SelectableOn,
 			Class:     "text-xs font-mono",
 			Style:     core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
-			StyleFunc: ui.Colored(colors.Faint),
+			StyleFunc: textColor(colors.Faint),
 		})
 	}
 	const secondary = "opacity-60 hover:opacity-100 focus-within:opacity-100"
@@ -470,7 +470,7 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 	if summary.gateway != "" {
 		identity.Children = append(identity.Children, core.Text{
 			Content: summary.gateway, MaxLines: 1, Class: "text-xs font-mono",
-			StyleFunc: ui.Colored(colors.Faint),
+			StyleFunc: textColor(colors.Faint),
 		})
 	}
 	iconTile := core.View{
@@ -481,7 +481,7 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 		StyleFunc: func() core.Style {
 			return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
 		},
-		Children: []core.Node{ui.Icon(lucide.Shield, 15, colors.Muted)},
+		Children: []core.Node{tintedIcon(lucide.Shield, 15, colors.Muted)},
 	}
 	const secondary = "opacity-60 hover:opacity-100 focus-within:opacity-100"
 	connectAction := core.Dynamic(func(*core.Scope) core.Node {
@@ -508,7 +508,7 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 func telemetryCell(cx *core.Scope, title string, value core.Node) core.View {
 	colors := ui.ColorsOf(cx)
 	return box("flex-1 min-w-0 gap-0.5",
-		ui.Text(title, 11, ui.Regular, colors.Muted),
+		styledText(title, 11, ui.Regular, colors.Muted),
 		value)
 }
 
@@ -555,7 +555,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 					st := core.Style{
 						Hover:        &core.Style{Background: colors.Hover()},
 						Active:       &core.Style{Background: colors.Pressed()},
-						FocusVisible: ui.FocusRing(cx, 1),
+						FocusVisible: ui.FocusRing(1),
 					}
 					if copied.Get() {
 						st.Background = tints.Up()
@@ -563,12 +563,12 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 					return st
 				},
 				Children: []core.Node{
-					core.Text{Content: addr, MaxLines: 1, Style: monoVal, StyleFunc: ui.Colored(tint)},
+					core.Text{Content: addr, MaxLines: 1, Style: monoVal, StyleFunc: textColor(tint)},
 					core.Dynamic(func(*core.Scope) core.Node {
 						if copied.Get() {
-							return ui.Icon(lucide.Check, 12.5, colors.Up)
+							return tintedIcon(lucide.Check, 12.5, colors.Up)
 						}
-						return ui.Icon(lucide.Copy, 12.5, colors.Accent)
+						return tintedIcon(lucide.Copy, 12.5, colors.Accent)
 					}),
 				},
 			},
@@ -615,7 +615,8 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 			cx.AfterFunc(time.Second, tick)
 		}
 		tick()
-		clockText := ui.Tabular(core.Text{ContentFunc: elapsed.Get, Style: monoVal})
+		clockText := core.Text{ContentFunc: elapsed.Get, Style: monoVal}
+		clockText.Style.FontVariant = core.FontTabularNums
 		clock := telemetryCell(cx, "在线时长", clockText)
 		if len(cells) >= 2 {
 			// Leave room for the adapter and DNS addresses when both are present.
@@ -639,7 +640,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 			if i > 0 {
 				strip.Children = append(strip.Children, core.View{
 					Style:     core.Style{Width: core.Pt(1), Height: core.Pt(26), FlexShrink: core.NoShrink},
-					StyleFunc: ui.Filled(colors.Line),
+					StyleFunc: fillColor(colors.Line),
 				})
 			}
 			strip.Children = append(strip.Children, cell)
@@ -675,10 +676,10 @@ func sectionHeading(cx *core.Scope, icon *core.SVG, title string, total int, act
 	heading.Children = append(heading.Children, actions...)
 	heading.Children = append(heading.Children, core.View{
 		Style:     core.Style{Padding: core.Symmetric(1, 6), CornerRadius: 5, FlexShrink: core.NoShrink},
-		StyleFunc: ui.Filled(colors.Inset),
+		StyleFunc: fillColor(colors.Inset),
 		Children: []core.Node{core.Text{
 			Content: fmt.Sprint(total), TestID: title + "数量",
-			Style: core.Style{FontSize: 11, FontWeight: ui.Medium}, StyleFunc: ui.Colored(colors.Muted),
+			Style: core.Style{FontSize: 11, FontWeight: ui.Medium}, StyleFunc: textColor(colors.Muted),
 		}},
 	}, box("flex-1"))
 	return heading

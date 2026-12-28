@@ -265,7 +265,7 @@ func (c *controller) showUpdate() {
 			colors := ui.ColorsOf(cx)
 			s := c.updates.Get()
 			title, detail := "已是最新版", "当前版本 "+currentVersion()
-			var leading core.Node = ui.Icon(lucide.CircleCheck, 20, colors.Up)
+			var leading core.Node = tintedIcon(lucide.CircleCheck, 20, colors.Up)
 			actions := box("flex-row gap-2 justify-end", button("关闭", false, nil, cx.CloseWindow))
 			switch {
 			case s.checking:
@@ -273,20 +273,20 @@ func (c *controller) showUpdate() {
 				leading = ui.Spinner{Size: 18, LineWidth: 2, Tint: colors.Accent}
 			case s.installed:
 				title, detail = "已安装 "+s.pkg.tag, "正在重新启动 UnEasyConnect…"
-				leading = ui.Icon(lucide.CircleCheck, 20, colors.Up)
+				leading = tintedIcon(lucide.CircleCheck, 20, colors.Up)
 			case s.installing:
 				title, detail = s.message, "正在更新至 "+s.pkg.tag+"，安装完成后将自动重启应用。"
 				leading = ui.Spinner{Size: 18, LineWidth: 2, Tint: colors.Accent}
 			case s.checkFailed:
 				title = "检查失败，请检查网络后重试"
-				leading = ui.Icon(lucide.CircleAlert, 20, colors.Danger)
+				leading = tintedIcon(lucide.CircleAlert, 20, colors.Danger)
 				actions.Children = append(actions.Children, button("重试", true, nil, c.checkUpdate))
 			case s.message != "":
 				title, detail = s.message, "目标版本 "+s.pkg.tag
-				leading = ui.Icon(lucide.CircleAlert, 20, colors.Danger)
+				leading = tintedIcon(lucide.CircleAlert, 20, colors.Danger)
 			case s.pkg.tag != "":
 				title = "发现新版本 " + s.pkg.tag
-				leading = ui.Icon(lucide.CircleArrowDown, 20, colors.Accent)
+				leading = tintedIcon(lucide.CircleArrowDown, 20, colors.Accent)
 			}
 			if s.pkg.tag != "" && !s.checking && !s.checkFailed && !s.installing && !s.installed {
 				install := s.pkg.name != "" && releaseVersion != ""

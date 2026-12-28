@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/ebitengine/purego v0.11.3
-	github.com/nsgo-dev/nsgo v0.7.0
+	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261227.0.20261228014228-e9eaa8061b95
 	github.com/xtaci/smux v1.5.63
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
@@ -49,4 +49,4 @@ require (
 
 replace uneasyconnect => ..
 
-replace github.com/nsgo-dev/nsgo v0.7.0 => github.com/NemoAlex/nsgo v0.0.0-20261219181842-e380c92716cd
+replace github.com/nsgo-dev/nsgo v0.7.1-nightly.20261227.0.20261228014228-e9eaa8061b95 => github.com/NemoAlex/nsgo v0.0.0-20261228015204-c37dad53ba50

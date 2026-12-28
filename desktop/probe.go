@@ -80,14 +80,14 @@ func (c *controller) probeGateway() {
 				if cert := pending.Get(); cert != nil {
 					if cert.Entry.Changed {
 						return box("flex-row items-center gap-2",
-							ui.Icon(lucide.ShieldAlert, 20, colors.Danger),
+							tintedIcon(lucide.ShieldAlert, 20, colors.Danger),
 							text("证书指纹已变更，请重新核对", "text-lg font-semibold text-danger"))
 					}
 					return box("flex-row items-center gap-2",
-						ui.Icon(lucide.ShieldCheck, 20, colors.Accent),
+						tintedIcon(lucide.ShieldCheck, 20, colors.Accent),
 						text("请核对网关证书指纹", "text-lg font-semibold"))
 				}
-				var lead core.Node = ui.Icon(lucide.Activity, 19, colors.Accent)
+				var lead core.Node = tintedIcon(lucide.Activity, 19, colors.Accent)
 				if result.Get() == loading {
 					lead = ui.Spinner{Size: 17, LineWidth: 2, Tint: colors.Accent}
 				}
