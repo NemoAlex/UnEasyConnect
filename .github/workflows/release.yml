@@ -29,10 +29,7 @@ jobs:
             go.sum
             desktop/go.sum
       - run: python3 tools/release.py --validate-only "$VERSION"
-      - run: python3 -m unittest discover -s tools
-      - run: go test -race ./... && go vet ./...
-      - run: go test ./... && go vet ./...
-        working-directory: desktop
+      - run: sh tools/check.sh
 
   build:
     if: startsWith(github.ref, 'refs/tags/v')

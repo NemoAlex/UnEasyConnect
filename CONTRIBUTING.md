@@ -13,3 +13,15 @@
 - **命令行版**：在原启动命令末尾加上 `-debug-log debug.log`，复现问题后附上生成的 `debug.log`。如果文件已存在，请换一个新文件名。
 
 DEBUG 日志已自动脱敏。请保留首行，其中包含版本号和 VPN 协议。
+
+## 本地检查
+
+在仓库根目录运行 `sh tools/check.sh`。请使用满足 `desktop/go.mod` 的 Go 工具链，安装支持 Go 竞态检测的 C 编译器、Python 3 和 Node.js 22。测试需要本机回环网络。
+
+脚本检查发布工具、官网脚本和演示表单，并分别对根模块与 `desktop` 模块运行 `go vet`、普通测试和竞态测试。根模块只扫描 `cmd` 和 `internal`，避免把本地 `dist` 构建目录中的临时程序当作源码。PR 和手动发布前的检查复用同一脚本。
+
+如需比较报文和路由处理的开销，在根目录运行以下微基准。
+
+```sh
+go test -run '^$' -bench 'Benchmark(ReadPacketInto|Routes)$' -benchmem ./internal/protocol ./internal/systemtun
+```
