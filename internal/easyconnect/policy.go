@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/resourceinfo"
 )
@@ -27,6 +28,7 @@ type ResourceRule struct {
 	MinPort, MaxPort uint16
 }
 type domainGrant struct {
+	host    string
 	rule    ResourceRule
 	expires time.Time
 }
@@ -52,6 +54,7 @@ type ResourcePolicy struct {
 	limits map[netip.Addr]map[uint16]bool
 	view   *Resources
 
+	learnMu  sync.Mutex // Serializes DNS grants and route callbacks, never packet readers.
 	mu       sync.RWMutex
 	rules    []ResourceRule
 	dns      []netip.Addr
@@ -326,8 +329,8 @@ func (p *ResourcePolicy) Allow(packet []byte) bool {
 	return false
 }
 func (p *ResourcePolicy) SetRouteHandler(fn func(netip.Addr) error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.learnMu.Lock()
+	defer p.learnMu.Unlock()
 	p.addRoute = fn
 }
 
@@ -338,6 +341,7 @@ type dnsRouteError struct{ error }
 func (e *dnsRouteError) Unwrap() error { return e.error }
 
 func (p *ResourcePolicy) Learn(domain string, ip netip.Addr, ttl uint32) error {
+	domain = strings.TrimSuffix(strings.ToLower(domain), ".")
 	if p.view != nil {
 		// Never replace a guarded static destination by learning another IP.
 		pinned := p.view.Hosts[strings.TrimSuffix(strings.ToLower(domain), ".")]
@@ -351,48 +355,72 @@ func (p *ResourcePolicy) Learn(domain string, ip netip.Addr, ttl uint32) error {
 	if !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return nil
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.learnMu.Lock()
+	defer p.learnMu.Unlock()
+	now := time.Now()
 	var grants []domainGrant
 	for _, r := range p.rules {
 		if r.Domain != "" && domainMatches(r.Domain, domain) {
-			grants = append(grants, domainGrant{r, time.Now().Add(time.Duration(max(ttl, 1)) * time.Second)})
-		}
-	}
-	if len(p.grants) >= 4096 {
-		for addr, values := range p.grants {
-			alive := values[:0]
-			for _, g := range values {
-				if time.Now().Before(g.expires) {
-					alive = append(alive, g)
-				}
-			}
-			if len(alive) == 0 {
-				delete(p.grants, addr)
-			} else {
-				p.grants[addr] = alive
-			}
-		}
-		if _, exists := p.grants[ip]; !exists && len(p.grants) >= 4096 {
-			return errors.New("VPN domain address limit exceeded")
+			grants = append(grants, domainGrant{rule: r, expires: now.Add(time.Duration(max(ttl, 1)) * time.Second), host: domain})
 		}
 	}
 	if len(grants) == 0 {
 		return nil
+	}
+	if _, ok := p.grants[ip]; !ok && len(p.grants) >= 4096 {
+		// TUN grants are reaped by ExpireRoutes only after route cleanup.
+		if p.addRoute == nil {
+			p.prune(now, nil)
+		}
+		if len(p.grants) >= 4096 {
+			return errors.New("VPN domain address limit exceeded")
+		}
+	}
+	if len(p.grants[ip]) >= 4096 && !slices.ContainsFunc(p.grants[ip], func(g domainGrant) bool { return g.host == domain || !now.Before(g.expires) }) {
+		return errors.New("VPN domain grant limit exceeded")
 	}
 	if p.addRoute != nil {
 		if err := p.addRoute(ip); err != nil {
 			return &dnsRouteError{err}
 		}
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	current := p.grants[ip][:0]
 	for _, g := range p.grants[ip] {
-		if time.Now().Before(g.expires) && !domainMatches(g.rule.Domain, domain) {
+		if now.Before(g.expires) && g.host != domain {
 			current = append(current, g)
 		}
 	}
 	p.grants[ip] = append(current, grants...)
 	return nil
+}
+
+// ExpireRoutes serializes expiry with new grants. A failed removal keeps
+// a tombstone for retry, never an authorization for expired traffic.
+func (p *ResourcePolicy) ExpireRoutes(now time.Time, remove func(netip.Addr) error) {
+	p.learnMu.Lock()
+	defer p.learnMu.Unlock()
+	p.prune(now, remove)
+}
+
+func (p *ResourcePolicy) prune(now time.Time, remove func(netip.Addr) error) {
+	for ip, values := range p.grants {
+		if !slices.ContainsFunc(values, func(g domainGrant) bool { return !now.Before(g.expires) }) {
+			continue
+		}
+		expired := !slices.ContainsFunc(values, func(g domainGrant) bool { return now.Before(g.expires) })
+		if expired && remove != nil && remove(ip) != nil {
+			continue
+		}
+		p.mu.Lock()
+		if expired {
+			delete(p.grants, ip)
+		} else {
+			p.grants[ip] = slices.DeleteFunc(values, func(g domainGrant) bool { return !now.Before(g.expires) })
+		}
+		p.mu.Unlock()
+	}
 }
 
 // ObserveDNS accepts answers only from configured VPN DNS servers, port 53.
