@@ -27,6 +27,11 @@ func TestResourcePolicyPortsAndDomains(t *testing.T) {
 	if !p.Allow(policyPacket("10.0.0.1", 6, 443)) || p.Allow(policyPacket("10.0.0.1", 17, 443)) || p.Allow(policyPacket("10.0.0.1", 6, 80)) {
 		t.Fatal("protocol/port policy")
 	}
+	if !p.MatchesDomain("app.internal.test", 0, 0) || !p.TCPMatcher()("app.internal.test", 80) ||
+		p.MatchesDomain("app.internal.test", 17, 80) || p.MatchesDomain("app.internal.test", 6, 443) ||
+		p.MatchesDomain("internal.test.evil", 0, 0) {
+		t.Fatal("domain scope or service authorization")
+	}
 	calls := 0
 	p.SetRouteHandler(func(netip.Addr) error { calls++; return nil })
 	ip := netip.MustParseAddr("10.0.1.2")

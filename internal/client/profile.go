@@ -25,7 +25,7 @@ type ProfileFile struct {
 
 func OpenProfile(path string) (ProfileFile, error) {
 	var file ProfileFile
-	data, err := os.ReadFile(path)
+	data, err := readProfile(path)
 	if err != nil {
 		return file, err
 	}

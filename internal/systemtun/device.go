@@ -19,6 +19,10 @@ const packetHeadroom = 16
 
 type PacketTunnel = protocol.PacketTunnel
 type Session struct {
+	filterMu sync.RWMutex
+	active   *Plan
+	local    netip.Addr
+	created  map[netip.Prefix]bool
 	routes   routeIndex
 	Name     string
 	skipped  map[netip.Addr]string
@@ -44,12 +48,14 @@ func Open(ip netip.Addr, transport PacketTunnel, plan Plan) (*Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	skipped, err := systemRoutes().apply(name, ip, plan)
+	created := make(map[netip.Prefix]bool)
+	ops := trackAdds(systemRoutes(), nil, created)
+	skipped, err := ops.apply(name, ip, plan)
 	if err != nil {
 		device.Close()
 		return nil, err
 	}
-	s := &Session{routes: newRouteIndex(plan.Routes), Name: name, skipped: skipped, device: device, tunnel: transport, done: make(chan struct{}), failures: make(chan error, 3)}
+	s := &Session{created: created, local: ip, routes: newRouteIndex(plan.Routes), Name: name, skipped: skipped, device: device, tunnel: transport, done: make(chan struct{}), failures: make(chan error, 3)}
 	s.dnsClose, err = configureDNS(name, plan)
 	if err != nil {
 		device.Close()
@@ -180,6 +186,11 @@ func allowOutbound(p []byte, ip netip.Addr, routes []netip.Prefix) bool {
 // The original gateway ACL may still allow a destination ceded to a peer.
 // Never let a dynamic grant reintroduce such an address on this interface.
 func (s *Session) allowPacket(packet []byte, self netip.Addr, plan Plan) bool {
+	s.filterMu.RLock()
+	defer s.filterMu.RUnlock()
+	if s.active != nil {
+		plan = *s.active
+	}
 	if !validOutbound(packet, self) {
 		return false
 	}

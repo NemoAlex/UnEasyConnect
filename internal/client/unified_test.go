@@ -126,6 +126,12 @@ func (w readyWriter) Write(b []byte) (int, error) {
 }
 
 func TestUnifiedCLI(t *testing.T) {
+	for _, flag := range []string{"-socks-settings", "-network-settings"} {
+		t.Run(flag, func(t *testing.T) { runUnifiedCLI(t, flag) })
+	}
+}
+
+func runUnifiedCLI(t *testing.T, flag string) {
 	t.Setenv("UE_UNIFIED_TEST_LOGIN", "demo")
 	var ca, cb, cc atomic.Int32
 	a, b := unifiedGateway(t, "demo", &ca), unifiedGateway(t, "other", &cb)
@@ -141,13 +147,26 @@ network:
 		if err != nil {
 			t.Fatal(err)
 		}
+		if server == a {
+			f.Network.Hosts = map[string]string{"service.example.internal": "10.4.4.10"}
+			path = filepath.Join(filepath.Dir(path), "office.yaml")
+		} else if server == b {
+			path = filepath.Join(filepath.Dir(path), "lab.yaml")
+		}
 		if err = f.Save(path); err != nil {
 			t.Fatal(err)
 		}
 		return path
 	}
-	settings := writeConfig(t, fmt.Sprintf("listen: %s\nroutes:\n  'same.example:443': '%s'\n  '10.2.0.7:443': '%s'\n", listen, a, b))
-	args := []string{"-socks-settings", settings, "-config", profile(a, one, "{env: UE_UNIFIED_TEST_LOGIN}", "unified_socks"), "-config", profile(b, one, "other", "unified_socks"), "-config", profile(unifiedGateway(t, "third", &cc), two, "third", "socks")}
+	settings := writeConfig(t, fmt.Sprintf("listen: %s\nroutes:\n  'same.example:443': '%s'\n  '10.2.0.7:443': '%s'\n", listen, "office", b))
+	if flag == "-network-settings" {
+		settings = writeConfig(t, fmt.Sprintf(`socks: {listen: %s}
+routes:
+  - {target: same.example, port: 443, profile: office}
+  - {target: 10.2.0.6/31, profile: lab}
+`, listen))
+	}
+	args := []string{flag, settings, "-config", profile(a, one, "{env: UE_UNIFIED_TEST_LOGIN}", "unified_socks"), "-config", profile(b, one, "other", "unified_socks"), "-config", profile(unifiedGateway(t, "third", &cc), two, "third", "socks")}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	ready := make(readyWriter, 3)
@@ -212,6 +231,11 @@ network:
 	wg.Wait()
 	if ca.Load() != 6 || cb.Load() != 2 || cc.Load() != 4 {
 		t.Error("wrong concurrent ownership")
+	}
+	check(listen, "service.example.internal:443", true)
+	check(listen, "service.example.internal:80", false)
+	if ca.Load() != 7 || cb.Load() != 2 {
+		t.Fatal("wrong mapped target owner")
 	}
 	cancel()
 	if err := <-done; err != nil {
@@ -378,5 +402,47 @@ func TestUnifiedMixedProfiles(t *testing.T) {
 	dial("app.example:80", true)
 	if d1.calls.Load() != 2 || d2.calls.Load() != 1 {
 		t.Fatal("mixed session authorization")
+	}
+}
+
+func TestUnifiedFilenameAndLegacyRoutes(t *testing.T) {
+	m := &Manager{}
+	a, b := testSession(t, m, "one"), testSession(t, m, "two")
+	const server = "https://vpn.example"
+	u := GatewaySettings{Listen: unifiedAddress(t), Routes: map[string]string{"app.test:443": server, "other.test:443": "office.main"}}
+	cfg := Config{profilePath: "dir/office.main.yaml", Server: server, connectionState: connectionState{Username: "alice", unified: &u}}
+	if cfg.unifiedOwner() != "office.main" {
+		t.Fatal(cfg.unifiedOwner())
+	}
+	if err := a.joinUnified(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	h := a.hub
+	d := new(mockGateway)
+	allow := func(string, uint16) bool { return true }
+	defer h.publish(t.Context(), cfg.unifiedOwner(), d, allow)()
+	check := func(target string, ok bool) {
+		t.Helper()
+		conn, err := h.DialContext(t.Context(), "tcp", target)
+		if conn != nil {
+			conn.Close()
+		}
+		if (err == nil) != ok {
+			t.Fatalf("target %s: %v", target, err)
+		}
+	}
+	check("app.test:443", true)
+	cfg.profilePath = "dir/lab.yml"
+	cfg.Username = "bob"
+	if err := b.joinUnified(&cfg); err != nil {
+		t.Fatal(err)
+	}
+	off := h.publish(t.Context(), cfg.unifiedOwner(), new(mockGateway), allow)
+	check("app.test:443", false)
+	check("other.test:443", true)
+	off()
+	check("app.test:443", false)
+	if d.calls.Load() != 2 {
+		t.Fatal(d.calls.Load())
 	}
 }

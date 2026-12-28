@@ -209,7 +209,7 @@ func TestTUNDomainRoutesRespectUserExclusions(t *testing.T) {
 }
 
 func TestCustomGlobalConfig(t *testing.T) {
-	cfg, err := loadConfig(writeConfig(t, minimalConfig+"  tun_routes:\n    mode: manual\n    include: [0.0.0.0/0]\n    exclude: [192.168.0.0/16, 10.0.0.8]\n"))
+	cfg, err := loadConfig(writeConfig(t, minimalConfig+"  routes:\n    mode: manual\n    include: [0.0.0.0/0]\n    exclude: [192.168.0.0/16, 10.0.0.8]\n"))
 	if err != nil || cfg.Routes != "0.0.0.0/0" || cfg.Exclude != "192.168.0.0/16,10.0.0.8" {
 		t.Fatal(err, cfg.Routes, cfg.Exclude)
 	}

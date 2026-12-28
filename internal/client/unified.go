@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,9 +32,19 @@ func unifiedTarget(address string) (string, uint16, error) {
 	return host, uint16(n), nil
 }
 
+// UnifiedProfileID is shared with the desktop picker. Desktop renames
+// only change a display label, never the profile's filename.
+func UnifiedProfileID(path, override string) string {
+	if override != "" {
+		return override
+	}
+	base := filepath.Base(path)
+	return strings.TrimSuffix(base, filepath.Ext(base))
+}
+
 func (cfg *Config) unifiedOwner() string {
-	if cfg.unifiedID != "" {
-		return cfg.unifiedID
+	if cfg.profilePath != "" || cfg.unifiedID != "" {
+		return UnifiedProfileID(cfg.profilePath, cfg.unifiedID)
 	}
 	return cfg.Server
 }
@@ -48,9 +59,10 @@ type unifiedHub struct {
 	members    map[string]*session // Manager.mu
 	serveErr   error               // read after done closes
 
-	mu        sync.RWMutex
-	online    map[string]*unifiedPeer
-	snapshots map[string]func(string, uint16) bool
+	mu            sync.RWMutex
+	online        map[string]*unifiedPeer
+	snapshots     map[string]unifiedRank
+	legacyServers map[string]string // server -> unique default owner, empty when ambiguous
 }
 
 type unifiedPeer struct {
@@ -81,10 +93,11 @@ func (s *session) joinUnified(cfg *Config) error {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		h = &unifiedHub{
-			config:     GatewaySettings{Listen: u.Listen, Routes: maps.Clone(u.Routes)},
-			identities: map[string]unifiedIdentity{},
-			snapshots:  map[string]func(string, uint16) bool{},
-			cancel:     cancel, done: make(chan struct{}),
+			config:        GatewaySettings{Listen: u.Listen, Routes: maps.Clone(u.Routes)},
+			identities:    map[string]unifiedIdentity{},
+			snapshots:     map[string]unifiedRank{},
+			legacyServers: map[string]string{},
+			cancel:        cancel, done: make(chan struct{}),
 			members: map[string]*session{}, online: map[string]*unifiedPeer{},
 		}
 		m.unified = h
@@ -104,6 +117,17 @@ func (s *session) joinUnified(cfg *Config) error {
 	if h.members[id] != nil && h.members[id] != s {
 		return errors.New("统一入口连接标识重复，请设置不同的 network.unified_id")
 	}
+	// Preserve old server-address rules across reconnects. Never let
+	// a disconnect silently transfer an ambiguous rule to another account.
+	if cfg.unifiedID == "" && cfg.Server != "" && cfg.Server != id {
+		h.mu.Lock()
+		if prev, exists := h.legacyServers[cfg.Server]; exists && prev != id {
+			h.legacyServers[cfg.Server] = ""
+		} else {
+			h.legacyServers[cfg.Server] = id
+		}
+		h.mu.Unlock()
+	}
 	h.identities[id] = identity
 	h.members[id] = s
 	s.hub = h
@@ -115,6 +139,17 @@ func (h *unifiedHub) publish(ctx context.Context, id string, d socks5.ContextDia
 }
 
 func (h *unifiedHub) publishWithScope(ctx context.Context, id string, d socks5.ContextDialer, allowed, scope func(string, uint16) bool) func() {
+	return h.publishRanked(ctx, id, d, allowed, func(host string, port uint16) int {
+		if scope(host, port) {
+			return resourceRank
+		}
+		return 0
+	})
+}
+
+type unifiedRank func(string, uint16) int
+
+func (h *unifiedHub) publishRanked(ctx context.Context, id string, d socks5.ContextDialer, allowed func(string, uint16) bool, scope unifiedRank) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	peer := &unifiedPeer{ctx: ctx, dial: d, allowed: allowed}
 	h.mu.Lock()
@@ -140,22 +175,12 @@ func (h *unifiedHub) DialContext(ctx context.Context, network, address string) (
 		return nil, socks5.ErrDenied
 	}
 	target := net.JoinHostPort(host, strconv.Itoa(int(port)))
-	owner := h.config.Routes[target]
 	h.mu.RLock()
-	reason := "offline"
-	if owner == "" {
-		reason = "unmatched"
-		for id, match := range h.snapshots {
-			if !match(host, port) {
-				continue
-			}
-			if owner != "" {
-				owner = ""
-				reason = "conflict"
-				break
-			}
-			owner = id
-			reason = "offline"
+	owner, reason := selectRoute(h.config, host, port, h.snapshots, func(rank unifiedRank) int { return rank(host, port) })
+	if legacy, exists := h.legacyServers[owner]; owner != "" && exists && h.snapshots[owner] == nil {
+		owner = legacy
+		if owner == "" {
+			reason = "conflict"
 		}
 	}
 	peer := h.online[owner]
@@ -182,7 +207,11 @@ func (h *unifiedHub) DialContext(ctx context.Context, network, address string) (
 	defer stop()
 	conn, err := peer.dial.DialContext(dialCtx, "tcp", target)
 	if err != nil {
-		diagnostic.Printf(peer.ctx, "unified.reject reason=gateway result=%s", diagnostic.Result(err))
+		if errors.Is(err, socks5.ErrDenied) {
+			diagnostic.Printf(peer.ctx, "unified.reject reason=policy")
+		} else {
+			diagnostic.Printf(peer.ctx, "unified.reject reason=gateway result=%s", diagnostic.Result(err))
+		}
 		return nil, err
 	}
 	if peer.ctx.Err() != nil || dialCtx.Err() != nil {

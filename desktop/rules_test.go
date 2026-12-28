@@ -96,6 +96,16 @@ func TestRoutingEditor(t *testing.T) {
 	if f.Network.Routes.Mode != "manual" || f.Network.DNS.Mode != "manual" || !slices.Equal(f.Network.Routes.Exclude, []string{"192.168.0.0/16"}) {
 		t.Fatal(f.Network)
 	}
+	w.Press("本机接入")
+	w.Press("统一 SOCKS5")
+	w.Press("分流规则")
+	w.Find("id:包含网段1")
+	w.Find("id:排除地址1")
+	w.Find("id:分域后缀1")
+	f = save()
+	if f.Network.Mode != "unified_socks" || f.Network.Routes.Mode != "manual" || !slices.Equal(f.Network.DNS.Domains, []string{"corp.example"}) {
+		t.Fatal(f.Network)
+	}
 }
 
 func TestListPaste(t *testing.T) {
@@ -176,7 +186,7 @@ func TestTopSAPFromUnifiedSocksSavesWithoutOpeningAccessTab(t *testing.T) {
 	w := app.Surface("title:UnEasyConnect")
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "office")
-	w.Press("统一 SOCKS5 网关")
+	w.Press("统一 SOCKS5")
 	w.Press("确定")
 	w.Type("id:网关地址", "https://vpn.example.com")
 	w.Type("id:用户名", "demo")

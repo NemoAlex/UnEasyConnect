@@ -186,7 +186,7 @@ func runSSH(ctx context.Context, cfg *Config, path string, out io.Writer, reconn
 			return err
 		}
 		if hop == "" {
-			fmt.Fprintln(out, "SSH ProxyCommand 无法自动识别第一跳，请通过 network.tun_routes.exclude 排除实际出口 IP")
+			fmt.Fprintln(out, "SSH ProxyCommand 无法自动识别第一跳，请通过 network.routes.exclude 排除实际出口 IP")
 		} else {
 			ips, err := net.DefaultResolver.LookupNetIP(setup, "ip", hop)
 			if err != nil {

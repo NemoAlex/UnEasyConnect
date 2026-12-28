@@ -15,7 +15,7 @@ import (
 
 func (c *controller) initProfiles(dir string) {
 	c.dir = dir
-	c.manager.GatewaySettingsPath = filepath.Join(dir, "settings", "socks.yaml")
+	c.manager.GatewaySettingsPath = filepath.Join(dir, "settings", "network.yaml")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		c.setNotice(noticeError, err.Error())
 		return

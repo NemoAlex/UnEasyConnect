@@ -297,7 +297,15 @@ func (p *ResourcePolicy) Allow(packet []byte) bool {
 		}
 		port = binary.BigEndian.Uint16(packet[h+2 : h+4])
 	}
-	ip := netip.AddrFrom4([4]byte(packet[16:20]))
+	return p.AllowsDestination(netip.AddrFrom4([4]byte(packet[16:20])), proto, port)
+}
+
+// AllowsDestination checks the same grants when selecting a TUN member
+// before its private stack has constructed a packet.
+func (p *ResourcePolicy) AllowsDestination(ip netip.Addr, proto byte, port uint16) bool {
+	if !ip.Is4() || (proto != 1 && proto != 6 && proto != 17) {
+		return false
+	}
 	// Apply the endpoint veto before DNS, subnet and learned-domain grants.
 	if allowed, limited := p.limits[ip]; limited && (proto != 6 || !allowed[port]) {
 		return false
@@ -475,6 +483,21 @@ func (p *ResourcePolicy) SetDNS(servers []netip.Addr) {
 	p.dns = append([]netip.Addr{}, servers...)
 }
 
+// MatchesDomain checks the original gateway grant without resolving a name
+// or learning an address. DNS has no service port, so protocol zero asks
+// only whether this name needs service selection when a flow arrives.
+func (p *ResourcePolicy) MatchesDomain(host string, proto byte, port uint16) bool {
+	for _, r := range p.rules {
+		if r.Domain == "" || !domainMatches(r.Domain, host) {
+			continue
+		}
+		if proto == 0 || (r.Protocol == 0 || r.Protocol == proto) && (proto == 1 || port >= r.MinPort && port <= r.MaxPort) {
+			return true
+		}
+	}
+	return false
+}
+
 // AllowsTCPResource checks the original SOCKS target. DNS exceptions and
 // learned domain addresses are never independent IP grants.
 func (p *ResourcePolicy) AllowsTCPResource(host string, port uint16) bool {
@@ -482,6 +505,9 @@ func (p *ResourcePolicy) AllowsTCPResource(host string, port uint16) bool {
 		return false
 	}
 	ip, _ := netip.ParseAddr(host)
+	if !ip.IsValid() {
+		return p.MatchesDomain(host, 6, port)
+	}
 	if ports, limited := p.limits[ip]; limited && !ports[port] {
 		return false
 	}
@@ -490,9 +516,6 @@ func (p *ResourcePolicy) AllowsTCPResource(host string, port uint16) bool {
 	for _, r := range p.rules {
 		if r.Protocol != 0 && r.Protocol != 6 || port < r.MinPort || port > r.MaxPort {
 			continue
-		}
-		if !ip.IsValid() && r.Domain != "" && domainMatches(r.Domain, host) {
-			return true
 		}
 		for _, prefix := range r.Prefixes {
 			if prefix.Contains(ip) {

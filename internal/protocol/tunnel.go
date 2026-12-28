@@ -40,6 +40,8 @@ type DomainLearner interface {
 type RoutePolicy interface {
 	DomainLearner
 	Allow([]byte) bool
+	AllowsDestination(netip.Addr, byte, uint16) bool
+	MatchesDomain(string, byte, uint16) bool
 	SetDNS([]netip.Addr)
 	Restricted() bool
 	RestrictedAddresses() []netip.Addr

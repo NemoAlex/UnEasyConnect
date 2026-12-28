@@ -26,10 +26,13 @@ func TestDeferredProfileValidation(t *testing.T) {
 		{"topsec credentials", "protocol: topsec, topsec: {device_id: {env: DEVICE}, login_method: sms}", "mode: tun", "", "vpn.username", true},
 		{"external protocol", ext, "mode: invalid", "", "network.mode", false},
 		{"reserved DNS", ext, "mode: tun, dns: {mode: manual, servers: [169.254.1.1]}", "", "DNS", false},
+		{"unified reserved DNS", ec, "mode: unified_socks, dns: {mode: manual, servers: [169.254.1.1]}", "", "DNS", false},
+		{"unified domains", ec, "mode: unified_socks, dns: {mode: auto, domains: [bad..domain]}", "", "分域", false},
+		{"unified routes", ec, "mode: unified_socks, routes: {mode: manual, include: [bad]}", "", "包含网段", false},
 		{"DNS servers", ec, "mode: tun, dns: {mode: manual, servers: [bad], domains: {env: DOMAINS}}", "", "DNS", false},
 		{"DNS domains", ec, "mode: tun, dns: {mode: manual, servers: {env: DNS}, domains: [bad..domain]}", "", "分域", false},
-		{"route include", ec, "mode: tun, tun_routes: {mode: manual, include: [bad], exclude: {env: EXC}}", "", "包含网段", false},
-		{"route exclude", ec, "mode: tun, tun_routes: {mode: manual, include: {env: INC}, exclude: [bad]}", "", "排除地址", false},
+		{"route include", ec, "mode: tun, routes: {mode: manual, include: [bad], exclude: {env: EXC}}", "", "包含网段", false},
+		{"route exclude", ec, "mode: tun, routes: {mode: manual, include: {env: INC}, exclude: [bad]}", "", "排除地址", false},
 		{"transport", ec, "mode: tun", "transport: broken, proxy_url: {env: PROXY}", "connection.transport", false},
 		{"invalid pin", ec, "mode: tun", "tls: {verify: {env: VERIFY}, fingerprint: bad}", "connection.tls.fingerprint", false},
 		{"hosts", ec, "mode: tun, hosts: {one.example: {env: APP}, two.example: bad}", "", "network.hosts", false},
@@ -88,7 +91,7 @@ func TestDeferredProfilePreservesUnknownFields(t *testing.T) {
 	}
 	for _, proto := range []string{"easyconnect", "atrust", "topsec"} {
 		data := "vpn: {protocol: " + proto + ", server: 'https://vpn.example', " + proto + ": {login_method: cert, client_certificate: {cert: {env: CERT}, key: {env: KEY}}}}\n" +
-			"connection: {transport: ssh, ssh: {host: {env: SSH_HOST}}}\nnetwork: {mode: tun, tun_routes: {mode: manual, include: {env: INC}}, dns: {mode: manual, servers: {env: DNS}}}\n"
+			"connection: {transport: ssh, ssh: {host: {env: SSH_HOST}}}\nnetwork: {mode: tun, routes: {mode: manual, include: {env: INC}}, dns: {mode: manual, servers: {env: DNS}}}\n"
 		path := writeConfig(t, data)
 		f, err := OpenProfile(path)
 		if err != nil {
@@ -105,7 +108,7 @@ func TestDiagnosticWritebackKeepsNetworkSources(t *testing.T) {
 	for _, cmd := range []string{"probe", "login", "apps", "resources", "routes", "check"} {
 		t.Run(cmd, func(t *testing.T) {
 			data := "vpn: {protocol: atrust, server: 'https://vpn.example', username: demo, password: demo}\n" +
-				"network: {mode: {command: [unused-mode]}, tun_routes: {mode: manual, include: {env: UEC_ROUTES}}} # keep\n"
+				"network: {mode: {command: [unused-mode]}, routes: {mode: manual, include: {env: UEC_ROUTES}}} # keep\n"
 			path := writeConfig(t, data)
 			cfg, err := loadCommandConfig(path, cmd, "https://target.example", false)
 			if err != nil {
@@ -124,7 +127,7 @@ func TestDiagnosticWritebackKeepsNetworkSources(t *testing.T) {
 				cfg.passwordChanged("updated")
 			}
 			f, err := OpenProfile(path)
-			if err != nil || f.revision != cfg.revision || f.Sources["network.tun_routes.include"].Env != "UEC_ROUTES" || len(f.Sources["network.mode"].Command) != 1 {
+			if err != nil || f.revision != cfg.revision || f.Sources["network.routes.include"].Env != "UEC_ROUTES" || len(f.Sources["network.mode"].Command) != 1 {
 				t.Fatal("lost revision or network sources", err)
 			}
 			if (cmd != "check") != (f.Connection.TLS.Fingerprint != "") || (cmd != "probe") != (f.VPN.Password == "updated") {
@@ -155,7 +158,7 @@ func TestProtocolFactoryFailureReturnsNil(t *testing.T) {
 
 func TestProbeWritebackWithDeferredRoutesAndHID(t *testing.T) {
 	data := strings.Replace(minimalConfig, "network:", "  easyconnect: {hid: {id: {command: [unused-hid]}, mac: 'aa:bb:cc:dd:ee:ff'}}\nnetwork:", 1) +
-		"  tun_routes: {mode: manual, include: {command: [unused-include]}}\n"
+		"  routes: {mode: manual, include: {command: [unused-include]}}\n"
 	path := writeConfig(t, data)
 	cfg, err := loadCommandConfig(path, "probe", "", false)
 	if err != nil {

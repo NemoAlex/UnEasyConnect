@@ -52,8 +52,8 @@ func TestConfigRejectsInvalidInput(t *testing.T) {
 		"proxy missing":        minimalConfig + "connection:\n  use_proxy: true\n",
 		"proxy unused":         minimalConfig + "connection:\n  proxy_url: socks5h://localhost:1080\n",
 		"bool string":          minimalConfig + "connection:\n  use_proxy: 'true'\n",
-		"manual routes empty":  minimalConfig + "  tun_routes:\n    mode: manual\n",
-		"CIDR list required":   minimalConfig + "  tun_routes:\n    include: 10.0.0.0/8\n",
+		"manual routes empty":  minimalConfig + "  routes:\n    mode: manual\n",
+		"CIDR list required":   minimalConfig + "  routes:\n    include: 10.0.0.0/8\n",
 		"invalid DNS":          minimalConfig + "  dns:\n    mode: manual\n    servers: ['bad']\n",
 		"socks public":         strings.Replace(minimalConfig, "mode: tun", "mode: socks\n  socks_listen: 0.0.0.0:1080", 1),
 	} {
@@ -66,7 +66,7 @@ func TestConfigRejectsInvalidInput(t *testing.T) {
 }
 func TestConfigListsAndTLS(t *testing.T) {
 	s := strings.Replace(minimalConfig, "  mode: tun", `  mode: tun
-  tun_routes:
+  routes:
     mode: manual
     include: ["10.20.0.0/16", "10.30.0.1/32"]
     exclude: ["10.20.0.2"]
@@ -309,7 +309,7 @@ func TestTopsecDeviceValidation(t *testing.T) {
 
 func TestNetworkModeRetainsInactiveFields(t *testing.T) {
 	for _, tc := range []struct{ mode, want string }{{"auto", "auto"}, {"global", "0.0.0.0/0"}, {"manual", "10.0.0.0/8"}} {
-		cfg, err := loadConfig(writeConfig(t, minimalConfig+"  tun_routes:\n    mode: "+tc.mode+"\n    include: [10.0.0.0/8]\n    exclude: [192.168.0.0/16]\n  dns:\n    mode: disabled\n    servers: [10.0.0.53]\n    domains: [corp.example]\n"))
+		cfg, err := loadConfig(writeConfig(t, minimalConfig+"  routes:\n    mode: "+tc.mode+"\n    include: [10.0.0.0/8]\n    exclude: [192.168.0.0/16]\n  dns:\n    mode: disabled\n    servers: [10.0.0.53]\n    domains: [corp.example]\n"))
 		if err != nil || cfg.Routes != tc.want || cfg.Exclude != "192.168.0.0/16" || cfg.DNS != "" || cfg.DNSDomains != "" {
 			t.Fatalf("mode %s: %v %s", tc.mode, err, cfg.Routes)
 		}

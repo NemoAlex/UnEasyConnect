@@ -444,3 +444,53 @@ func TestRouteOwnershipAcrossHelper(t *testing.T) {
 		t.Fatal("unverified route marked active", err)
 	}
 }
+
+type updatingLink struct {
+	*fakeLink
+	updates chan systemtun.Plan
+}
+
+func (l *updatingLink) Update(p systemtun.Plan) error {
+	l.updates <- p
+	p.Report(systemtun.RouteEvent{Action: "reuse", Reason: "owned", Prefix: p.Routes[0], Interface: "utun3"})
+	return nil
+}
+func TestSharedLinkUpdates(t *testing.T) {
+	updates := make(chan systemtun.Plan, 2)
+	pool := Pool{launch: func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go serve(b, func(_ netip.Addr, p systemtun.PacketTunnel, _ systemtun.Plan) (systemtun.Link, error) {
+			return &updatingLink{&fakeLink{PacketTunnel: p}, updates}, nil
+		})
+		return a, nil
+	}}
+	open, release, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	transport, peer := testTransport()
+	defer peer.Close()
+	link, err := open(netip.MustParseAddr("192.0.2.2"), transport, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	l := link.(systemtun.UpdatableLink)
+	p := testPlan()
+	p.Mappings = []string{"malformed domain"}
+	if err := l.Update(p); err == nil || len(updates) != 0 {
+		t.Fatal("unsafe update crossed helper boundary")
+	}
+	p.Mappings = []string{".", "test.example"}
+	p.Routes = append(p.Routes, netip.MustParsePrefix("10.20.0.0/16"))
+	var events systemtun.RouteEvents
+	p.Report = events.Record
+	if err := l.Update(p); err != nil {
+		t.Fatal(err)
+	}
+	got := <-updates
+	if !got.Contains(netip.MustParseAddr("10.20.0.1")) || len(got.Mappings) != 2 || len(events.Events) != 1 {
+		t.Fatal(got, events)
+	}
+}

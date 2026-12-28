@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +29,7 @@ type Server struct {
 	errors    chan error
 	slots     chan struct{}
 	mu        sync.RWMutex
+	router    Router
 	resolvers map[string]resolver
 	upstream  []netip.Addr
 }
@@ -74,6 +76,20 @@ func Start(ctx context.Context, hosts map[string][]netip.Addr, upstream []netip.
 }
 
 func listen(ctx context.Context, address netip.AddrPort, resolvers map[string]resolver, upstream []netip.Addr) (*Server, error) {
+	return listenWithRouter(ctx, address, resolvers, upstream, nil)
+}
+
+type Router func(ctx context.Context, host, network string, query []byte, ipv4 bool) (netip.Addr, []byte, error)
+
+func StartRouter(ctx context.Context, router Router) (*Server, error) {
+	addr := netip.MustParseAddrPort("127.0.0.1:0")
+	if runtime.GOOS == "windows" {
+		addr = netip.MustParseAddrPort("127.0.0.53:53")
+	}
+	return listenWithRouter(ctx, addr, nil, nil, router)
+}
+
+func listenWithRouter(ctx context.Context, address netip.AddrPort, resolvers map[string]resolver, upstream []netip.Addr, router Router) (*Server, error) {
 	tcp, err := net.Listen("tcp4", address.String())
 	if err != nil {
 		return nil, err
@@ -84,7 +100,7 @@ func listen(ctx context.Context, address netip.AddrPort, resolvers map[string]re
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &Server{udp: udp, tcp: tcp, ctx: ctx, cancel: cancel, errors: make(chan error, 2), slots: make(chan struct{}, 64), resolvers: resolvers, upstream: append([]netip.Addr(nil), upstream...)}
+	s := &Server{router: router, udp: udp, tcp: tcp, ctx: ctx, cancel: cancel, errors: make(chan error, 2), slots: make(chan struct{}, 64), resolvers: resolvers, upstream: append([]netip.Addr(nil), upstream...)}
 	s.wg.Add(2)
 	go s.serveUDP()
 	go s.serveTCP()
@@ -195,6 +211,15 @@ func (s *Server) reply(query []byte, network string) []byte {
 	response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.Header.ID, Response: true, RecursionDesired: request.Header.RecursionDesired, RecursionAvailable: true}, Questions: request.Questions}
 	if err != nil || q.Class != dnsmessage.ClassINET {
 		response.Header.RCode = dnsmessage.RCodeRefused
+	} else if s.router != nil {
+		ip, wire, e := s.router(s.ctx, host, network, query, q.Type == dnsmessage.TypeA)
+		if e != nil {
+			response.Header.RCode = dnsmessage.RCodeServerFailure
+		} else if wire != nil {
+			return wire
+		} else if ip.Is4() && q.Type == dnsmessage.TypeA {
+			response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: q.Name, Type: q.Type, Class: q.Class, TTL: 1}, Body: &dnsmessage.AResource{A: ip.As4()}}}
+		}
 	} else if resolver := s.resolverFor(host); resolver != nil {
 		// IPv4-only mappings answer AAAA and other types with NODATA, never a
 		// public lookup that might send applications to a different destination.
@@ -223,9 +248,15 @@ func (s *Server) forward(query []byte, network string, address netip.AddrPort) (
 	return exchangeDNS(s.ctx, query, network, address)
 }
 func exchangeDNS(parent context.Context, query []byte, network string, address netip.AddrPort) ([]byte, error) {
+	return Exchange(parent, query, network, address, (&net.Dialer{}).DialContext)
+}
+
+// Exchange validates the response before returning it to the system resolver.
+// The shared TUN supplies a dialer pinned to one VPN stack.
+func Exchange(parent context.Context, query []byte, network string, address netip.AddrPort, dial func(context.Context, string, string) (net.Conn, error)) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
-	conn, err := (&net.Dialer{}).DialContext(ctx, network, address.String())
+	conn, err := dial(ctx, network, address.String())
 	if err != nil {
 		return nil, err
 	}

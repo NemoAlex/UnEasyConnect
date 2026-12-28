@@ -55,7 +55,7 @@ func (route outboundPath) runSystemAccess(ctx context.Context, cfg *Config, c vp
 		p.Guarded = nil // Transport metadata for the TUN helper only.
 		return json.NewEncoder(out).Encode(p)
 	}
-	return runTUN(ctx, c, tunnel, p, cfg.Hosts, out, ready, cfg.session)
+	return runSharedTUN(ctx, c, cfg, tunnel, p, out, ready)
 }
 
 func runProxyAccess(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tunnel, restricted bool, out io.Writer, ready func()) error {
@@ -75,6 +75,22 @@ func runProxyAccess(ctx context.Context, cfg *Config, c vpnClient, tunnel *proto
 			dnsIPs = append(dnsIPs, addr)
 		}
 	}
+	var rules unifiedRules
+	if cfg.unified != nil {
+		var err error
+		rules, err = newUnifiedRules(cfg, resources)
+		if err != nil {
+			return err
+		}
+		var servers []netip.Addr
+		for _, ip := range dnsIPs {
+			if !rules.excluded(ip) {
+				servers = append(servers, ip)
+			}
+		}
+		dnsIPs = servers
+		rules.dns = len(dnsIPs) > 0
+	}
 	if tunnel.Policy != nil {
 		if err := checkPolicyDNS(ctx, tunnel.Policy, dnsIPs); err != nil {
 			return err
@@ -90,10 +106,10 @@ func runProxyAccess(ctx context.Context, cfg *Config, c vpnClient, tunnel *proto
 	if cfg.Mode == "check" {
 		return checkHTTP(ctx, cfg, network, out)
 	}
-	return runSOCKS(ctx, cfg, c, tunnel, network, restricted, out, ready)
+	return runSOCKS(ctx, cfg, c, tunnel, network, rules, restricted, out, ready)
 }
 
-func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tunnel, network *vpn.Network, restricted bool, out io.Writer, ready func()) error {
+func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tunnel, network *vpn.Network, rules unifiedRules, restricted bool, out io.Writer, ready func()) error {
 	if ac, ok := c.(*atrust.Client); ok {
 		if err := ac.StartOnline(ctx); err != nil {
 			return err
@@ -108,19 +124,11 @@ func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tu
 			return &stopReconnectError{err}
 		}
 		hub = cfg.session.hub
-		var match, scope func(string, uint16) bool
-		if ac, ok := c.(*atrust.Client); ok {
-			match, scope = ac.TCPMatcher(), ac.TCPConflictMatcher()
-		} else if tunnel.Policy != nil {
-			match = tunnel.Policy.TCPMatcher()
-			scope = match
-		} else {
-			return &stopReconnectError{errors.New("统一入口缺少网关授权策略")}
+		dialer, allowed, advertised, err := tcpRouting(c, tunnel, network, rules, nil)
+		if err != nil {
+			return &stopReconnectError{err}
 		}
-		hosts := cfg.Hosts
-		allowed := func(host string, port uint16) bool { return len(hosts[host]) == 0 && match(host, port) }
-		advertised := func(host string, port uint16) bool { return len(hosts[host]) == 0 && scope(host, port) }
-		defer cfg.session.hub.publishWithScope(runCtx, cfg.unifiedOwner(), network, allowed, advertised)()
+		defer hub.publishRanked(runCtx, cfg.unifiedOwner(), dialer, allowed, advertised)()
 		fmt.Fprintln(out, "VPN ready; 统一 SOCKS5 网关:", cfg.Listen)
 	} else {
 		host, _, err := net.SplitHostPort(cfg.Listen)

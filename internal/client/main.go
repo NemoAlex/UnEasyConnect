@@ -50,7 +50,8 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 
 	captchaMode := f.String("captcha", "web", "CLI captcha mode: web or terminal")
 	debugPath := f.String("debug-log", "", "write only shareable DEBUG diagnostics to a new file (default stderr)")
-	gatewaySettings := f.String("socks-settings", "", "global unified SOCKS5 gateway YAML file")
+	gatewaySettings := f.String("network-settings", "", "shared TUN and unified SOCKS5 network YAML file")
+	f.StringVar(gatewaySettings, "socks-settings", "", "alias for -network-settings")
 	var paths []string
 	f.Func("config", "YAML configuration file (repeat for multiple connections)", func(path string) error { paths = append(paths, path); return nil })
 	if err := f.Parse(args); err != nil {

@@ -53,7 +53,7 @@ func parseExclusion(s string) (netip.Prefix, error) {
 	if p, err := netip.ParsePrefix(s); err == nil && p.Addr().Is4() {
 		return p.Masked(), nil
 	}
-	return netip.Prefix{}, fmt.Errorf("tun_routes.exclude requires IPv4 addresses or CIDRs")
+	return netip.Prefix{}, fmt.Errorf("routes.exclude requires IPv4 addresses or CIDRs")
 }
 
 func tunPlan(ctx context.Context, c vpnClient, routes, dns, domains, exclude, underlay string, sshFirstHop ...netip.Addr) (systemtun.Plan, error) {
@@ -153,6 +153,7 @@ type tunRuntime struct {
 	peers       []peerBypass
 	skipped     map[netip.Addr]bool
 	notices     chan string
+	network     <-chan error
 	open        func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (tunRuntimeSession, error)
 	hosts       func(context.Context, vpnClient, *protocol.Tunnel, string, systemtun.Plan, map[string][]netip.Addr) (func() error, <-chan error, error)
 	addRoute    func(string, netip.Addr) error
@@ -226,97 +227,6 @@ func (r tunRuntime) domainRouteHandler(ctx context.Context, name string, p syste
 	}
 }
 
-func runTUN(ctx context.Context, c vpnClient, t *protocol.Tunnel, p systemtun.Plan, manualHosts map[string][]netip.Addr, out io.Writer, ready func(), owner *session) (err error) {
-	resources, _ := c.Resources()
-	hosts, domains, e := prepareTUNHosts(p, t.IP, routedGatewayHosts(p, t.IP, resources.Hosts), manualHosts)
-	if e != nil {
-		return &stopReconnectError{e}
-	}
-	if ac, ok := c.(*atrust.Client); ok {
-		if err := ac.EnableTUN(ctx, t, p, manualHosts); err != nil {
-			return &stopReconnectError{err}
-		}
-		defer t.Close()
-	}
-	// A dynamic resolver may hand out virtual addresses from a reserved pool.
-	// Never surrender any part of that pool or its precompiled routes.
-	automatic := !p.Manual
-	if mapper, ok := t.PacketConn.(interface{ MappingNames() []string }); ok {
-		if names := mapper.MappingNames(); len(names) != 0 {
-			domains = append(domains, names...)
-			slices.Sort(domains)
-			domains = slices.Compact(domains)
-			automatic = false
-		}
-	}
-	p.Mappings = domains
-	if automatic {
-		p.MarkOptional(t.IP, hosts)
-	}
-	var conflicts systemtun.RouteEvents
-	p.Report = conflicts.Record // Do not call a diagnostic sink under the manager lock.
-	p, peers, e := owner.reserveTUN(t.IP, p, automatic)
-	var affected []netip.Prefix
-	for _, event := range conflicts.Events {
-		reportRoute(ctx, event)
-		affected = append(affected, event.Prefix)
-	}
-	if e != nil {
-		t.DebugRouteRules(ctx, affected)
-		return &stopReconnectError{e}
-	}
-	for _, peer := range peers {
-		for _, prefix := range peer.routes {
-			affected = append(affected, prefix)
-			reportRoute(ctx, systemtun.RouteEvent{Prefix: prefix, Action: "skip", Reason: "session_conflict", Source: "session"})
-		}
-	}
-	t.DebugRouteRules(ctx, affected)
-	open := systemtun.Backend(systemtun.OpenLocal)
-	if owner != nil && owner.openTUN != nil {
-		open = owner.openTUN
-	}
-	var link systemtun.Link
-	return runTUNRuntime(ctx, c, t, p, hosts, out, func() {
-		if owner != nil {
-			owner.manager.mu.Lock()
-			owner.tunReady = true
-			owner.reportTunnel(link.InterfaceName())
-			owner.manager.mu.Unlock()
-		}
-		ready()
-	}, tunRuntime{
-		owner: owner,
-		peers: peers,
-		open: func(ip netip.Addr, transport systemtun.PacketTunnel, plan systemtun.Plan) (tunRuntimeSession, error) {
-			session, err := open(ip, transport, plan)
-			if err != nil {
-				return tunRuntimeSession{}, err
-			}
-			link = session
-			closeLink := func() error {
-				if owner != nil {
-					owner.manager.mu.Lock()
-					owner.tunReady = false
-					owner.manager.mu.Unlock()
-				}
-				return session.Close()
-			}
-			return tunRuntimeSession{session.InterfaceName(), closeLink, session.Errors()}, nil
-		},
-		hosts: func(ctx context.Context, _ vpnClient, t *protocol.Tunnel, _ string, p systemtun.Plan, h map[string][]netip.Addr) (func() error, <-chan error, error) {
-			return startTUNHosts(ctx, t, p, h, link.MapDNS)
-		},
-		addRoute: func(name string, ip netip.Addr) error {
-			return owner.addRoute(name, ip, func(_ string, dst netip.Addr) error { return link.AddRoute(dst) })
-		},
-		removeRoute: func(name string, ip netip.Addr) error {
-			return owner.changeRoute(name, ip, false, func(_ string, dst netip.Addr) error { return link.RemoveRoute(dst) })
-		},
-		keepalive: newKeepaliveTimer(c),
-	})
-}
-
 func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p systemtun.Plan, hosts map[string][]netip.Addr, out io.Writer, ready func(), runtime tunRuntime) (err error) {
 	defer runtime.keepalive.stop()
 	if t.Policy != nil {
@@ -346,12 +256,17 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 		runtime.notices = make(chan string, 1)
 		defer runtime.trackRoutes(ctx, session.name, p, t.Policy)()
 	}
-	closeHosts, hostErrors, err := runtime.hosts(ctx, c, t, session.name, p, hosts)
-	diag.Printf(ctx, "tun.hosts count=%d result=%s", len(hosts), diag.Result(err))
-	if err != nil {
-		return &stopReconnectError{err}
+	var hostErrors <-chan error
+	// A shared link installs its single resolver with the route union.
+	if runtime.hosts != nil {
+		var closeHosts func() error
+		closeHosts, hostErrors, err = runtime.hosts(ctx, c, t, session.name, p, hosts)
+		diag.Printf(ctx, "tun.hosts count=%d result=%s", len(hosts), diag.Result(err))
+		if err != nil {
+			return &stopReconnectError{err}
+		}
+		defer func() { err = joinCleanup(err, closeHosts()) }()
 	}
-	defer func() { err = joinCleanup(err, closeHosts()) }()
 	if ac := runtime.keepalive.spa; ac != nil {
 		if err := ac.StartOnline(ctx); err != nil {
 			return err
@@ -374,7 +289,7 @@ func runTUNRuntime(ctx context.Context, c vpnClient, t *protocol.Tunnel, p syste
 	}
 	ready()
 	return waitOnline(ctx, out, &runtime.keepalive, onlineEvents{
-		hosts: hostErrors, link: session.errors, session: t.SessionErrors(), notices: runtime.notices, initialNotice: initialNotice,
+		hosts: hostErrors, link: session.errors, network: runtime.network, session: t.SessionErrors(), notices: runtime.notices, initialNotice: initialNotice,
 	})
 }
 

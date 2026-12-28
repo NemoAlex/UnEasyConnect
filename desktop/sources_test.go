@@ -424,6 +424,9 @@ func TestUnifiedSOCKSEditor(t *testing.T) {
 	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "office.yaml")
+	if err := os.WriteFile(filepath.Join(dir, "研发.yaml"), []byte("vpn: {protocol: easyconnect, server: 'https://vpn.example', username: other, password: demo}\nnetwork: {mode: unified_socks, unified_id: lab}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	data := `vpn: {protocol: easyconnect, server: 'https://vpn.example', username: demo, password: demo}
 network:
   mode: socks
@@ -434,29 +437,61 @@ network:
 	}
 	a := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 	w := a.Surface("title:UnEasyConnect")
-	w.Press("配置")
+	w.Press("id:sidebar-panel >> office")
 	w.Press("本机接入")
-	w.Press("统一 SOCKS5 网关")
+	w.Press("统一 SOCKS5")
 	if w.Exists("id:本地监听地址") {
 		t.Fatal("independent port still visible")
 	}
-	w.Find("text:127.0.0.1:17890")
-	w.Press("全局设置")
+	w.Find("text:socks5h://127.0.0.1:17890")
+	w.Press("网络设置")
 	w.Clear("id:回环监听地址")
 	w.Type("id:回环监听地址", "127.0.0.1:1099")
-	w.Type("id:冲突规则", "app.example:443 = office")
-	w.Press("保存全局设置")
-	w.Find("text:127.0.0.1:1099")
-	w.Type("id:连接标识", "office")
+	w.Press("id:添加冲突规则")
+	w.Paste("id:目标地址1", core.PasteEvent{Text: "app.example:443 = office\n10.1.2.3:80 = 研发"})
+	w.Press("id:添加冲突规则")
+	w.Type("id:目标地址3", "APP.example.")
+	w.Type("id:端口3", "443")
+	w.Press("保存网络设置")
+	w.Find("text:请选择第 3 行使用的连接")
+	w.Press("id:使用连接3")
+	w.Press("role:option 研发")
+	w.Press("保存网络设置")
+	w.Find("text:第 3 行的目标地址和端口重复")
+	w.Press("id:删除冲突规则3")
+	w.Press("保存网络设置")
+	w.Find("text:socks5h://127.0.0.1:1099")
+	w.Press("复制")
+	if a.Clipboard != "socks5h://127.0.0.1:1099" {
+		t.Fatal(a.Clipboard)
+	}
+	if w.Exists("id:连接标识") {
+		t.Fatal("unexpected identifier input")
+	}
 	w.Press("保存配置")
 	w.Find("text:配置已保存")
 	f, err := client.OpenProfile(path)
-	if err != nil || f.Network.Mode != "unified_socks" || f.Network.UnifiedID != "office" {
+	if err != nil || f.Network.Mode != "unified_socks" || f.Network.UnifiedID != "" {
 		t.Fatal("lost unified mode", err)
 	}
-	g, err := client.LoadGatewaySettings(filepath.Join(dir, "settings", "socks.yaml"))
-	if err != nil || g.Listen != "127.0.0.1:1099" || g.Routes["app.example:443"] != "office" {
+	g, err := client.LoadGatewaySettings(filepath.Join(dir, "settings", "network.yaml"))
+	if err != nil || g.Listen != "127.0.0.1:1099" || g.Routes["app.example:443"] != "office" || g.Routes["10.1.2.3:80"] != "lab" {
 		t.Fatal("lost global settings", err)
+	}
+	w.Press("连接概览")
+	w.Press("id:office的更多操作")
+	a.ChoosePopup("重命名…")
+	w.Clear("id:配置名称")
+	w.Type("id:配置名称", "办公网络")
+	w.Press("确定")
+	w.Press("id:sidebar-panel >> 办公网络")
+	w.Press("网络设置")
+	w.Press("id:使用连接1")
+	w.Press("role:option 办公网络")
+	w.Press("保存网络设置")
+	g, err = client.LoadGatewaySettings(filepath.Join(dir, "settings", "network.yaml"))
+	if err != nil || g.Routes["10.1.2.3:80"] != "office" {
+		t.Fatal(g.Routes, err)
 	}
 	w.Press("独立 SOCKS5")
 	w.Find("id:本地监听地址")
@@ -473,18 +508,80 @@ func TestNewUnifiedSOCKSProfile(t *testing.T) {
 	a.ChoosePopup(gatewayDialog)
 	w.Clear("id:回环监听地址")
 	w.Type("id:回环监听地址", "0.0.0.0:1080")
-	w.Press("保存全局设置")
-	w.Find("text:统一 SOCKS5 网关需要回环 IP 和非零端口")
+	w.Press("保存网络设置")
+	w.Find("text:统一 SOCKS5 需要回环 IP 和非零端口")
 	w.Clear("id:回环监听地址")
 	w.Type("id:回环监听地址", "127.0.0.1:1098")
-	w.Press("保存全局设置")
+	w.Press("保存网络设置")
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "lab")
-	w.Press("统一 SOCKS5 网关")
+	w.Press("统一 SOCKS5")
 	w.Press("确定")
 	w.Press("本机接入")
-	w.Find("text:127.0.0.1:1098")
+	w.Find("text:socks5h://127.0.0.1:1098")
 	if w.Exists("id:本地监听地址") {
 		t.Fatal("independent listener shown")
 	}
+}
+
+func TestConflictSelection(t *testing.T) {
+	choices := []gatewayChoice{{name: "办公网络", id: "office", legacy: "https://vpn.example"}, {name: "研发网络", id: "lab"}}
+	if rows, err := parseConflictRows("git.example:443 = 不存在", choices); err == nil || len(rows) != 0 {
+		t.Fatal("accepted unknown connection")
+	}
+	rows, err := parseConflictRows("git.example:443\n10.0.0.1:80 = 研发网络", choices)
+	if err != nil || len(rows) != 2 || rows[0].owner != "" || rows[1].owner != "lab" {
+		t.Fatal(rows, err)
+	}
+	if _, err := conflictRoutes(rows, choices); err == nil {
+		t.Fatal("accepted missing selection")
+	}
+	rows[0] = savedConflictRow("git.example", "443", "https://vpn.example", choices)
+	rows = append(rows, savedConflictRow("db.example", "443", "missing", choices))
+	routes, err := conflictRoutes(rows, choices)
+	if err != nil || routes["git.example:443"] != "office" || routes["db.example:443"] != "missing" {
+		t.Fatal(routes, err)
+	}
+}
+
+func TestSharedNetworkEditor(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process editor")
+	}
+	dir := t.TempDir()
+	for name, mode := range map[string]string{"办公": "tun", "研发": "unified_socks", "独立": "socks, socks_listen: '127.0.0.1:1098'"} {
+		data := "vpn: {protocol: easyconnect, server: 'https://vpn.example', username: demo}\nnetwork: {mode: " + mode + "}\n"
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := a.Surface("title:UnEasyConnect")
+	w.Press("id:sidebar-panel >> 办公")
+	w.Press("本机接入")
+	w.Press("网络设置")
+	w.Press("id:添加冲突规则")
+	w.Paste("id:目标地址1", core.PasteEvent{Text: "10.20.1.0/16 = 办公\n*.corp.example = 研发"})
+	w.Find("id:端口1")
+	w.Find("id:端口2")
+	w.Press("id:使用连接1")
+	if w.Exists("role:option 独立") {
+		t.Fatal("listed independent SOCKS")
+	}
+	w.Press("role:option 研发")
+	w.Type("id:端口1", "8080")
+	w.Press("id:使用连接1")
+	w.Press("role:option 办公")
+	w.Press("id:使用连接2")
+	w.Press("role:option 办公")
+	w.Press("保存网络设置")
+	g, err := client.LoadGatewaySettings(filepath.Join(dir, "settings", "network.yaml"))
+	if err != nil || len(g.Routes) != 2 || g.Routes["10.20.0.0/16:8080"] != "办公" || g.Routes["*.corp.example"] != "办公" {
+		t.Fatal(g.Routes, err)
+	}
+	w.Press("id:sidebar-panel >> 研发")
+	w.Press("本机接入")
+	w.Press("网络设置")
+	w.Find("id:目标地址2")
+	w.Find("id:端口2")
 }

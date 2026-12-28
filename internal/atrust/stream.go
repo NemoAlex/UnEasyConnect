@@ -139,3 +139,22 @@ func (c *Client) TCPConflictMatcher() func(string, uint16) bool {
 		return ok && !known(key.host, port)
 	}
 }
+
+// TCPDomainInfo exposes only service-specific metadata for unified routing.
+// An explicitly denied port must never fall through to an IP-only grant.
+type TCPDomainInfo struct {
+	Known, NodeResolved bool
+	Mapping             []netip.Addr
+}
+
+func (c *Client) TCPDomainInfo() func(string, uint16) TCPDomainInfo {
+	rules, _ := c.core.DomainResources()
+	return func(host string, port uint16) TCPDomainInfo {
+		rule, known := rules.Select(host, "tcp", int(port))
+		info := TCPDomainInfo{Known: known, NodeResolved: rule.AddrPretend && !rule.EnableTCPPrefL3}
+		if rule.Mapping != nil {
+			info.Mapping = rule.Mapping.IPs
+		}
+		return info
+	}
+}

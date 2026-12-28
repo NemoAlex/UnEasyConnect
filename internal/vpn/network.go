@@ -111,6 +111,20 @@ func (n *Network) fail(err error) {
 }
 func (n *Network) Errors() <-chan error { return n.errors }
 func (n *Network) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return n.dial(ctx, network, address, netip.Addr{})
+}
+
+// DialPinned keeps the domain grant and binds both stream and L3 transports
+// to the exact IPv4 address checked by the unified routing rules.
+func (n *Network) DialPinned(ctx context.Context, address string, ip netip.Addr) (net.Conn, error) {
+	return n.dial(ctx, "tcp", address, ip)
+}
+
+func (n *Network) LookupIPv4(ctx context.Context, host string) ([]string, error) {
+	return n.network.LookupContextHost(ctx, host)
+}
+
+func (n *Network) dial(ctx context.Context, network, address string, pinned netip.Addr) (net.Conn, error) {
 	select {
 	case <-n.done:
 		return nil, net.ErrClosed
@@ -122,6 +136,11 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, err
+	}
+	if pinned.IsValid() && n.resolver.policy != nil && len(n.resolver.hosts[host]) > 0 {
+		if err := n.resolver.policy.Learn(host, pinned, 86400); err != nil {
+			return nil, err
+		}
 	}
 	protocol := strings.TrimSuffix(network, "4")
 	if n.router != nil || protocol == "tcp" && n.tunnel.StreamDial != nil {
@@ -141,12 +160,15 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 		// A stream dialer can use a domain directly. If it requests L3, keep
 		// the exact address it checked, including for rotating host mappings.
 		lookup := sync.OnceValues(func() (netip.Addr, error) {
+			if pinned.IsValid() {
+				return pinned, nil
+			}
 			if dest.Is4() {
 				return dest, nil
 			}
 			return n.resolver.Lookup(ctx, host)
 		})
-		mapped := len(n.resolver.hosts[host]) > 0
+		mapped := pinned.IsValid() || len(n.resolver.hosts[host]) > 0
 		if protocol == "tcp" && n.tunnel.StreamDial != nil {
 			conn, err := n.tunnel.StreamDial(ctx, host, int(number), mapped, lookup)
 			if !errors.Is(err, vpnproto.ErrStreamUnhandled) {
@@ -163,6 +185,8 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 			return nil, err
 		}
 		address = net.JoinHostPort(ip.String(), port)
+	} else if pinned.IsValid() {
+		address = net.JoinHostPort(pinned.String(), port)
 	} else if _, err := netip.ParseAddr(host); err != nil {
 		ip, err := n.resolver.Lookup(ctx, host)
 		if err != nil {
@@ -181,4 +205,23 @@ func (n *Network) DialContext(ctx context.Context, network, address string) (net
 func (n *Network) Close() error {
 	n.once.Do(func() { close(n.done); n.tunnel.Close(); n.device.Close(); n.wg.Wait() })
 	return nil
+}
+
+// DialPacket binds UDP and ICMP to the selected VPN and resolved IPv4
+// address. A domain-aware transport must still check its application rules.
+func (n *Network) DialPacket(ctx context.Context, network, host string, ip netip.Addr, port uint16) (net.Conn, error) {
+	if network == "udp" {
+		return n.dial(ctx, network, net.JoinHostPort(host, strconv.Itoa(int(port))), ip)
+	}
+	if network != "icmp" || !ip.Is4() {
+		return nil, errors.New("invalid packet destination")
+	}
+	if n.router != nil {
+		target, err := n.router.ProxyTarget("icmp", host, 0, true, func() (netip.Addr, error) { return ip, nil })
+		if err != nil {
+			return nil, err
+		}
+		ip = target
+	}
+	return n.network.DialPingAddr(netip.Addr{}, ip)
 }

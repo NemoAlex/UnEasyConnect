@@ -736,7 +736,7 @@ func (c *editorState) ensureSocksListen() bool {
 func accessModes(unified bool) []string {
 	modes := []string{"socks", "独立 SOCKS5"}
 	if unified {
-		modes = append(modes, "unified_socks", "统一 SOCKS5 网关")
+		modes = append(modes, "unified_socks", "统一 SOCKS5")
 	}
 	return append(modes, "tun", "系统 TUN")
 }
@@ -768,20 +768,25 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 			}
 		} else if n.Mode == "unified_socks" {
 			g, err := client.LoadGatewaySettings(c.manager.GatewaySettingsPath)
-			address := g.Listen
+			address := "socks5h://" + g.Listen
+			controls := box("flex-row items-center gap-2")
 			if err != nil {
 				address = err.Error()
+			} else {
+				controls.Children = append(controls.Children, copyLinkButton(cx, "复制", address))
 			}
+			controls.Children = append(controls.Children, button(gatewayDialog, false, nil, func() { c.dialog.Set(gatewayDialog) }))
 			form.Children = append(form.Children,
-				ui.FormRow{Title: "全局监听地址", Detail: address, Control: button("全局设置", false, nil, func() { c.dialog.Set(gatewayDialog) })},
-				c.yamlField(cx, "network.unified_id", "连接标识", &n.UnifiedID, "可选，默认使用网关地址"))
-			form.Footer = "按网关下发的资源自动匹配，不启动独立端口。同一网关使用多个账号时，请分别填写不同的连接标识。"
+				ui.FormRow{Title: "代理地址", Detail: address, Control: controls},
+				gatewayHint("在应用中设置 SOCKS5 代理并开启代理端域名解析。统一代理仅支持 TCP。"))
+			form.Footer = "多个 VPN 同时匹配时，请在「网络设置 → 冲突规则」中选择连接。"
 		} else {
+			form.Children = append(form.Children, ui.FormRow{Title: "路由冲突", Detail: "多个 VPN 共用一张虚拟网卡。地址或域名冲突时，可指定连接。", Control: button(gatewayDialog, false, nil, func() { c.dialog.Set(gatewayDialog) })})
 			form.Footer = "连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。"
 		}
 		if (n.Mode == "socks" || n.Mode == "unified_socks") && c.canSelectUnified() &&
 			c.external("vpn.protocol", "vpn."+c.file.VPN.Protocol+".login_method") {
-			form.Footer += " 连接时会根据实际协议和登录方式检查是否支持统一 SOCKS5 网关。"
+			form.Footer += " 连接时会根据实际协议和登录方式检查是否支持统一 SOCKS5。"
 		}
 		return []ui.FormSection{form}
 	case "分流规则", "域名解析":
@@ -804,13 +809,16 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 	n := &c.file.Network
 	mode, rules, summary := "独立 SOCKS5", "域名解析", "DNS 与映射"
 	if n.Mode == "unified_socks" {
-		mode = "统一 SOCKS5 网关"
+		mode = "统一 SOCKS5"
 	}
 	if n.Mode == "web" {
 		mode = "网页应用"
 	}
 	if n.Mode == "tun" {
-		mode, rules, summary = "系统 TUN", "分流规则", "网关下发"
+		mode = "系统 TUN"
+	}
+	if n.Mode == "tun" || n.Mode == "unified_socks" {
+		rules, summary = "分流规则", "网关下发"
 		if n.Routes.Mode == "global" {
 			summary = "全局代理"
 		} else if n.Routes.Mode == "manual" {
@@ -825,7 +833,7 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 	if c.external("vpn.protocol") {
 		protocol = "外部来源"
 	}
-	if c.external("network.tun_routes.mode") && n.Mode == "tun" {
+	if c.external("network.routes.mode") && (n.Mode == "tun" || n.Mode == "unified_socks") {
 		summary = "外部来源"
 	}
 	if c.external("connection.transport", "connection.use_proxy") || c.external("connection.proxy_url") && c.proxy.mode != "socks5" {

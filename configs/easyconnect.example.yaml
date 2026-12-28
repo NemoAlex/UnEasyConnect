@@ -28,11 +28,11 @@ connection:
     ca: ""  # 可选，私有 CA PEM 路径
 
 network:
-  mode: tun  # tun / socks
+  mode: tun  # tun / socks / unified_socks
   # hosts: {"app.internal.example": "10.20.0.8"}  # 可选；TUN / SOCKS / debug check；手工映射优先
   # socks_listen: "127.0.0.1:1081"  # socks 模式填写
 
-  tun_routes:  # 可选
+  routes:  # 可选
     mode: auto  # 可选，默认 auto；auto / global / manual
     include: []  # manual 模式填写 IPv4 网段，global 模式自动选择全部 IPv4
     exclude: []  # 可选，排除的 IPv4 地址或 CIDR 网段

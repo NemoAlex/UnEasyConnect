@@ -319,7 +319,7 @@ type profileSummary struct {
 }
 
 func modeName(mode string) string {
-	return map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5 网关", "tun": "TUN", "web": "网页应用"}[mode]
+	return map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5", "tun": "TUN", "web": "网页应用"}[mode]
 }
 
 func summarizeProfile(f client.ProfileFile) profileSummary {
@@ -347,7 +347,7 @@ func (p profileSummary) label(s *connection) string {
 		if s.mode != "" {
 			p.mode = modeName(s.mode)
 		} else if s.listen != "" {
-			if p.mode != "统一 SOCKS5 网关" {
+			if p.mode != "统一 SOCKS5" {
 				p.mode = "独立 SOCKS5"
 			}
 		} else if s.tunnel.IP.IsValid() {
@@ -575,7 +575,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		}
 		cells = append(cells, telemetryCell(cx, "本地代理", copyBtn))
 	} else if s.tunnel.IP.IsValid() {
-		cells = append(cells, telemetryCell(cx, "虚拟网卡 · IP", box("flex-row items-center gap-1.5 min-w-0",
+		cells = append(cells, telemetryCell(cx, "共享网卡 · VPN 地址", box("flex-row items-center gap-1.5 min-w-0",
 			ui.Tooltip{
 				Text: s.tunnel.Interface, Style: core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)},
 				Trigger: core.Text{Content: s.tunnel.Interface, MaxLines: 1, Style: monoVal},

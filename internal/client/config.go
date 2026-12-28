@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -104,7 +103,7 @@ func loadRuntime(ctx context.Context, path, diagnostic, target string, targetIns
 	if path == "" {
 		return c, errors.New("-config is required; no default configuration file")
 	}
-	b, err := os.ReadFile(path)
+	b, err := readProfile(path)
 	if err != nil {
 		return c, err
 	}
@@ -341,17 +340,17 @@ func (c *profileValidator) applyMode(raw Profile) error {
 		c.Mode = "connect"
 	case "socks", "unified_socks":
 		c.Mode = raw.Network.Mode
-		if c.Mode == "unified_socks" {
-			if c.known("vpn.protocol") && !config.SupportsUnified(c.Protocol, raw.LoginMethod()) {
-				return errors.New(config.UnifiedRequirement)
-			}
-			c.unifiedID = raw.Network.UnifiedID
-			if c.unifiedID != strings.TrimSpace(c.unifiedID) {
-				return errors.New("连接标识首尾不能有空白")
-			}
+		if c.Mode == "unified_socks" && c.known("vpn.protocol") && !config.SupportsUnified(c.Protocol, raw.LoginMethod()) {
+			return errors.New(config.UnifiedRequirement)
 		}
 	default:
 		return errors.New("network.mode must be tun, socks or unified_socks; diagnostics use debug subcommands")
+	}
+	if c.Mode == "connect" || c.Mode == "unified_socks" {
+		c.unifiedID = raw.Network.UnifiedID
+		if c.unifiedID != strings.TrimSpace(c.unifiedID) {
+			return errors.New("连接标识首尾不能有空白")
+		}
 	}
 	c.Listen = raw.Network.SocksListen
 	return nil

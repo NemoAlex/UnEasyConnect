@@ -17,7 +17,7 @@ import (
 
 func TestOfflineSPAConflict(t *testing.T) {
 	live := true
-	h := &unifiedHub{online: map[string]*unifiedPeer{}, snapshots: map[string]func(string, uint16) bool{}}
+	h := &unifiedHub{online: map[string]*unifiedPeer{}, snapshots: map[string]unifiedRank{}}
 	d1, d2 := new(mockGateway), new(mockGateway)
 	scope := func(host string, p uint16) bool { return host == "shared.example" && p == 443 }
 	matchA := func(host string, p uint16) bool { return live && scope(host, p) }
@@ -31,7 +31,7 @@ func TestOfflineSPAConflict(t *testing.T) {
 		if conn != nil {
 			conn.Close()
 		}
-		t.Logf("%s: A snapshot=%t, B dial count=%d, err=%v", state, h.snapshots["A"]("shared.example", 443), d2.calls.Load(), err)
+		t.Logf("%s: A snapshot=%d, B dial count=%d, err=%v", state, h.snapshots["A"]("shared.example", 443), d2.calls.Load(), err)
 		if !errors.Is(err, socks5.ErrDenied) {
 			t.Errorf("conflict should stay blocked: %s", state)
 		}
@@ -148,13 +148,21 @@ func TestDynamicRouteReleaseAndRetry(t *testing.T) {
 }
 
 func TestInactiveCommandsAreNotAuthorized(t *testing.T) {
+	// A per-profile route preview does not join either shared ingress.
+	preview := writeConfig(t, strings.Replace(minimalConfig, "mode: tun", "mode: tun\n  unified_id: {command: [unused-identity]}", 1))
+	if _, err := loadRuntime(t.Context(), preview, "routes", "", false, func(context.Context, string, string) bool {
+		t.Fatal("route preview requested an unused profile identity")
+		return false
+	}); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("UEC_MODE", "unified_socks")
 	t.Setenv("UEC_TRANSPORT", "direct")
 	t.Setenv("UEC_DNS", "disabled")
 	path := writeConfig(t, strings.Replace(minimalConfig, "mode: tun", `mode: {env: UEC_MODE}
   socks_listen: {command: [unused-listener]}
-  tun_routes:
-    mode: {command: [unused-routes]}
+  routes:
+    mode: auto
     include: {command: [unused-include]}
   dns:
     mode: {env: UEC_DNS}

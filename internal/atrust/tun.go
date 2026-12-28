@@ -207,3 +207,19 @@ func (c *Client) EnableTUN(ctx context.Context, t *protocol.Tunnel, p systemtun.
 	}
 	return nil
 }
+
+// SharedTUNNames returns the domain grants whose original name must survive
+// system DNS. The shared ingress supplies aliases and the proxy stack handles
+// actual aTrust service selection.
+func (c *Client) SharedTUNNames(p systemtun.Plan) ([]string, netip.Prefix) {
+	if c.d != nil && c.d.SPAEnabled() {
+		c.d.spaMu.Lock()
+		c.d.spaRouted = p.Contains
+		c.d.spaMu.Unlock()
+	}
+	return slices.Clone(c.tunOptions.Names), c.tunOptions.Pool
+}
+
+func (c *Client) PacketMatcher() func(string, string, uint16) (bool, bool, func() netip.Addr) {
+	return c.core.PacketMatcher()
+}

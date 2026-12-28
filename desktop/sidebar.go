@@ -426,6 +426,10 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 					warning.Set(err.Error())
 					return
 				}
+				// A copy needs its own routing identity, even when the
+				// original overrides the default through a YAML source.
+				f.Network.UnifiedID = ""
+				delete(f.Sources, "network.unified_id")
 				f.Path = ""
 				c.add(name, f)
 				c.save()

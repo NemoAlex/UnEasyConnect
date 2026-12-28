@@ -145,6 +145,9 @@ func ConfigureMappingDNS(name string, address netip.AddrPort, domains []string, 
 	if !address.Addr().IsLoopback() || address.Port() == 0 || len(domains) == 0 {
 		return nil, errors.New("invalid local mapping DNS configuration")
 	}
+	if slices.Contains(domains, ".") {
+		return configureDNSKey("State:/Network/Service/UnEasyConnect-"+name+"-Hosts/DNS", Plan{DNS: []netip.Addr{address.Addr()}}, address.Port())
+	}
 	domains = slices.Clone(domains)
 	for i, domain := range domains {
 		domain = strings.TrimPrefix(domain, ".")

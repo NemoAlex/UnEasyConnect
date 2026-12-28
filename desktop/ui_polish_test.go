@@ -237,7 +237,7 @@ func TestSidebarMoreButtonVerticallyCentered(t *testing.T) {
 	w := app.Surface("title:UnEasyConnect")
 	w.Press("id:sidebar-panel >> text:office")
 	title := w.Find("id:sidebar-panel >> text:office").Bounds()
-	sub := w.Find("id:sidebar-panel >> text:EasyConnect · 统一 SOCKS5 网关 · 17890").Bounds()
+	sub := w.Find("id:sidebar-panel >> text:EasyConnect · 统一 SOCKS5 · 17890").Bounds()
 	more := w.Find("id:配置更多操作")
 	row := more.Parent
 	for row != nil && row.Bounds().Size.Height <= more.Bounds().Size.Height+4 {

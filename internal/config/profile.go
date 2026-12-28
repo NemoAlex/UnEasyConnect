@@ -41,7 +41,7 @@ type Profile struct {
 			Mode    string   `yaml:"mode"`
 			Include []string `yaml:"include"`
 			Exclude []string `yaml:"exclude"`
-		} `yaml:"tun_routes"`
+		} `yaml:"routes"`
 		DNS struct {
 			Mode    string   `yaml:"mode"`
 			Servers []string `yaml:"servers"`
@@ -133,4 +133,4 @@ func SupportsUnified(protocol, method string) bool {
 	return (protocol == "easyconnect" || protocol == "atrust") && (method == "" || method == "password")
 }
 
-const UnifiedRequirement = "统一 SOCKS5 网关仅支持 EasyConnect 或 aTrust 账号密码登录"
+const UnifiedRequirement = "统一 SOCKS5 仅支持 EasyConnect 或 aTrust 账号密码登录"

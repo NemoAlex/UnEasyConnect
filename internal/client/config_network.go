@@ -44,7 +44,7 @@ func (c *profileValidator) applyDNS(raw Profile, diagnostic string) error {
 		}
 		for _, s := range raw.Network.DNS.Servers {
 			ip, e := netip.ParseAddr(s)
-			if e != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || (c.Mode == "connect" && systemtun.IsReserved(ip)) {
+			if e != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ((c.Mode == "connect" || c.Mode == "unified_socks") && systemtun.IsReserved(ip)) {
 				return fmt.Errorf("DNS 服务器「%s」不可用，请填写有效的单播 IPv4 地址", s)
 			}
 		}
@@ -52,7 +52,7 @@ func (c *profileValidator) applyDNS(raw Profile, diagnostic string) error {
 	default:
 		return errors.New("dns.mode must be auto, manual or disabled")
 	}
-	if raw.Network.Mode != "tun" && diagnostic != "routes" {
+	if raw.Network.Mode != "tun" && raw.Network.Mode != "unified_socks" && diagnostic != "routes" {
 		raw.Network.DNS.Domains = nil
 	}
 	for _, domain := range raw.Network.DNS.Domains {
@@ -92,7 +92,7 @@ func (c *profileValidator) applyHosts(raw Profile) error {
 }
 
 func (c *profileValidator) applyRoutes(raw Profile, diagnostic string) error {
-	if raw.Network.Mode == "tun" || diagnostic == "routes" {
+	if raw.Network.Mode == "tun" || raw.Network.Mode == "unified_socks" || diagnostic == "routes" {
 		r := raw.Network.Routes
 		switch r.Mode {
 		case "", "auto":
@@ -100,7 +100,7 @@ func (c *profileValidator) applyRoutes(raw Profile, diagnostic string) error {
 		case "global":
 			c.Routes = "0.0.0.0/0"
 		case "manual":
-			if len(r.Include) == 0 && c.known("network.tun_routes.include") {
+			if len(r.Include) == 0 && c.known("network.routes.include") {
 				return errors.New("自定义路由至少需要一个包含网段，例如 10.0.0.0/8")
 			}
 			for _, v := range r.Include {
@@ -111,7 +111,7 @@ func (c *profileValidator) applyRoutes(raw Profile, diagnostic string) error {
 			}
 			c.Routes = strings.Join(r.Include, ",")
 		default:
-			return errors.New("tun_routes.mode must be auto, global or manual")
+			return errors.New("routes.mode must be auto, global or manual")
 		}
 		for _, v := range r.Exclude {
 			if _, err := parseExclusion(v); err != nil {

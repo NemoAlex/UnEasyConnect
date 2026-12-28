@@ -46,9 +46,9 @@ func (c *controller) resetRules() {
 
 func (c *controller) showRules() {
 	switch c.file.Network.Mode {
-	case "tun":
+	case "tun", "unified_socks":
 		c.tab.Set("分流规则")
-	case "socks", "unified_socks":
+	case "socks":
 		c.tab.Set("域名解析")
 	}
 }
@@ -210,40 +210,53 @@ func (c *controller) rules() []ui.FormSection {
 	n := &c.file.Network
 	draft := &c.rulesDraft
 	var sections []ui.FormSection
-	if n.Mode == "tun" {
+	if n.Mode == "tun" || n.Mode == "unified_socks" {
 		routeForm := ui.FormSection{Title: "流量分流"}
 		r := &n.Routes
 		if r.Mode == "" {
 			r.Mode = "auto"
 		}
-		if c.external("network.tun_routes.mode") {
+		if c.external("network.routes.mode") {
 			routeForm.Children = append(routeForm.Children, yamlRow("路由模式"))
 		} else {
 			routeForm.Children = append(routeForm.Children, c.choices("路由模式", &r.Mode, "auto", "网关下发", "global", "全局代理", "manual", "自定义"))
 			hint := "采用网关下发的网段和旁路规则。"
 			switch r.Mode {
 			case "global":
-				hint = "全部 IPv4 流量通过 VPN，网关授权范围不变。"
+				hint = "除排除地址外，所有 IPv4 流量都尝试通过 VPN，仍需网关授权。"
 			case "manual":
 				hint = "仅使用指定网段，VPN DNS 单独配置。"
 			}
-			routeForm.Children = append(routeForm.Children, gatewayHint(hint+"自动排除保留网段和 VPN 连接端点。"))
+			if n.Mode == "unified_socks" {
+				switch r.Mode {
+				case "global":
+					hint = "所有发往统一代理的 IPv4 TCP 请求都参与匹配，仍需网关授权。"
+				case "manual":
+					hint = "仅匹配指定网段内的 IPv4 地址，仍需网关授权。VPN DNS 单独配置。"
+				default:
+					hint = "根据网关下发的域名、IP 网段和 TCP 端口自动匹配连接。"
+				}
+				routeForm.Footer = "排除地址不使用此连接。没有匹配的连接时，代理会拒绝请求，不会直连。"
+			} else {
+				hint += "自动排除保留网段和 VPN 连接端点。"
+			}
+			routeForm.Children = append(routeForm.Children, gatewayHint(hint))
 			if r.Mode == "manual" {
-				if c.external("network.tun_routes.include") {
+				if c.external("network.routes.include") {
 					routeForm.Children = append(routeForm.Children, yamlRow("包含网段"))
 				} else {
 					c.list("包含网段").rows(&routeForm, "IPv4 网段，例如 10.0.0.0/8", &draft.include, true)
 				}
 			}
 		}
-		if c.external("network.tun_routes.exclude") {
+		if c.external("network.routes.exclude") {
 			routeForm.Children = append(routeForm.Children, yamlRow("排除地址"))
 		} else {
 			c.list("排除地址").rows(&routeForm, "IPv4 地址或网段，例如 192.168.0.0/16", &draft.exclude, false)
 		}
 		sections = append(sections, routeForm)
 	}
-	dnsForm := ui.FormSection{Title: "DNS 与域名映射"}
+	dnsForm := ui.FormSection{Title: "DNS 解析"}
 	d := &n.DNS
 	if d.Mode == "" {
 		d.Mode = "disabled"
@@ -252,6 +265,14 @@ func (c *controller) rules() []ui.FormSection {
 		dnsForm.Children = append(dnsForm.Children, yamlRow("DNS 模式"))
 	} else {
 		dnsForm.Children = append(dnsForm.Children, c.choices("DNS 模式", &d.Mode, "auto", "自动", "manual", "手动", "disabled", "禁用"))
+		hint := "使用网关下发的 DNS 服务器解析域名。"
+		switch d.Mode {
+		case "manual":
+			hint = "通过 VPN 查询下方指定的 DNS 服务器。"
+		case "disabled":
+			hint = "不查询 VPN DNS，静态域名映射仍然生效。"
+		}
+		dnsForm.Children = append(dnsForm.Children, gatewayHint(hint))
 	}
 	if d.Mode == "manual" {
 		if c.external("network.dns.servers") {
@@ -260,24 +281,32 @@ func (c *controller) rules() []ui.FormSection {
 			c.list("DNS 服务器").rows(&dnsForm, "IPv4 地址，例如 10.20.0.53", &draft.servers, true)
 		}
 	}
-	if n.Mode == "tun" && d.Mode != "disabled" {
+	if (n.Mode == "tun" || n.Mode == "unified_socks") && d.Mode != "disabled" {
 		if c.external("network.dns.domains") {
 			dnsForm.Children = append(dnsForm.Children, yamlRow("分域后缀"))
 		} else {
 			c.list("分域后缀").rows(&dnsForm, "例如 corp.example，不含 *.", &draft.domains, false)
 		}
+		dnsForm.Footer = "例如 corp.example 可匹配该域名和所有子域名。留空时不限制域名。"
+		if n.Mode == "unified_socks" || n.Mode == "tun" {
+			dnsForm.Footer = "需要查询 DNS 时，优先选择后缀匹配最长的连接。留空可解析其他域名。多个连接同等匹配时，请在「网络设置」中指定连接。"
+		}
 	}
+	sections = append(sections, dnsForm)
+	hostsForm := ui.FormSection{Title: "静态域名映射"}
 	if _, external := c.file.Sources["network.hosts"]; external {
-		dnsForm.Children = append(dnsForm.Children, yamlRow("域名映射"))
+		hostsForm.Children = append(hostsForm.Children, yamlRow("域名映射"))
 	} else {
-		c.hostList(&dnsForm)
+		c.hostList(&hostsForm)
 		for _, name := range slices.Sorted(maps.Keys(n.Hosts)) {
 			if _, ok := c.file.Sources["network.hosts."+name]; ok {
-				dnsForm.Children = append(dnsForm.Children, yamlRow(name))
+				hostsForm.Children = append(hostsForm.Children, yamlRow(name))
 			}
 		}
 	}
-	dnsForm.Footer = "可粘贴多项，用逗号或换行分隔。批量映射请在域名栏粘贴「域名=IP」。"
-	sections = append(sections, dnsForm)
-	return sections
+	hostsForm.Footer = "映射优先于 DNS，禁用 DNS 后仍然生效。可在域名栏批量粘贴「域名=IP」。"
+	if n.Mode == "unified_socks" {
+		hostsForm.Footer = "静态映射优先于 DNS，目标 IP 和端口仍须获得网关授权。可在域名栏批量粘贴「域名=IP」。"
+	}
+	return append(sections, hostsForm)
 }

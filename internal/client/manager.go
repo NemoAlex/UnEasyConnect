@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -51,10 +52,16 @@ type Manager struct {
 	OnDomainSaveError func(path, message string)
 	// OnTunnel receives the initial network and subsequent successful route changes.
 	// It must enqueue the update without blocking or calling back into Manager.
-	OnTunnel func(path string, info TunnelInfo)
-	mu       sync.Mutex
-	unified  *unifiedHub
-	sessions map[string]*session
+	OnTunnel   func(path string, info TunnelInfo)
+	mu         sync.Mutex
+	unified    *unifiedHub
+	tunMu      sync.Mutex // serializes changes to the shared device, never packet I/O
+	tun        *sharedTUN
+	tunBackend systemtun.Backend
+	tunRelease func()
+	tunUsers   int
+	tunRoutes  []netip.Prefix // active and pending shared routes under mu
+	sessions   map[string]*session
 }
 
 type session struct {
@@ -62,6 +69,8 @@ type session struct {
 	change         *DomainSwitch
 	rememberDomain bool
 	hub            *unifiedHub
+	routeOwner     string
+	settings       *GatewaySettings
 	manager        *Manager
 	openTUN        systemtun.Backend
 	file           os.FileInfo
@@ -225,26 +234,23 @@ func (m *Manager) ObserveDomain(ctx context.Context, path string, out io.Writer,
 	if m.OnProfile != nil {
 		m.OnProfile(path, cfg.Protocol, cfg.Server)
 	}
+	if cfg.Mode == "connect" || cfg.Mode == "unified_socks" {
+		if err := s.configureNetwork(&cfg); err != nil {
+			return err
+		}
+	}
 	cfg.passwordUI = m.PasswordUI
-	if cfg.Mode == "connect" && m.AcquireTUN != nil {
-		open, release, err := m.AcquireTUN(ctx)
-		if err != nil {
+	if cfg.Mode == "connect" {
+		if err := s.acquireTUN(ctx); err != nil {
 			if ctx.Err() != nil {
 				return nil
 			}
 			return err
 		}
-		defer release()
-		s.openTUN = open
+		defer s.releaseTUN()
+		defer func() { result = joinCleanup(result, s.leaveTUN()) }()
 	}
-	if cfg.Mode == "unified_socks" {
-		settings, err := LoadGatewaySettings(m.GatewaySettingsPath)
-		if err != nil {
-			return err
-		}
-		cfg.unified = &settings
-		cfg.Listen = settings.Listen
-	} else if cfg.Mode == "socks" {
+	if cfg.Mode == "socks" {
 		addr, err := netip.ParseAddrPort(cfg.Listen)
 		if err != nil {
 			return err
@@ -269,8 +275,42 @@ func (m *Manager) ObserveDomain(ctx context.Context, path string, out io.Writer,
 	})
 }
 
-// The old interface has been removed before a retry. Its routes remain
-// reserved against peers, but must not block this session's new gateway.
+// Peers must agree on the IP assignments for their entire lifetime,
+// including reconnects. Otherwise old and new plans could overlap.
+func (s *session) configureNetwork(cfg *Config) error {
+	m := s.manager
+	settings, err := LoadGatewaySettings(m.GatewaySettingsPath)
+	if err != nil {
+		return err
+	}
+	owner := cfg.unifiedOwner()
+	if cfg.Mode == "unified_socks" {
+		cfg.unified = &settings
+		cfg.Listen = settings.Listen
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, peer := range m.sessions {
+		if peer == s || peer.settings == nil {
+			continue
+		}
+		if !maps.Equal(settings.Routes, peer.settings.Routes) {
+			return &sessionConflict{errors.New("网络冲突规则已修改，请先断开所有 TUN 和统一 SOCKS5 连接，再重新连接。")}
+		}
+		if peer.routeOwner == owner {
+			for _, id := range settings.Routes {
+				if id == owner {
+					return &sessionConflict{fmt.Errorf("冲突规则同时指向当前配置和「%s」，请为同名配置设置不同的 network.unified_id。", peer.displayName())}
+				}
+			}
+		}
+	}
+	s.settings, s.routeOwner = &settings, owner
+	return nil
+}
+
+// Keep shared routes and the offline scope during a retry. The next attempt
+// replaces its own reservation only after the device update succeeds.
 func (s *session) beginRetry() {
 	s.manager.mu.Lock()
 	defer s.manager.mu.Unlock()
@@ -291,6 +331,9 @@ func (s *session) protect(ip netip.Addr) error {
 	}
 	s.manager.mu.Lock()
 	defer s.manager.mu.Unlock()
+	if contains(s.manager.tunRoutes, ip) {
+		return &stopReconnectError{&sessionConflict{fmt.Errorf("连接 VPN 需要的地址 %s 已由共享 TUN 使用，请检查分流规则。", ip)}}
+	}
 	for _, other := range s.manager.sessions {
 		if other == s && s.retrying {
 			continue

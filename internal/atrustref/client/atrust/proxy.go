@@ -52,6 +52,24 @@ func (c *Client) proxyPool(local netip.Addr, dns []netip.Addr) netip.Prefix {
 	return netip.Prefix{}
 }
 
+// PacketMatcher captures only policy metadata. The mapping is rotated only
+// by the selected VPN, never while ranking candidates or offline scopes.
+func (c *Client) PacketMatcher() func(string, string, uint16) (bool, bool, func() netip.Addr) {
+	policy := &Client{resourceIndex: c.resourceIndex, domainResources: c.domainResources, exclusions: c.exclusions}
+	return func(network, host string, port uint16) (known, allowed bool, next func() netip.Addr) {
+		n := int(port)
+		if ip, err := netip.ParseAddr(host); err == nil {
+			rule, ok := matchL3IPResource(policy.resourceIndex, ip.AsSlice(), network, n)
+			return true, ok && rule.AppID != "" && !policy.Excluded(rule.AppID, "", ip, network, n), nil
+		}
+		rule, known := policy.domainResources.Select(host, network, n)
+		if rule.Mapping != nil {
+			next = rule.Mapping.Next
+		}
+		return known, rule.AppID != "" && !policy.Excluded(rule.AppID, host, netip.Addr{}, network, n), next
+	}
+}
+
 // ProxyTarget checks the same application that will own the outbound packet.
 // A shared IP never acquires the rights of a hostname that resolves to it.
 func (c *L3Conn) ProxyTarget(protocol, host string, port int, mapped bool, lookup func() (netip.Addr, error)) (netip.Addr, error) {

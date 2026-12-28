@@ -20,12 +20,12 @@ func TestUnifiedATrustCAS(t *testing.T) {
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "review")
 	w.Press("aTrust")
-	w.Press("统一 SOCKS5 网关")
+	w.Press("统一 SOCKS5")
 	w.Press("确定")
 	w.Type("id:网关地址", "https://vpn.example")
 	w.Press("浏览器登录")
 	w.Press("本机接入")
-	if c.file.Network.Mode != "socks" || w.Exists("统一 SOCKS5 网关") {
+	if c.file.Network.Mode != "socks" || w.Exists("统一 SOCKS5") {
 		t.Fatal("CAS cannot use the unified gateway")
 	}
 	w.Press("保存配置")
@@ -59,7 +59,7 @@ func TestExternalModeLabel(t *testing.T) {
 		t.Fatal("stale connection updated")
 	}
 	t.Logf("mode not available in the unresolved profile, label=%q", label)
-	if !strings.Contains(label, "统一 SOCKS5 网关") {
+	if !strings.Contains(label, "统一 SOCKS5") {
 		t.Error("runtime mode missing from UI event")
 	}
 }
@@ -98,7 +98,7 @@ func TestExternalProtocolEditor(t *testing.T) {
 	pin := strings.Repeat("ab", 32)
 	w.Type("id:网关证书指纹1", pin)
 	w.Press("本机接入")
-	w.Press("统一 SOCKS5 网关")
+	w.Press("统一 SOCKS5")
 	c.ensureAccessMode()
 	if c.file.Network.Mode != "unified_socks" || w.Exists("id:本地监听地址") {
 		t.Fatal("unknown protocol forced independent SOCKS")

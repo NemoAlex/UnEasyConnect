@@ -15,7 +15,9 @@ func installResolved(name string, address netip.AddrPort, domains []string, p Pl
 	}
 	routes := slices.Clone(domains)
 	for i, d := range routes {
-		routes[i] = strings.TrimPrefix(d, ".")
+		if d != "." {
+			routes[i] = strings.TrimPrefix(d, ".")
+		}
 	}
 	if len(p.DNS) > 0 {
 		if len(p.Domains) == 0 {

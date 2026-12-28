@@ -196,11 +196,18 @@ func parseDarwinRoute(out string, ip netip.Addr) (routeInfo, error) {
 }
 
 func removeHost(name string, r netip.Prefix) error {
-	if !r.IsSingleIP() || !r.Addr().Is4() || !utunName.MatchString(name) {
+	if !r.IsValid() || !r.Addr().Is4() || !utunName.MatchString(name) {
 		return errDarwinRoute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	if !r.IsSingleIP() {
+		out, stderr, err := darwinRoute(ctx, "-n", "delete", "-net", r.Masked().String(), "-interface", name)
+		if err != nil || stderr != "" || out != "" && !strings.HasPrefix(out, "delete net") {
+			return darwinRouteError(err, stderr+"\n"+out)
+		}
+		return nil
+	}
 	out, stderr, err := darwinRoute(ctx, "-n", "delete", "-host", r.Addr().String(), "-interface", name)
 	return darwinDeleteResult(name, r.Addr(), out, stderr, err)
 }

@@ -185,14 +185,14 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 	if err := read(selectors...); err != nil {
 		return err
 	}
-	tun := diagnostic == "routes" || diagnostic == "" && p.Network.Mode == "tun"
-	network := tun || diagnostic == "check" || diagnostic == "" && (p.Network.Mode == "socks" || p.Network.Mode == "unified_socks")
+	routed := diagnostic == "routes" || diagnostic == "" && (p.Network.Mode == "tun" || p.Network.Mode == "unified_socks")
+	network := routed || diagnostic == "check" || diagnostic == "" && p.Network.Mode == "socks"
 	selectors = []string{"vpn." + p.VPN.Protocol + ".login_method"}
 	if p.VPN.Protocol == "atrust" {
 		selectors = append(selectors, "vpn.atrust.spa_enabled")
 	}
-	if tun {
-		selectors = append(selectors, "network.tun_routes.mode")
+	if routed {
+		selectors = append(selectors, "network.routes.mode")
 	}
 	if network {
 		selectors = append(selectors, "network.dns.mode")
@@ -208,7 +208,7 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 		if diagnostic == "probe" && (isCredential(key) || strings.HasPrefix(key, "vpn.topsec.client_certificate.") || strings.HasSuffix(key, ".device_id") || strings.HasPrefix(key, "vpn.easyconnect.hid.")) {
 			continue
 		}
-		if !sourceActive(*p, key, diagnostic, tun, network) {
+		if !sourceActive(*p, key, diagnostic, routed, network) {
 			continue
 		}
 		keys = append(keys, key)
@@ -217,22 +217,22 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 	return read(keys...)
 }
 
-func sourceActive(p Profile, k, diagnostic string, tun, network bool) bool {
+func sourceActive(p Profile, k, diagnostic string, routed, network bool) bool {
 	switch k {
-	case "network.mode", "network.dns.mode", "network.tun_routes.mode":
+	case "network.mode", "network.dns.mode", "network.routes.mode":
 		return false // selectors already handled
 	case "network.socks_listen":
 		return diagnostic == "" && p.Network.Mode == "socks"
 	case "network.unified_id":
-		return diagnostic == "" && p.Network.Mode == "unified_socks"
-	case "network.tun_routes.include":
-		return tun && p.Network.Routes.Mode == "manual"
-	case "network.tun_routes.exclude":
-		return tun
+		return diagnostic == "" && routed
+	case "network.routes.include":
+		return routed && p.Network.Routes.Mode == "manual"
+	case "network.routes.exclude":
+		return routed
 	case "network.dns.servers":
 		return network && p.Network.DNS.Mode == "manual"
 	case "network.dns.domains":
-		return tun && (p.Network.DNS.Mode == "auto" || p.Network.DNS.Mode == "manual")
+		return routed && (p.Network.DNS.Mode == "auto" || p.Network.DNS.Mode == "manual")
 	case "connection.proxy_url":
 		return p.Connection.Transport == "socks5" || p.Connection.Transport == "" && p.Connection.UseProxy
 	case spaCodeKey:

@@ -53,6 +53,9 @@ func validatePlan(req request) (systemtun.Plan, error) {
 		}
 	}
 	for _, name := range req.Mappings {
+		if name == "." {
+			continue
+		}
 		name = strings.TrimPrefix(name, ".")
 		if normalized, err := protocol.NormalizeHost(name); err != nil || normalized != name {
 			return p, errors.New("invalid TUN mapping hostname")
@@ -137,12 +140,33 @@ func serveLink(ctrl net.Conn, data *packets, open systemtun.Backend) {
 			return
 		}
 		var opErr error
+		var reply response
 		switch r.Op {
 		case "failure":
 			select {
 			case opErr = <-failure:
 			default:
 			}
+		case "update":
+			updater, ok := link.(systemtun.UpdatableLink)
+			if !ok || r.Plan == nil || len(r.Plan.DNS) > 0 || len(p.DNS) > 0 || unmap != nil && !slices.Equal(p.Mappings, r.Mappings) {
+				opErr = errors.New("invalid shared TUN update")
+				break
+			}
+			var events systemtun.RouteEvents
+			r.Plan.Report = events.Record
+			next, e := validatePlan(request{Op: "open", IP: init.IP, Plan: r.Plan, Mappings: r.Mappings})
+			if e == nil {
+				e = updater.Update(next)
+			}
+			reply.Events = events.Events
+			if e == nil {
+				p, report = next, events
+				if events.Err != nil {
+					return
+				}
+			}
+			opErr = e
 		case "route":
 			if report.Skipped[r.IP] || !allowedRoute(r.IP, init.IP, p) {
 				opErr = errors.New("invalid dynamic TUN route")
@@ -178,7 +202,6 @@ func serveLink(ctrl net.Conn, data *packets, open systemtun.Backend) {
 		default:
 			return
 		}
-		var reply response
 		if opErr != nil {
 			reply.Error = opErr.Error()
 			errors.As(opErr, &reply.Setup)

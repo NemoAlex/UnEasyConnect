@@ -76,17 +76,14 @@ func TestTUNCoexistenceNotice(t *testing.T) {
 	ip, prefix := netip.MustParseAddr, netip.MustParsePrefix
 	var info TunnelInfo
 	m := &Manager{OnTunnel: func(_ string, i TunnelInfo) { info = i }}
-	old, current := testSession(t, m, "first.yaml"), testSession(t, m, "second.yaml")
-	old.name = "已重命名"
-	if err := old.reserve(ip("203.0.113.10"), systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/25")}}); err != nil {
-		t.Fatal(err)
-	}
-	old.tunReady = true
+	current := testSession(t, m, "已重命名.yaml")
+	current.settings = &GatewaySettings{Listen: DefaultGatewayListen}
+	current.routeOwner = "已重命名"
 	target := ip("198.51.100.7")
 	plan := systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/24"), prefix("198.51.100.7/32"), prefix("198.51.100.8/32")}}
 	link := &testRouteLink{}
 	current.openTUN = func(_ netip.Addr, _ systemtun.PacketTunnel, p systemtun.Plan) (systemtun.Link, error) {
-		if p.Contains(ip("192.0.2.1")) || !p.Contains(ip("192.0.2.129")) || !slices.Contains(p.Optional, target) || !contains(p.PeerBypass, ip("192.0.2.1")) {
+		if !p.Contains(ip("192.0.2.1")) || !p.Contains(ip("192.0.2.129")) || !slices.Contains(p.Optional, target) {
 			t.Fatal("backend did not receive the adjusted plan")
 		}
 		p.Report(systemtun.RouteEvent{Prefix: prefix("192.0.2.128/25"), Action: "split", Reason: "already_exists", Source: "tunnel", Interface: "utun4"})
@@ -101,28 +98,32 @@ func TestTUNCoexistenceNotice(t *testing.T) {
 	ctx = diagnostic.Start(diagnostic.WithSink(ctx, func(line string) { debug.WriteString(line + "\n") }), "easyconnect")
 	var notices []string
 	ctx = WithRouteNotice(ctx, func(message string) { notices = append(notices, message) })
-	tunnel := &protocol.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
-	if err := runTUN(ctx, &reconnectClient{}, tunnel, plan, nil, &output, cancel, current); err != nil {
+	tunnel := &protocol.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}, PacketConn: &reconnectPackets{closed: make(chan struct{})}}
+	var cfg Config
+	cfg.session = current
+	if err := runSharedTUN(ctx, &reconnectClient{}, &cfg, tunnel, plan, &output, cancel); err != nil {
 		t.Fatal(err)
 	}
-	if !link.closed || info.Interface != "utun3" || current.plan.Report != nil || !slices.Equal(info.Routes, []netip.Prefix{prefix("192.0.2.128/25"), prefix("198.51.100.8/32")}) {
+	if err := current.leaveTUN(); err != nil {
+		t.Fatal(err)
+	}
+	if !link.closed || info.Interface != "utun3" || current.plan.Report != nil || !slices.Equal(info.Routes, []netip.Prefix{prefix("192.0.2.0/24"), prefix("198.51.100.8/32")}) {
 		t.Fatal("incorrect effective routes or missing teardown", info)
 	}
 	if len(notices) != 1 || !strings.Contains(output.String(), notices[0]) || strings.Contains(output.String(), "VPN route: 198.51.100.7") {
 		t.Fatal("missing or misleading co-existence notice", output.String(), notices)
 	}
-	want := "192.0.2.0/25 已由「已重命名」使用，访问该网段时将继续使用「已重命名」。\n" +
-		"198.51.100.7 正由其他 VPN 或网络工具使用，访问该地址时将不会经过当前 VPN。\n" +
+	want := "198.51.100.7 正由其他 VPN 或网络工具使用，访问该地址时将不会经过当前 VPN。\n" +
 		"192.0.2.128/25 存在网络冲突，已自动处理，访问该网段时将使用当前 VPN。"
 	if notices[0] != want {
 		t.Fatalf("unexpected notice:\n%s", notices[0])
 	}
-	for _, field := range []string{"reason=session_conflict", "source=session", "action=skip prefix=198.51.100.7/32", "interface=utun5", "action=reuse prefix=198.51.100.8/32", "interface=utun3", "tun.open result=ok"} {
+	for _, field := range []string{"action=skip prefix=198.51.100.7/32", "interface=utun5", "action=reuse prefix=198.51.100.8/32", "interface=utun3", "tun.open result=ok"} {
 		if !strings.Contains(debug.String(), field) {
 			t.Fatal("missing diagnostic", field)
 		}
 	}
-	if strings.Contains(debug.String(), old.name) || strings.Contains(debug.String(), "private.example") {
+	if strings.Contains(debug.String(), current.name) || strings.Contains(debug.String(), "private.example") {
 		t.Fatal("configuration name or untrusted metadata in DEBUG")
 	}
 }
@@ -130,49 +131,32 @@ func TestTUNCoexistenceNotice(t *testing.T) {
 func TestTUNPeerConflictBoundaries(t *testing.T) {
 	ip, prefix := netip.MustParseAddr, netip.MustParsePrefix
 	m := &Manager{}
-	existing, next := testSession(t, m, "peer.yaml"), testSession(t, m, "new.yaml")
-	if err := existing.reserve(ip("203.0.113.1"), systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/25")}, Mappings: []string{"private.example"}}); err != nil {
+	previous, next := testSession(t, m, "peer.yaml"), testSession(t, m, "new.yaml")
+	if err := previous.protect(ip("198.51.100.77")); err != nil {
 		t.Fatal(err)
 	}
-	if err := existing.protect(ip("198.51.100.77")); err != nil {
-		t.Fatal(err)
+	h := newSharedTUN(GatewaySettings{}, ip("203.0.113.1"))
+	first := &tunScope{plan: systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/25")}, Mappings: []string{"private.example"}}}
+	second := &tunScope{plan: systemtun.Plan{
+		Manual: true, Routes: []netip.Prefix{prefix("192.0.2.0/24")}, Mappings: []string{"private.example"},
+		Guarded: []netip.Addr{ip("192.0.2.8")}, Required: []netip.Addr{ip("192.0.2.9")},
+	}}
+	members := map[string]*session{"a": previous, "b": next}
+	scopes := map[string]*tunScope{"a": first, "b": second}
+	plan, _, err := h.union(members, scopes)
+	if err != nil || !plan.Contains(ip("192.0.2.1")) || !plan.Contains(ip("192.0.2.200")) ||
+		!slices.Contains(plan.Routes, prefix("192.0.2.8/32")) || !slices.Contains(plan.Required, ip("192.0.2.9")) ||
+		!slices.Equal(plan.Mappings, []string{"private.example"}) {
+		t.Fatal("overlap lost mandatory routes", plan, err)
 	}
-	next.openTUN = func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (systemtun.Link, error) {
-		t.Fatal("started TUN with unsafe conflict")
+	second.plan.Routes = append(second.plan.Routes, prefix("198.51.100.77/32"))
+	_, err = m.installShared(h, members, scopes, func(netip.Addr, systemtun.PacketTunnel, systemtun.Plan) (systemtun.Link, error) {
+		t.Fatal("opened TUN over an active gateway")
 		return nil, nil
-	}
-	for _, kind := range []string{"manual", "pending-peer", "guarded", "mapped", "endpoint", "duplicate-domain"} {
-		t.Run(kind, func(t *testing.T) {
-			existing.tunReady = kind != "pending-peer"
-			tunnel := &protocol.Tunnel{IP: ip("203.0.113.20"), Policy: &easyconnect.ResourcePolicy{}}
-			p := systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/24")}}
-			var hosts map[string][]netip.Addr
-			want := "192.0.2.0/25"
-			switch kind {
-			case "manual":
-				p.Manual = true
-			case "guarded":
-				p.Guarded = []netip.Addr{ip("192.0.2.8")}
-			case "mapped":
-				hosts = map[string][]netip.Addr{"static.example": {ip("192.0.2.8")}}
-			case "endpoint":
-				p.Routes = append(p.Routes, prefix("198.51.100.77/32"))
-				want = "198.51.100.77"
-			case "duplicate-domain":
-				hosts = map[string][]netip.Addr{"private.example": {ip("192.0.2.150")}}
-				want = "private.example"
-			}
-			var debug, output strings.Builder
-			ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(line string) { debug.WriteString(line) }), "easyconnect")
-			err := runTUN(ctx, &reconnectClient{}, tunnel, p, hosts, &output, func() { t.Fatal("unexpected readiness") }, next)
-			message := SessionConflictMessage(fmt.Errorf("raw request: %w", err))
-			if err == nil || retrySession(err) || !strings.Contains(message, "「peer」") || !strings.Contains(message, want) || strings.Contains(message, existing.label) || strings.Contains(message, "/32") || strings.Contains(message, "raw request") {
-				t.Fatalf("unexpected local failure %v", err)
-			}
-			if strings.Contains(debug.String(), "private.example") || strings.Contains(debug.String(), "peer") || (kind != "duplicate-domain" && !strings.Contains(debug.String(), want)) {
-				t.Fatalf("unexpected conflict diagnostic %q", debug.String())
-			}
-		})
+	})
+	msg := SessionConflictMessage(fmt.Errorf("raw request: %w", err))
+	if !strings.Contains(msg, "「peer」") || !strings.Contains(msg, "198.51.100.77") || strings.Contains(msg, previous.label) || strings.Contains(msg, "raw request") {
+		t.Fatal("unexpected conflict", msg)
 	}
 }
 
@@ -267,38 +251,24 @@ func TestSessionConflictNames(t *testing.T) {
 	}
 }
 
-type testPoolTransport struct{ *reconnectPackets }
-
-func (*testPoolTransport) MappingNames() []string { return []string{"private.example"} }
-
 func TestTUNPlainAutomaticAndVirtualPool(t *testing.T) {
-	for _, pool := range []bool{false, true} {
-		ip, prefix := netip.MustParseAddr, netip.MustParsePrefix
-		m := &Manager{}
-		a, b := testSession(t, m, "first.yaml"), testSession(t, m, "second.yaml")
-		if err := a.reserve(ip("203.0.113.1"), systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.128/25")}}); err != nil {
-			t.Fatal(err)
-		}
-		a.tunReady = true
-		plan := systemtun.Plan{Routes: []netip.Prefix{prefix("192.0.2.0/24")}}
-		open := false
-		b.openTUN = func(_ netip.Addr, _ systemtun.PacketTunnel, p systemtun.Plan) (systemtun.Link, error) {
-			open = true
-			if pool || !slices.Equal(p.Routes, []netip.Prefix{prefix("192.0.2.0/25")}) {
-				t.Fatal("incorrect effective routes")
-			}
-			return &testRouteLink{}, nil
-		}
-		tunnel := &protocol.Tunnel{IP: ip("203.0.113.2")}
-		if pool {
-			tunnel.PacketConn = &testPoolTransport{}
-		}
-		ctx, cancel := context.WithCancel(t.Context())
-		var out strings.Builder
-		err := runTUN(ctx, &reconnectClient{}, tunnel, plan, nil, &out, cancel, b)
-		cancel()
-		if open == pool || (err != nil) != pool || b.tunReady {
-			t.Fatal("unexpected state for virtual pool", pool, err)
-		}
+	h := newSharedTUN(GatewaySettings{}, netip.MustParseAddr("203.0.113.1"))
+	p := systemtun.Plan{Routes: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
+	members := map[string]*session{"a": {}, "b": {}}
+	scopes := map[string]*tunScope{"a": {plan: p}, "b": {plan: p}}
+	_, pool, err := h.union(members, scopes)
+	if err != nil || pool.IsValid() {
+		t.Fatal("unexpected pool for IP-only VPN", err)
+	}
+	scopes["a"].domains = []string{".private.example"}
+	scopes["b"].plan.Bypass = []netip.Prefix{netip.MustParsePrefix("198.18.0.0/16")}
+	plan, pool, err := h.union(members, scopes)
+	if err != nil || !pool.IsValid() || !plan.Contains(pool.Addr()) || scopes["b"].plan.Bypass[0].Overlaps(pool) {
+		t.Fatal("unsafe pool", pool, err)
+	}
+	h.pool = pool
+	scopes["b"].plan.Routes = append(scopes["b"].plan.Routes, pool)
+	if _, _, err := h.union(members, scopes); err == nil {
+		t.Fatal("shadowed a live alias pool")
 	}
 }

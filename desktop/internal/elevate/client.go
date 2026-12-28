@@ -171,6 +171,17 @@ func (l *remoteLink) command(r request) error {
 	_, err := call(l.ctrl, r)
 	return err
 }
+func (l *remoteLink) Update(p systemtun.Plan) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	reply, err := call(l.ctrl, request{Op: "update", Plan: &p, Mappings: p.Mappings})
+	if p.Report != nil {
+		for _, event := range reply.Events {
+			p.Report(event)
+		}
+	}
+	return err
+}
 func (l *remoteLink) RemoveRoute(ip netip.Addr) error {
 	return l.command(request{Op: "unroute", IP: ip})
 }
