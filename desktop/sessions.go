@@ -326,18 +326,13 @@ func (c *controller) showLogs(path string) {
 			},
 		}
 		status := core.Text{
-			Class: "flex-1 text-xs",
-			StyleFunc: func() core.Style {
-				if copied.Get() {
-					return core.Style{Color: colors.Up()}
-				}
-				return core.Style{Color: colors.Muted()}
-			},
+			Class:     "flex-1 text-xs",
+			StyleFunc: func() core.Style { return core.Style{Color: colors.Up()} },
 			ContentFunc: func() string {
 				if copied.Get() {
 					return "已复制 DEBUG 日志"
 				}
-				return "DEBUG 日志包含 IP、网段和端口"
+				return ""
 			},
 		}
 		toolbar := core.View{

@@ -28,7 +28,9 @@ func TestCopyReport(t *testing.T) {
 	}, opts...)
 	win := app.Surface("title:会话日志 · office")
 	win.Press("DEBUG")
-	win.Find("text:DEBUG 日志包含 IP、网段和端口")
+	if win.Exists("text:DEBUG 日志包含 IP、网段和端口") {
+		t.Fatal("unexpected DEBUG log notice")
+	}
 	win.Find("text:protocol=topsec")
 	win.Press("复制报障日志")
 	win.Find("text:已复制 DEBUG 日志")
