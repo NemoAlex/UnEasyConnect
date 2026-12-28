@@ -34,7 +34,7 @@ func (c *Client) rememberHTTPSIntermediates(chains [][]*x509.Certificate) {
 func (c *Client) tokenTLSConfig() *utls.Config {
 	cfg := &utls.Config{ServerName: c.tls.ServerName, RootCAs: c.tls.RootCAs, InsecureSkipVerify: c.tls.InsecureSkipVerify}
 	if len(c.fingerprints) > 0 {
-		cfg.VerifyConnection = func(state utls.ConnectionState) error { return c.fingerprints.verifyLeaf(state.PeerCertificates) }
+		cfg.VerifyConnection = func(state utls.ConnectionState) error { return c.fingerprints.VerifyLeaf(state.PeerCertificates) }
 	}
 	return cfg
 }

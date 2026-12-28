@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"time"
+
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/topsec"
 )
 
@@ -72,8 +74,8 @@ func (c *topsecCLI) loginOnce(ctx context.Context, user, password string) error 
 		if err != nil {
 			return err
 		}
-		answer, err := c.cfg.challenge(ctx, easyconnect.Challenge{Kind: "captcha", Image: captcha.Image})
-		if errors.Is(err, easyconnect.ErrRefreshCaptcha) {
+		answer, err := c.cfg.challenge(ctx, protocol.Challenge{Kind: "captcha", Image: captcha.Image})
+		if errors.Is(err, protocol.ErrRefreshCaptcha) {
 			continue
 		}
 		if err != nil {

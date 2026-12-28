@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"uneasyconnect/internal/protocol"
 )
 
 const (
@@ -21,15 +23,7 @@ const (
 	hidHexTable        = "0123456789ABCDEF"
 )
 
-// DeviceIdentity holds the EasyConnect hardware identification fields sent
-// during HID verification (login_hid.csp) and registration (submithid.csp).
-// Callers must never expose these fields in error messages or logs.
-type DeviceIdentity struct {
-	HID      string // Single 32-char uppercase hex identifier (submithid.csp).
-	AllHID   string // 1..5 concatenated 32-char uppercase hex identifiers (login_hid.csp).
-	MAC      string // Lowercase hyphen-separated MAC address ("xx-xx-xx-xx-xx-xx").
-	HostName string // Standard Base64-encoded hostname.
-}
+type DeviceIdentity = protocol.DeviceIdentity
 
 // CollectDeviceIdentity gathers EasyConnect HID fields for the current host
 // using native OS APIs without invoking official EasyConnect binaries.
@@ -53,19 +47,9 @@ func ParseManualHID(id, mac, hostname string) (*DeviceIdentity, error) {
 	if err != nil {
 		return nil, errors.New("vpn.easyconnect.hid.id must be 1 to 5 concatenated 32-character hexadecimal IDs")
 	}
-	var normMAC string
-	if mac != "" {
-		normMAC, err = normalizeHIDMAC(mac)
-		if err != nil {
-			return nil, errors.New("vpn.easyconnect.hid.mac must be a 6-byte MAC address")
-		}
-	}
-	var hostB64 string
-	if hostname != "" {
-		if len(hostname) > 255 || strings.ContainsRune(hostname, 0) {
-			return nil, errors.New("vpn.easyconnect.hid.hostname must be a valid hostname")
-		}
-		hostB64 = base64.StdEncoding.EncodeToString([]byte(hostname))
+	normMAC, hostB64, err := ParseHIDMetadata(mac, hostname)
+	if err != nil {
+		return nil, err
 	}
 	return &DeviceIdentity{
 		HID:      normID[:32],
@@ -73,6 +57,25 @@ func ParseManualHID(id, mac, hostname string) (*DeviceIdentity, error) {
 		MAC:      normMAC,
 		HostName: hostB64,
 	}, nil
+}
+
+// ParseHIDMetadata validates the optional fields even when the ID itself
+// will only be available at login.
+func ParseHIDMetadata(mac, hostname string) (normMAC, hostB64 string, err error) {
+	mac, hostname = strings.TrimSpace(mac), strings.TrimSpace(hostname)
+	if mac != "" {
+		normMAC, err = normalizeHIDMAC(mac)
+		if err != nil {
+			return "", "", errors.New("vpn.easyconnect.hid.mac must be a 6-byte MAC address")
+		}
+	}
+	if hostname != "" {
+		if len(hostname) > 255 || strings.ContainsRune(hostname, 0) {
+			return "", "", errors.New("vpn.easyconnect.hid.hostname must be a valid hostname")
+		}
+		hostB64 = base64.StdEncoding.EncodeToString([]byte(hostname))
+	}
+	return normMAC, hostB64, nil
 }
 
 func normalizeDeviceIdentity(id DeviceIdentity) (DeviceIdentity, error) {

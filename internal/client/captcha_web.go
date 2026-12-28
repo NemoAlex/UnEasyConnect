@@ -28,7 +28,8 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 //go:embed captcha_web.html
@@ -281,7 +282,7 @@ func detectPrivateIPv4s() []netip.Addr {
 	return ips
 }
 
-func (cs *captchaServer) prompt(ctx context.Context, ch easyconnect.Challenge) (string, error) {
+func (cs *captchaServer) prompt(ctx context.Context, ch protocol.Challenge) (string, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(ch.Image))
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > 2048 || cfg.Height > 2048 {
 		return "", errors.New("验证码图片无效或尺寸过大")
@@ -629,7 +630,7 @@ func (cs *captchaServer) handleAction(w http.ResponseWriter, r *http.Request) {
 			outcome = captchaOutcome{answer: code}
 		}
 	case "refresh":
-		outcome = captchaOutcome{err: easyconnect.ErrRefreshCaptcha}
+		outcome = captchaOutcome{err: protocol.ErrRefreshCaptcha}
 		nextMsg = "正在获取新验证码…"
 	case "switch":
 		if !cs.canSw {
@@ -637,7 +638,7 @@ func (cs *captchaServer) handleAction(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "switch not supported", http.StatusBadRequest)
 			return
 		}
-		outcome = captchaOutcome{err: easyconnect.ErrSwitchCaptcha}
+		outcome = captchaOutcome{err: protocol.ErrSwitchCaptcha}
 		nextMsg = "正在切换验证码类型…"
 	case "cancel":
 		outcome = captchaOutcome{err: context.Canceled}

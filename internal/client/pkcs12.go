@@ -11,7 +11,8 @@ import (
 	"time"
 
 	"software.sslmate.com/src/go-pkcs12"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 func (cfg *Config) isPKCS12() bool {
@@ -19,7 +20,7 @@ func (cfg *Config) isPKCS12() bool {
 	return (cfg.Protocol == "easyconnect" || cfg.Protocol == "topsec") && (ext == ".p12" || ext == ".pfx")
 }
 
-func loadPKCS12(path string, opts *easyconnect.Options) error {
+func loadPKCS12(path string, opts *protocol.Options) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err

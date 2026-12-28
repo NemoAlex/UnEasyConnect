@@ -17,12 +17,13 @@ import (
 	"time"
 
 	"inet.af/netaddr"
+
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
 	"uneasyconnect/internal/atrustref/log"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type SessionOptions struct {
@@ -46,7 +47,7 @@ type SetupOptions struct {
 	OnL3ResourceMiss         func()
 	ServerAddress            string
 	ServerPort               int
-	GatewayPins              easyconnect.Fingerprints
+	GatewayPins              protocol.Fingerprints
 	LoginMethod              auth.LoginMethod
 	TOTPSecret               string
 	ClientData               []byte

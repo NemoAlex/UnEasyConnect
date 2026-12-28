@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // stopReconnectError preserves diagnostics while preventing unattended replay
@@ -52,7 +53,7 @@ func retrySession(err error) bool {
 	if errors.As(err, &unknown) || errors.As(err, &invalid) || errors.As(err, &hostname) || errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) {
 		return false
 	}
-	var status *easyconnect.HTTPStatusError
+	var status *protocol.HTTPStatusError
 	if errors.As(err, &status) {
 		return status.Status == 502 || status.Status == 503 || status.Status == 504
 	}
@@ -65,7 +66,7 @@ func retrySession(err error) bool {
 			return false
 		}
 	}
-	if errors.Is(err, easyconnect.ErrSessionExpired) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, protocol.ErrSessionExpired) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var network net.Error

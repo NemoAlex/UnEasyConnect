@@ -16,8 +16,9 @@ import (
 	"gitee.com/Trisia/gotlcp/tlcp"
 	utls "github.com/refraction-networking/utls"
 	"golang.org/x/term"
-	ref "uneasyconnect/internal/atrustref/client/atrust"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/atrust"
+	"uneasyconnect/internal/protocol"
 )
 
 // Each entry represents one handshake. A TLCP pair must be approved together.
@@ -41,8 +42,8 @@ type CertificateUI interface {
 
 // Only use the leaves presented on the failed handshake, never a CA from
 // the chain or a certificate fetched on a second connection.
-func gatewayCertificates(err error) ([]easyconnect.GatewayCertificate, bool) {
-	var pin *easyconnect.FingerprintMismatch
+func gatewayCertificates(err error) ([]protocol.GatewayCertificate, bool) {
+	var pin *protocol.FingerprintMismatch
 	var standard *tls.CertificateVerificationError
 	var tunnel *utls.CertificateVerificationError
 	var national *tlcp.CertificateVerificationError
@@ -58,10 +59,10 @@ func gatewayCertificates(err error) ([]easyconnect.GatewayCertificate, bool) {
 		if len(national.UnverifiedCertificates) < 2 {
 			return nil, false
 		}
-		var pair []easyconnect.GatewayCertificate
+		var pair []protocol.GatewayCertificate
 		for i, role := range []string{"签名证书", "加密证书"} {
 			c := national.UnverifiedCertificates[i]
-			pair = append(pair, easyconnect.NewGatewayCertificate(role, c.Raw, c.NotBefore, c.NotAfter))
+			pair = append(pair, protocol.NewGatewayCertificate(role, c.Raw, c.NotBefore, c.NotAfter))
 		}
 		return pair, true
 	}
@@ -69,10 +70,10 @@ func gatewayCertificates(err error) ([]easyconnect.GatewayCertificate, bool) {
 		return nil, false
 	}
 	c := chain[0]
-	return []easyconnect.GatewayCertificate{easyconnect.NewGatewayCertificate("服务器证书", c.Raw, c.NotBefore, c.NotAfter)}, true
+	return []protocol.GatewayCertificate{protocol.NewGatewayCertificate("服务器证书", c.Raw, c.NotBefore, c.NotAfter)}, true
 }
 
-func certificateEntry(err error, address string, existing easyconnect.Fingerprints) (CertificateEntry, bool) {
+func certificateEntry(err error, address string, existing protocol.Fingerprints) (CertificateEntry, bool) {
 	certs, ok := gatewayCertificates(err)
 	if !ok {
 		return CertificateEntry{}, false
@@ -130,7 +131,7 @@ func (cfg *Config) certificateRequest(failure error) CertificateRequest {
 		return CertificateRequest{}
 	}
 	request := CertificateRequest{Server: cfg.Server}
-	nodes := ref.NodeTLSErrors(failure)
+	nodes := atrust.NodeTLSErrors(failure)
 	if len(nodes) == 0 {
 		if entry, ok := certificateEntry(failure, "", cfg.fingerprints); ok {
 			request.Entries = []CertificateEntry{entry}

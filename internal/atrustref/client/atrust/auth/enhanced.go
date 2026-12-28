@@ -11,7 +11,7 @@ import (
 	"time"
 
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const (
@@ -68,7 +68,7 @@ func (s *Session) passportJSONContext(ctx context.Context, path string, query ur
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("aTrust %s: %w", path, &easyconnect.HTTPStatusError{Status: resp.StatusCode})
+		return fmt.Errorf("aTrust %s: %w", path, &protocol.HTTPStatusError{Status: resp.StatusCode})
 	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {

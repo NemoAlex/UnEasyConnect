@@ -5,7 +5,7 @@ import (
 
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/log"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type SMSLogin struct {
@@ -52,7 +52,7 @@ func (s *Session) loginAuthSmsCheckCode(phone, loginDomain, graphCodeFile string
 
 	challenge := authchallenge.CodeChallenge{
 		Kind:      authchallenge.CodeSMS,
-		Recipient: easyconnect.MaskPhone(phone),
+		Recipient: protocol.MaskPhone(phone),
 		Message:   "Please enter the SMS verification code:",
 	}
 	response, err := s.challengeHandler.HandleCodeChallenge(challenge)

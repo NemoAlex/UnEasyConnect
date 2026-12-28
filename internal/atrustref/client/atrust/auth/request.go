@@ -18,7 +18,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 func (s *Session) ServerVersionInfo() ([]byte, error) {
@@ -93,7 +93,7 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 		return 0, nil, fmt.Errorf("%w: authConfig HTTP %d", ErrSessionInvalid, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return 0, nil, fmt.Errorf("aTrust authConfig: %w", &easyconnect.HTTPStatusError{Status: resp.StatusCode})
+		return 0, nil, fmt.Errorf("aTrust authConfig: %w", &protocol.HTTPStatusError{Status: resp.StatusCode})
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
@@ -731,7 +731,7 @@ func (s *Session) clientResource(ctx context.Context, modules map[string]any, re
 		return nil, ErrSessionInvalid
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &easyconnect.HTTPStatusError{Status: resp.StatusCode}
+		return nil, &protocol.HTTPStatusError{Status: resp.StatusCode}
 	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil || !s.spaEnabled {
@@ -776,7 +776,7 @@ func (s *Session) checkCode() ([]byte, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("aTrust 验证码下载失败: %w", &easyconnect.HTTPStatusError{Status: resp.StatusCode})
+		return nil, fmt.Errorf("aTrust 验证码下载失败: %w", &protocol.HTTPStatusError{Status: resp.StatusCode})
 	}
 	const maxSize = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))

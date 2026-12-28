@@ -12,16 +12,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"uneasyconnect/internal/protocol"
 )
 
-// SMSResendStatus contains only local messages. Disabled applies to sending,
-// never to submitting a code that the user already has.
-type SMSResendStatus struct {
-	Message      string
-	RetryAt      time.Time
-	Disabled     bool
-	RequiresSend bool // A different or newly bound recipient needs a confirmed send first.
-}
+type SMSResendStatus = protocol.SMSResendStatus
 
 // Share the limit across all additional authentication steps of one login.
 type smsResends struct {
@@ -268,7 +263,7 @@ func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendSta
 	var wait time.Duration
 	var status *HTTPStatusError
 	if errors.As(err, &status) {
-		wait = status.retryAfter
+		wait = status.RetryAfter
 		switch status.Status {
 		case http.StatusUnauthorized:
 			return SMSResendStatus{}, false, expired

@@ -20,7 +20,7 @@ import (
 
 	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const spaConfigPath = "/passport/v1/public/spaConfig"
@@ -75,7 +75,7 @@ func (s *Session) SPAConfig(ctx context.Context, refresh bool) (*SPAPolicy, erro
 		return nil, fmt.Errorf("%w: spaConfig HTTP %d", ErrSessionInvalid, resp.StatusCode)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("aTrust spaConfig: %w", &easyconnect.HTTPStatusError{Status: resp.StatusCode})
+		return nil, fmt.Errorf("aTrust spaConfig: %w", &protocol.HTTPStatusError{Status: resp.StatusCode})
 	}
 	const maxSize = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSize+1))

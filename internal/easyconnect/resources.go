@@ -9,19 +9,15 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+
+	"uneasyconnect/internal/protocol"
 )
 
-type Resources struct {
-	Hosts   map[string][]netip.Addr
-	Bypass  []netip.Prefix // Destination networks to keep outside automatic VPN routes.
-	Routes  []netip.Prefix
-	DNS     []netip.Addr
-	Domains []string
-}
+type Resources = protocol.Resources
 
 func (c *Client) Resources() (Resources, error) {
 	if c.resourceView != nil {
-		return c.resourceView.copyForPlan(), nil
+		return copyForPlan(c.resourceView), nil
 	}
 	return parseResources(c.resources)
 }

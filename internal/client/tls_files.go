@@ -12,11 +12,12 @@ import (
 	"gitee.com/Trisia/gotlcp/tlcp"
 	"github.com/emmansun/gmsm/pkcs8"
 	"github.com/emmansun/gmsm/smx509"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // Check files only when they are used. Keep the original bundle for TopSAP TLCP.
-func (cfg *Config) loadTLSFiles(opts *easyconnect.Options) ([]byte, error) {
+func (cfg *Config) loadTLSFiles(opts *protocol.Options) ([]byte, error) {
 	now := time.Now()
 	var ca []byte
 	if !cfg.Insecure && len(cfg.fingerprints) == 0 && cfg.CA != "" {
@@ -89,7 +90,7 @@ func checkCertificateDates(pair *tls.Certificate, now time.Time) error {
 
 // TopSAP supports SM2 in addition to ordinary RSA key pairs. Reuse the
 // certificate challenge for encrypted PKCS#8 keys, without storing the PIN.
-func loadTopsecPEM(certPath, keyPath string, opts *easyconnect.Options) error {
+func loadTopsecPEM(certPath, keyPath string, opts *protocol.Options) error {
 	cert, err := os.ReadFile(certPath)
 	if err != nil {
 		return err

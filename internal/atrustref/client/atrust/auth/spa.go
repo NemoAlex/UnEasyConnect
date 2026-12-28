@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // CheckSPAAccess staggers only the public manifest GETs. Never race or
@@ -49,7 +49,7 @@ func (s *Session) CheckSPAAccess(parent context.Context) error {
 				return checkSPAManifest(r.manifest)
 			}
 			var cert *tls.CertificateVerificationError
-			var pin *easyconnect.FingerprintMismatch
+			var pin *protocol.FingerprintMismatch
 			if errors.As(err, &cert) || errors.As(err, &pin) {
 				return err
 			}

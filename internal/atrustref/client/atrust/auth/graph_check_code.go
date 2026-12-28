@@ -13,7 +13,7 @@ import (
 
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type graphCheckCodePayload struct {
@@ -108,7 +108,7 @@ func (s *Session) promptGraphCode(data []byte, path string) (string, error) {
 		if mode == "text" {
 			ch := authchallenge.TextCaptchaChallenge{Image: data, OutputPath: path, Message: "请输入图中字符"}
 			response, err := s.challengeHandler.HandleTextCaptcha(ch)
-			if !errors.Is(err, easyconnect.ErrSwitchCaptcha) {
+			if !errors.Is(err, protocol.ErrSwitchCaptcha) {
 				if err != nil {
 					return "", err
 				}
@@ -120,7 +120,7 @@ func (s *Session) promptGraphCode(data []byte, path string) (string, error) {
 			mode = "click"
 		} else {
 			response, err := s.challengeHandler.HandleClickCaptcha(authchallenge.ClickCaptchaChallenge{Image: data, OutputPath: path, Message: "请按图片提示依次点选"})
-			if !errors.Is(err, easyconnect.ErrSwitchCaptcha) {
+			if !errors.Is(err, protocol.ErrSwitchCaptcha) {
 				if err != nil {
 					return "", err
 				}

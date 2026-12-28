@@ -25,12 +25,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"uneasyconnect/internal/browserlogin"
 	diag "uneasyconnect/internal/diagnostic"
+	"uneasyconnect/internal/protocol"
 )
 
 // ErrSessionExpired signals an expired session that may be reauthenticated.
-var ErrSessionExpired = errors.New("VPN session expired")
+var ErrSessionExpired = protocol.ErrSessionExpired
 
 // ErrSessionTerminated is an explicit server logout, not a transport failure.
 var ErrSessionTerminated = errors.New("EasyConnect 网关已主动结束此会话")
@@ -38,70 +38,17 @@ var ErrSessionTerminated = errors.New("EasyConnect 网关已主动结束此会�
 // ErrLoginUnconfirmed prevents replay when the gateway may have received a credential.
 var ErrLoginUnconfirmed = errors.New("EasyConnect 登录结果未确认，请手动连接")
 
-// HTTPStatusError never includes the response body, raw headers or URL.
-type HTTPStatusError struct {
-	Status     int
-	retryAfter time.Duration
-}
+type HTTPStatusError = protocol.HTTPStatusError
+type Dialer = protocol.Dialer
+type Challenge = protocol.Challenge
+type ChallengeHandler = protocol.ChallengeHandler
+type Options = protocol.Options
 
-func (e *HTTPStatusError) Error() string { return fmt.Sprintf("VPN HTTP status %d", e.Status) }
+var ErrSwitchCaptcha = protocol.ErrSwitchCaptcha
+var ErrRefreshCaptcha = protocol.ErrRefreshCaptcha
 
-type Dialer interface {
-	DialContext(context.Context, string, string) (net.Conn, error)
-}
+func MaskPhone(phone string) string { return protocol.MaskPhone(phone) }
 
-var ErrSwitchCaptcha = errors.New("switch captcha mode")
-var ErrRefreshCaptcha = errors.New("refresh captcha")
-
-// MaskPhone returns only a validated suffix, never raw gateway text.
-func MaskPhone(phone string) string {
-	phone = strings.TrimSpace(phone)
-	if len(phone) < 5 || strings.Trim(phone, "0123456789+* -()") != "" {
-		return ""
-	}
-	suffix := phone[len(phone)-4:]
-	if strings.Trim(suffix, "0123456789") != "" {
-		return ""
-	}
-	return "****" + suffix
-}
-
-type Challenge struct {
-	OpenCAS          func(context.Context) (string, error) // Optional isolated login window for this gateway.
-	WaitForQR        func(onScanned func()) error          // Wait for phone approval while displaying the QR code.
-	ResendSMS        func() (SMSResendStatus, error)       // Only for an explicit action during this challenge.
-	SMSStatus        SMSResendStatus
-	CodeExpiresAt    time.Time // Optional gateway deadline, independent of resend cooldown.
-	CanSwitchCaptcha bool
-	Message          string
-	CanRebindTOTP    bool
-	LoginURL         string
-	Scan             *browserlogin.Scan
-	Recipient        string
-	Kind             string
-	Image            []byte
-	Choices          []string // Ordered labels. Return one-based indices separated by commas.
-	Required         int
-	RememberDomain   *bool // Optional preference returned with an interactive domain selection.
-}
-type ChallengeHandler func(context.Context, Challenge) (string, error)
-type Options struct {
-	NonInteractive   bool // Do not initiate challenges requiring human input.
-	DisableSMS       bool // Headless CLI can solve a web captcha but cannot enter an SMS code.
-	ChallengeHandler ChallengeHandler
-	TOTPSecret       string
-	TOTPProvider     func(context.Context) (string, error)
-	UnlockCert       func(string) (*tls.Certificate, error)
-	CertificateLogin bool
-	Certificate      *tls.Certificate
-	HID              *DeviceIdentity
-	Server           string
-	Dialer           Dialer
-	Timeout          time.Duration
-	Insecure         bool
-	RootCAs          *x509.CertPool
-	Fingerprints     Fingerprints
-}
 type Client struct {
 	nonInteractive  bool
 	disableSMS      bool
@@ -133,20 +80,9 @@ type Client struct {
 }
 
 func New(o Options) (*Client, error) {
-	u, err := url.Parse(o.Server)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("server must be https://host[:port]")
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	p, err := strconv.Atoi(port)
-	if err != nil || p < 1 || p > 65535 {
-		return nil, errors.New("invalid server port")
-	}
-	if o.Dialer == nil || o.Timeout <= 0 {
-		return nil, errors.New("proxy dialer and positive timeout required")
+	u, port, err := o.Validate()
+	if err != nil {
+		return nil, err
 	}
 	cfg := o.GatewayTLSConfig()
 	cfg.ServerName = u.Hostname()
@@ -202,7 +138,7 @@ func (c *Client) requestUsing(ctx context.Context, client *http.Client, method, 
 		c.rememberHTTPSIntermediates(resp.TLS.VerifiedChains)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, &HTTPStatusError{Status: resp.StatusCode, retryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
+		return nil, &HTTPStatusError{Status: resp.StatusCode, RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After"))}
 	}
 	limit := 1 << 20
 	if path == "/por/rclist.csp" {

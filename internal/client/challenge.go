@@ -13,23 +13,24 @@ import (
 	"time"
 
 	"golang.org/x/term"
-	"uneasyconnect/internal/atrustref/client/authchallenge"
+
+	"uneasyconnect/internal/atrust"
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 type ChallengeUI interface {
-	PromptChallenge(context.Context, string, easyconnect.Challenge) (string, error)
+	PromptChallenge(context.Context, string, protocol.Challenge) (string, error)
 }
 
-func (cfg *Config) challenge(ctx context.Context, ch easyconnect.Challenge) (answer string, err error) {
+func (cfg *Config) challenge(ctx context.Context, ch protocol.Challenge) (answer string, err error) {
 	diag.Printf(ctx, "challenge.begin kind=%s choices=%d", ch.Kind, len(ch.Choices))
 	defer func() {
 		result := diag.Result(err)
 		switch {
-		case errors.Is(err, easyconnect.ErrSwitchCaptcha):
+		case errors.Is(err, protocol.ErrSwitchCaptcha):
 			result = "switch"
-		case errors.Is(err, easyconnect.ErrRefreshCaptcha):
+		case errors.Is(err, protocol.ErrRefreshCaptcha):
 			result = "refresh"
 		}
 		diag.Printf(ctx, "challenge.end kind=%s result=%s", ch.Kind, result)
@@ -53,7 +54,7 @@ func (cfg *Config) challenge(ctx context.Context, ch easyconnect.Challenge) (ans
 	return authenticationChallenge(ctx, ch)
 }
 
-func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch easyconnect.Challenge) (string, error, bool) {
+func (cfg *Config) promptCaptchaInBrowser(ctx context.Context, ch protocol.Challenge) (string, error, bool) {
 	if ch.Kind != "captcha" && ch.Kind != "click-captcha" {
 		return "", nil, false
 	}
@@ -112,7 +113,7 @@ func (cfg *Config) closeCaptchaWeb(ok bool) {
 	cs.finish(ok)
 }
 
-func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (answer string, err error) {
+func authenticationChallenge(ctx context.Context, ch protocol.Challenge) (answer string, err error) {
 	defer func() {
 		if err != nil {
 			err = &stopReconnectError{err}
@@ -302,7 +303,7 @@ func authenticationChallenge(ctx context.Context, ch easyconnect.Challenge) (ans
 }
 
 // Keep the same terminal slot until a code is entered or this challenge ends.
-func promptSMS(ch easyconnect.Challenge, out io.Writer, read func() (string, error)) (string, error) {
+func promptSMS(ch protocol.Challenge, out io.Writer, read func() (string, error)) (string, error) {
 	status := ch.SMSStatus
 	for {
 		if status.Message != "" {
@@ -352,7 +353,7 @@ func promptSMS(ch easyconnect.Challenge, out io.Writer, read func() (string, err
 	}
 }
 
-func waitForPhoneApproval(ch easyconnect.Challenge, out io.Writer) (string, error) {
+func waitForPhoneApproval(ch protocol.Challenge, out io.Writer) (string, error) {
 	if ch.WaitForQR == nil {
 		return "", errors.New("缺少扫码登录状态查询")
 	}
@@ -369,11 +370,11 @@ func waitForPhoneApproval(ch easyconnect.Challenge, out io.Writer) (string, erro
 	return "确认", nil
 }
 
-func challengeAnswer(ch easyconnect.Challenge, answer string, err error) (string, error) {
+func challengeAnswer(ch protocol.Challenge, answer string, err error) (string, error) {
 	if ch.CanSwitchCaptcha && err == nil {
 		cmd := strings.TrimSpace(answer)
 		if ch.Kind == "captcha" && cmd == "/click" || ch.Kind == "click-captcha" && cmd == "/text" {
-			return "", easyconnect.ErrSwitchCaptcha
+			return "", protocol.ErrSwitchCaptcha
 		}
 	}
 	return terminalAnswer(ch.Kind, answer, err)
@@ -381,7 +382,7 @@ func challengeAnswer(ch easyconnect.Challenge, answer string, err error) (string
 
 func terminalAnswer(kind, answer string, err error) (string, error) {
 	if err == nil && (kind == "captcha" || kind == "click-captcha") && strings.TrimSpace(answer) == "/refresh" {
-		return "", easyconnect.ErrRefreshCaptcha
+		return "", protocol.ErrRefreshCaptcha
 	}
 	return answer, err
 }
@@ -435,7 +436,7 @@ func (p *terminalPrompt) read(ctx context.Context, fd int) (string, error) {
 	}
 }
 
-func promptDeviceReason(ch easyconnect.Challenge, out io.Writer, read func() (string, error)) (string, error) {
+func promptDeviceReason(ch protocol.Challenge, out io.Writer, read func() (string, error)) (string, error) {
 	fmt.Fprintln(out, policyText(ch.Message))
 	for {
 		fmt.Fprint(out, "申请理由（输入隐藏，回车提交，留空取消）：")
@@ -447,14 +448,14 @@ func promptDeviceReason(ch easyconnect.Challenge, out io.Writer, read func() (st
 		if value == "" {
 			return "", context.Canceled
 		}
-		if authchallenge.ValidDeviceReason(value) {
+		if atrust.ValidDeviceReason(value) {
 			return value, nil
 		}
 		fmt.Fprintln(out, "申请理由需为 5 至 1024 个字符，不能包含控制字符。")
 	}
 }
 
-func promptSelection(ch easyconnect.Challenge, out io.Writer, read func() (string, error)) (string, error) {
+func promptSelection(ch protocol.Challenge, out io.Writer, read func() (string, error)) (string, error) {
 	if ch.Required < 1 || ch.Required > len(ch.Choices) {
 		return "", errors.New("无效的选项数量")
 	}
@@ -572,7 +573,7 @@ func printQR(out io.Writer, data []byte, title string) error {
 	return err
 }
 
-func terminalCAS(ctx context.Context, ch easyconnect.Challenge, gui bool, out io.Writer) (string, error) {
+func terminalCAS(ctx context.Context, ch protocol.Challenge, gui bool, out io.Writer) (string, error) {
 	if gui {
 		label := "CAS 认证"
 		if ch.Kind == "oauth2" && ch.Message != "" {
@@ -591,7 +592,7 @@ func terminalCAS(ctx context.Context, ch easyconnect.Challenge, gui bool, out io
 	return "", nil
 }
 
-func terminalTopsecSSO(ch easyconnect.Challenge, gui bool, out io.Writer) (string, error) {
+func terminalTopsecSSO(ch protocol.Challenge, gui bool, out io.Writer) (string, error) {
 	if ch.WaitForQR == nil {
 		return "", errors.New("缺少 TopSAP 单点登录状态查询")
 	}

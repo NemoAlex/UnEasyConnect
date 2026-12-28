@@ -17,14 +17,14 @@ import (
 	"net/url"
 	"sync/atomic"
 	"time"
-	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/log"
+	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/browserlogin"
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 const (
@@ -104,7 +104,7 @@ type Session struct {
 	reusedLogin     bool
 	spaEnabled      bool
 	activation      *spaActivation
-	spaPins         easyconnect.Fingerprints
+	spaPins         protocol.Fingerprints
 	ctx             context.Context
 	client          *http.Client
 	gatewayLocal    atomic.Pointer[net.TCPAddr]
@@ -303,7 +303,7 @@ func (s *Session) withGraphCheckCode(process func(string) (int, error), graphCod
 		}
 
 		graphCheckCode, err := s.promptGraphCode(imgData, graphCodeFile)
-		if errors.Is(err, easyconnect.ErrRefreshCaptcha) {
+		if errors.Is(err, protocol.ErrRefreshCaptcha) {
 			continue
 		}
 		if err != nil {
@@ -458,7 +458,7 @@ func (s *Session) completeSMS(step authStep) (authStep, error) {
 
 	var recipient string
 	if len(phones) == 1 {
-		recipient = easyconnect.MaskPhone(phones[0])
+		recipient = protocol.MaskPhone(phones[0])
 	}
 	return s.smsCheckCode(step, recipient)
 }
@@ -625,7 +625,7 @@ func (s *Session) ConfigureTLS(config *tls.Config) {
 	}
 	s.client.CheckRedirect = func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
 }
-func (s *Session) EnableSPA(host string, pins easyconnect.Fingerprints) {
+func (s *Session) EnableSPA(host string, pins protocol.Fingerprints) {
 	s.spaEnabled = true
 	s.spaPins = maps.Clone(pins)
 	atrustspa.ConfigureHTTP(s.client.Transport.(*http.Transport), host)

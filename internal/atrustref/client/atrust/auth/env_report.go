@@ -10,7 +10,7 @@ import (
 	"net/url"
 
 	diag "uneasyconnect/internal/diagnostic"
-	"uneasyconnect/internal/easyconnect"
+	"uneasyconnect/internal/protocol"
 )
 
 // The desktop client reports a flat endpoint fingerprint to reportEnv.
@@ -43,13 +43,13 @@ func (s *Session) envRequest(req *http.Request) (*http.Response, error) {
 	}
 	if resp.StatusCode != http.StatusOK {
 		resp.Body.Close()
-		return nil, &easyconnect.HTTPStatusError{Status: resp.StatusCode}
+		return nil, &protocol.HTTPStatusError{Status: resp.StatusCode}
 	}
 	return resp, nil
 }
 
 func envRequestError(stage string, err error) error {
-	var status *easyconnect.HTTPStatusError
+	var status *protocol.HTTPStatusError
 	if errors.As(err, &status) && (status.Status == http.StatusNotFound || status.Status == http.StatusMethodNotAllowed) {
 		return fmt.Errorf("aTrust %s失败（%w），请使用官方客户端或联系管理员确认接入方式", stage, err)
 	}

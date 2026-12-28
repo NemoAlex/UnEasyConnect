@@ -79,7 +79,7 @@ func (p *ResourcePolicy) selectedResources(raw Resources) *Resources {
 	return v
 }
 
-func (v *Resources) copyForPlan() Resources {
+func copyForPlan(v *Resources) Resources {
 	out := Resources{DNS: slices.Clone(v.DNS), Bypass: slices.Clone(v.Bypass), Domains: slices.Clone(v.Domains), Routes: slices.Clone(v.Routes)}
 	if v.Hosts != nil {
 		out.Hosts = make(map[string][]netip.Addr, len(v.Hosts))
