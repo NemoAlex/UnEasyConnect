@@ -12,7 +12,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/internal/client"
+	"uneasyconnect/internal/config"
 )
 
 func box(class string, nodes ...core.Node) core.View { return core.View{Class: class, Children: nodes} }
@@ -572,7 +574,7 @@ func (c *controller) gatewayAdvanced(cx *core.Scope) []core.Node {
 	v := &c.file.VPN
 	form := section()
 	tls := &c.file.Connection.TLS
-	ignored := core.NewSignal(cx, !c.verificationRequired() && tls.Verify != nil && !*tls.Verify)
+	ignored := core.NewSignal(cx, !c.external("connection.tls.verify") && !c.verificationRequired() && tls.Verify != nil && !*tls.Verify)
 	ignoreErrors := ignored.Get
 	pins := c.list("网关证书指纹")
 	pins.disabled = func() bool { return c.locked() || ignoreErrors() }
@@ -715,9 +717,9 @@ func (c *editorState) ensureSocksListen() bool {
 	return true
 }
 
-func accessModes(protocol string) []string {
+func accessModes(unified bool) []string {
 	modes := []string{"socks", "独立 SOCKS5"}
-	if protocol != "topsec" {
+	if unified {
 		modes = append(modes, "unified_socks", "统一 SOCKS5 网关")
 	}
 	return append(modes, "tun", "系统 TUN")
@@ -727,10 +729,7 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 	n := &c.file.Network
 	switch c.tab.Get() {
 	case "本机接入":
-		modes := accessModes(c.file.VPN.Protocol)
-		if c.easyConnectCert() {
-			modes = []string{"socks", "独立 SOCKS5", "tun", "系统 TUN"}
-		}
+		modes := accessModes(c.canSelectUnified())
 		if c.file.VPN.Protocol == "atrust" {
 			modes = append(modes, "web", "网页应用")
 		}
@@ -748,6 +747,9 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 			}
 			form.Children = append(form.Children, c.yamlField(cx, "network.socks_listen", "本地监听地址", &n.SocksListen, "127.0.0.1:1081"))
 			form.Footer = "端口填 0 可自动分配，例如 127.0.0.1:0。"
+			if !c.canSelectUnified() {
+				form.Footer += " " + config.UnifiedRequirement + "。"
+			}
 		} else if n.Mode == "unified_socks" {
 			g, err := client.LoadGatewaySettings(c.manager.GatewaySettingsPath)
 			address := g.Listen
@@ -760,6 +762,10 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 			form.Footer = "按网关下发的资源自动匹配，不启动独立端口。同一网关使用多个账号时，请分别填写不同的连接标识。"
 		} else {
 			form.Footer = "连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。"
+		}
+		if (n.Mode == "socks" || n.Mode == "unified_socks") && c.canSelectUnified() &&
+			c.external("vpn.protocol", "vpn."+c.file.VPN.Protocol+".login_method") {
+			form.Footer += " 连接时会根据实际协议和登录方式检查是否支持统一 SOCKS5 网关。"
 		}
 		return []ui.FormSection{form}
 	case "分流规则", "域名解析":

@@ -6,6 +6,7 @@ import (
 
 	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/client"
+	"uneasyconnect/internal/config"
 )
 
 // Only the active protocol and login method are part of the saved profile.
@@ -104,9 +105,6 @@ func (c *editorState) switchProtocol(next string) {
 			}
 		}
 	}
-	if next == "topsec" && c.file.Network.Mode == "unified_socks" {
-		c.file.Network.Mode = "socks"
-	}
 	if next == "atrust" {
 		d.switchSPAGateway(dst.VPN.ATrust, dst.VPN.Server, v.Server)
 	}
@@ -117,10 +115,22 @@ func (c *editorState) switchProtocol(next string) {
 	if next == "atrust" && d.web && c.file.Network.Mode == "socks" {
 		c.file.Network.Mode = "web"
 	}
+	c.ensureAccessMode()
 	if previousMode != c.file.Network.Mode {
 		c.ensureSocksListen()
 	}
 	c.requireVerification()
+}
+
+func (c *editorState) canSelectUnified() bool {
+	return c.external("vpn.protocol") || config.SupportsUnified(c.file.VPN.Protocol, c.file.LoginMethod())
+}
+
+func (c *editorState) ensureAccessMode() {
+	if c.file.Network.Mode == "unified_socks" && !c.external("network.mode") && !c.canSelectUnified() {
+		c.file.Network.Mode = "socks"
+		c.ensureSocksListen()
+	}
 }
 
 func (c *editorState) switchMethod(method, next string) {
@@ -137,6 +147,7 @@ func (c *editorState) switchMethod(method, next string) {
 	v.Username, v.Password, v.ATrust.AuthDomain = d.username, d.password, d.domain
 	c.restoreSources(d.sources)
 	v.ATrust.LoginMethod = next
+	c.ensureAccessMode()
 	c.requireVerification()
 }
 
@@ -179,10 +190,7 @@ func (c *editorState) switchEasyConnectMethod(next string) {
 		refs := c.takeSources(func(k string) bool { return k == "vpn.username" || k == "vpn.password" })
 		c.drafts.methods["easyconnect/password"] = loginDraft{username: v.Username, password: v.Password, sources: refs}
 		v.Username, v.Password = "", ""
-		if c.file.Network.Mode == "unified_socks" && !c.external("network.mode") {
-			c.file.Network.Mode = "socks"
-			c.ensureSocksListen()
-		}
+
 	} else {
 		d := c.drafts.methods["easyconnect/password"]
 		v.Username, v.Password = d.username, d.password
@@ -190,6 +198,7 @@ func (c *editorState) switchEasyConnectMethod(next string) {
 		delete(c.drafts.methods, "easyconnect/password")
 	}
 	v.EasyConnect.LoginMethod = next
+	c.ensureAccessMode()
 	c.requireVerification()
 }
 

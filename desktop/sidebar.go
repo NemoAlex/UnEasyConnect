@@ -7,7 +7,9 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 	"github.com/nsgo-dev/nsgo/ui"
+
 	"uneasyconnect/internal/client"
+	"uneasyconnect/internal/config"
 )
 
 func statusDot(cx *core.Scope, state func() string) core.Node {
@@ -451,12 +453,12 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 			panel.Children = append(panel.Children, section(
 				choiceRow("VPN 类型", protocol.Get, func(p string) {
 					protocol.Set(p)
-					if p == "topsec" && mode.Get() == "unified_socks" {
+					if !config.SupportsUnified(p, "") && mode.Get() == "unified_socks" {
 						mode.Set("socks")
 					}
 				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
 				core.Dynamic(func(*core.Scope) core.Node {
-					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(protocol.Get())...)
+					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(config.SupportsUnified(protocol.Get(), ""))...)
 				})))
 		}
 		panel.Children = append(panel.Children, dialogWarning(cx, warning))
