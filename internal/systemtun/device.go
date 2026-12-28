@@ -10,16 +10,14 @@ import (
 	"sync"
 
 	"golang.zx2c4.com/wireguard/tun"
+
+	"uneasyconnect/internal/protocol"
 )
 
 // Covers Darwin's four-byte prefix and Linux's ten-byte virtio header.
 const packetHeadroom = 16
 
-type PacketTunnel interface {
-	ReadPacket() ([]byte, error)
-	WritePacket([]byte) error
-	Close() error
-}
+type PacketTunnel = protocol.PacketTunnel
 type Session struct {
 	routes   routeIndex
 	Name     string
@@ -110,15 +108,16 @@ func Open(ip netip.Addr, transport PacketTunnel, plan Plan) (*Session, error) {
 	}()
 	go func() {
 		defer s.wg.Done()
+		buf := make([]byte, protocol.MaxPacketSize+packetHeadroom)
+		batch := make([][]byte, 1)
 		for {
-			p, err := transport.ReadPacket()
+			p, err := protocol.ReadPacketInto(transport, buf[packetHeadroom:])
 			if err != nil {
 				s.fail(err)
 				return
 			}
-			buf := make([]byte, len(p)+packetHeadroom)
-			copy(buf[packetHeadroom:], p)
-			if _, err = device.Write([][]byte{buf}, packetHeadroom); err != nil {
+			batch[0] = buf[:packetHeadroom+len(p)]
+			if _, err = device.Write(batch, packetHeadroom); err != nil {
 				s.fail(err)
 				return
 			}

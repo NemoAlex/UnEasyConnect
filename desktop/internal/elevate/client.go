@@ -10,6 +10,8 @@ import (
 	"sync"
 
 	"github.com/xtaci/smux"
+
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -140,8 +142,9 @@ func (h *helper) open(ip netip.Addr, tunnel systemtun.PacketTunnel, p systemtun.
 }
 func (l *remoteLink) pump(src, dst systemtun.PacketTunnel) {
 	defer l.wg.Done()
+	buf := make([]byte, protocol.MaxPacketSize)
 	for {
-		b, err := src.ReadPacket()
+		b, err := protocol.ReadPacketInto(src, buf)
 		if src == l.packets && errors.Is(err, io.EOF) {
 			// Only use a reply from the helper, not a control transport error.
 			l.mu.Lock()

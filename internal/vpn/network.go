@@ -81,13 +81,16 @@ func New(t *vpnproto.Tunnel, dns []netip.Addr, hosts ...map[string][]netip.Addr)
 	}()
 	go func() {
 		defer n.wg.Done()
+		buf := make([]byte, 65535)
+		batch := make([][]byte, 1)
 		for {
-			p, err := t.ReadPacket()
+			p, err := t.ReadPacketInto(buf)
 			if err != nil {
 				n.fail(err)
 				return
 			}
-			if _, err = device.Write([][]byte{p}, 0); err != nil {
+			batch[0] = p
+			if _, err = device.Write(batch, 0); err != nil {
 				n.fail(err)
 				return
 			}
