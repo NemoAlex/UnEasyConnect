@@ -9,7 +9,8 @@ import (
 	"sync"
 
 	"github.com/xtaci/smux"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 	"uneasyconnect/internal/systemtun"
 )
 
@@ -41,7 +42,7 @@ func serve(conn net.Conn, open systemtun.Backend) error {
 }
 
 func validatePlan(req request) (systemtun.Plan, error) {
-	if req.Op != "open" || req.Plan == nil || !easyconnect.ValidHostIP(req.IP) {
+	if req.Op != "open" || req.Plan == nil || !protocol.ValidHostIP(req.IP) {
 		return systemtun.Plan{}, errors.New("invalid TUN setup")
 	}
 	p := *req.Plan
@@ -53,7 +54,7 @@ func validatePlan(req request) (systemtun.Plan, error) {
 	}
 	for _, name := range req.Mappings {
 		name = strings.TrimPrefix(name, ".")
-		if normalized, err := easyconnect.NormalizeHost(name); err != nil || normalized != name {
+		if normalized, err := protocol.NormalizeHost(name); err != nil || normalized != name {
 			return p, errors.New("invalid TUN mapping hostname")
 		}
 	}
@@ -61,7 +62,7 @@ func validatePlan(req request) (systemtun.Plan, error) {
 	return systemtun.Normalize(p)
 }
 func allowedRoute(ip, self netip.Addr, p systemtun.Plan) bool {
-	if !easyconnect.ValidHostIP(ip) || ip == self || slices.Contains(p.Exclude, ip) {
+	if !protocol.ValidHostIP(ip) || ip == self || slices.Contains(p.Exclude, ip) {
 		return false
 	}
 	for _, b := range p.Bypass {
@@ -151,6 +152,15 @@ func serveLink(ctrl net.Conn, data *packets, open systemtun.Backend) {
 			if opErr == nil {
 				data.dynamic.Store(r.IP, true)
 			}
+		case "unroute":
+			if _, ok := data.dynamic.Load(r.IP); !ok {
+				opErr = errors.New("invalid dynamic TUN route")
+				break
+			}
+			opErr = link.RemoveRoute(r.IP)
+			if opErr == nil {
+				data.dynamic.Delete(r.IP)
+			}
 		case "map":
 			if unmap != nil || len(p.Mappings) == 0 || !r.Resolver.Addr().Is4() || !r.Resolver.Addr().IsLoopback() || r.Resolver.Port() == 0 {
 				opErr = errors.New("invalid TUN mapping resolver")
@@ -172,6 +182,9 @@ func serveLink(ctrl net.Conn, data *packets, open systemtun.Backend) {
 		if opErr != nil {
 			reply.Error = opErr.Error()
 			errors.As(opErr, &reply.Setup)
+			var rollback *systemtun.RouteRollbackError
+			reply.RollbackFailed = errors.As(opErr, &rollback)
+			reply.NotOwned = errors.Is(opErr, systemtun.ErrRouteNotOwned)
 		}
 		if send(ctrl, reply) != nil || r.Op == "close" {
 			return

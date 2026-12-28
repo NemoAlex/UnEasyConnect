@@ -17,6 +17,7 @@ var (
 	errDarwinRoute = errors.New("macOS route command failed")
 	utunName       = regexp.MustCompile(`^utun[0-9]+$`)
 	addReceipt     = regexp.MustCompile(`^add\s+(host|net|network)\s+(default|[0-9./]+)(:\s+gateway\s+[a-zA-Z0-9_.-]+(\s+\([0-9.]+\))?)?(\s+flags\s+(0x)?[0-9a-fA-F]+)?$`)
+	deleteReceipt  = regexp.MustCompile(`^delete\s+host\s+([0-9.]+)(:\s+gateway\s+([a-zA-Z0-9_.-]+))?$`)
 	routeMetrics   = regexp.MustCompile(`^(-?[0-9]+L?\s*)+$`)
 )
 
@@ -192,4 +193,27 @@ func parseDarwinRoute(out string, ip netip.Addr) (routeInfo, error) {
 	}
 	info.prefix = p
 	return info, nil
+}
+
+func removeHost(name string, r netip.Prefix) error {
+	if !r.IsSingleIP() || !r.Addr().Is4() || !utunName.MatchString(name) {
+		return errDarwinRoute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, stderr, err := darwinRoute(ctx, "-n", "delete", "-host", r.Addr().String(), "-interface", name)
+	return darwinDeleteResult(name, r.Addr(), out, stderr, err)
+}
+
+func darwinDeleteResult(name string, ip netip.Addr, out, stderr string, err error) error {
+	if err != nil || stderr != "" {
+		return darwinRouteError(err, stderr+"\n"+out)
+	}
+	if out != "" {
+		match := deleteReceipt.FindStringSubmatch(out)
+		if match == nil || match[1] != ip.String() || match[3] != "" && match[3] != name {
+			return errDarwinRoute
+		}
+	}
+	return nil
 }

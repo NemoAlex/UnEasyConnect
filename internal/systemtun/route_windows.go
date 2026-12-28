@@ -58,3 +58,7 @@ func lookupRoute(ctx context.Context, ip netip.Addr) (routeInfo, error) {
 	info.tunnel = dev.Flags&required == required && dev.Flags&(net.FlagLoopback|net.FlagBroadcast) == 0
 	return info, nil
 }
+
+func removeHost(name string, r netip.Prefix) error {
+	return command("netsh", "interface", "ipv4", "delete", "route", "prefix="+r.String(), "interface="+name, "store=active")
+}

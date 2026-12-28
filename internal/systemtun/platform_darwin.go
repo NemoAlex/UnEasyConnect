@@ -16,7 +16,8 @@ import (
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
-	"uneasyconnect/internal/easyconnect"
+
+	"uneasyconnect/internal/protocol"
 )
 
 func CheckSupport() error {
@@ -148,7 +149,7 @@ func ConfigureMappingDNS(name string, address netip.AddrPort, domains []string, 
 	for i, domain := range domains {
 		domain = strings.TrimPrefix(domain, ".")
 		domains[i] = domain
-		if _, err := easyconnect.NormalizeHost(domain); err != nil {
+		if _, err := protocol.NormalizeHost(domain); err != nil {
 			return nil, err
 		}
 		if strings.ContainsAny(domain, " \t\r\n") {

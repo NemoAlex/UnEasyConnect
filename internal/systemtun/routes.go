@@ -291,16 +291,65 @@ func (i *routeInstaller) checkTargets() error {
 
 // A learned DNS grant requires a working route. Never grant it through an
 // optional host handed to another tunnel during initial setup.
-func AddRoute(name string, ip netip.Addr) error {
-	if !ip.Is4() || IsReserved(ip) {
-		return errors.New("invalid dynamic TUN route")
-	}
+func (s *localLink) installHost(ip netip.Addr) error {
 	r := netip.PrefixFrom(ip, 32)
-	i := routeInstaller{routeOps: systemRoutes(), name: name, installed: make(map[netip.Prefix]bool)}
+	i := routeInstaller{routeOps: s.ops, name: s.Name, installed: make(map[netip.Prefix]bool)}
+	// A pre-existing route may be used but must never be removed by us.
+	var created bool
+	i.add = func(name string, prefix netip.Prefix) error {
+		err := s.ops.add(name, prefix)
+		created = err == nil
+		return err
+	}
 	if err := i.install(r, false); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return i.verify(ctx, ip, false)
+	if err := i.verify(ctx, ip, false); err != nil {
+		if created {
+			if cleanup := s.removeCreated(ip); cleanup != nil {
+				// Latch the failure before notifying the asynchronous close path.
+				s.broken = &RouteRollbackError{Err: errors.Join(err, cleanup)}
+				s.fail(s.broken)
+				return s.broken
+			}
+		}
+		return err
+	}
+	if created {
+		s.owned[ip] = true
+	}
+	return nil
+}
+
+func (s *localLink) RemoveRoute(ip netip.Addr) error {
+	s.routeMu.Lock()
+	defer s.routeMu.Unlock()
+	if s.broken != nil {
+		return s.broken
+	}
+	if !s.owned[ip] {
+		return ErrRouteNotOwned
+	}
+	if err := s.removeCreated(ip); err != nil {
+		return err
+	}
+	delete(s.owned, ip)
+	return nil
+}
+
+// Called under routeMu only for routes created by this link. Check the
+// current interface and exact prefix again before rollback or expiry.
+func (s *localLink) removeCreated(ip netip.Addr) error {
+	prefix := netip.PrefixFrom(ip, 32)
+	i := routeInstaller{routeOps: s.ops, name: s.Name}
+	info, err := i.existing(prefix)
+	if err != nil {
+		return err
+	}
+	if info.iface != s.Name {
+		return i.fail(prefix, "route_verify", "interface_mismatch", info)
+	}
+	return s.remove(s.Name, prefix)
 }

@@ -62,3 +62,7 @@ func lookupRoute(ctx context.Context, ip netip.Addr) (routeInfo, error) {
 	}
 	return info, nil
 }
+
+func removeHost(name string, r netip.Prefix) error {
+	return command("ip", "route", "del", r.String(), "dev", name)
+}

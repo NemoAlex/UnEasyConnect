@@ -138,3 +138,15 @@ destination: 192.0.2.0
 		}
 	}
 }
+
+func TestDarwinDeleteReceipt(t *testing.T) {
+	ip := netip.MustParseAddr("10.0.1.2")
+	if err := darwinDeleteResult("utun4", ip, "denied", "Permission ", nil); !errors.Is(err, errDarwinRoute) {
+		t.Fatal("combined unrelated stdout and stderr", err)
+	}
+	for text, ok := range map[string]bool{"": true, "delete host 10.0.1.2: gateway utun4": true, "delete host 10.0.1.2: gateway utun5": false, "delete host 10.0.1.3": false, "route: not in table": false} {
+		if (darwinDeleteResult("utun4", ip, text, "", nil) == nil) != ok {
+			t.Error(text)
+		}
+	}
+}

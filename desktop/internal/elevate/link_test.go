@@ -27,10 +27,11 @@ type fakeLink struct {
 	mapped, closed atomic.Bool
 }
 
-func (l *fakeLink) InterfaceName() string     { return "test0" }
-func (l *fakeLink) Errors() <-chan error      { return l.failures }
-func (l *fakeLink) Close() error              { l.closed.Store(true); return l.PacketTunnel.Close() }
-func (l *fakeLink) AddRoute(netip.Addr) error { return nil }
+func (l *fakeLink) InterfaceName() string        { return "test0" }
+func (l *fakeLink) Errors() <-chan error         { return l.failures }
+func (l *fakeLink) Close() error                 { l.closed.Store(true); return l.PacketTunnel.Close() }
+func (l *fakeLink) RemoveRoute(netip.Addr) error { return nil }
+func (l *fakeLink) AddRoute(netip.Addr) error    { return nil }
 func (l *fakeLink) MapDNS(netip.AddrPort) (func() error, error) {
 	l.mapped.Store(true)
 	return func() error { l.mapped.Store(false); return nil }, nil
@@ -134,6 +135,13 @@ func TestTemporaryHelper(t *testing.T) {
 		}
 		if err = link.AddRoute(netip.MustParseAddr("203.0.113.6")); err != nil {
 			t.Fatal(err)
+		}
+		ip := netip.MustParseAddr("203.0.113.6")
+		if err = link.RemoveRoute(ip); err != nil {
+			t.Fatal(err)
+		}
+		if err = link.RemoveRoute(ip); err == nil {
+			t.Fatal("allowed removal of an unowned route")
 		}
 		if _, err = link.MapDNS(netip.MustParseAddrPort("203.0.113.1:53")); err == nil {
 			t.Fatal("accepted remote resolver")
@@ -386,5 +394,53 @@ func TestRouteEventsAcrossHelper(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type routeOutcomeLink struct{ *fakeLink }
+
+func (l *routeOutcomeLink) AddRoute(ip netip.Addr) error {
+	if ip == netip.MustParseAddr("203.0.113.7") {
+		return &systemtun.RouteRollbackError{Err: &systemtun.SetupError{Stage: "route_verify", Reason: "lookup_failed", Prefix: netip.PrefixFrom(ip, 32), Err: errors.New("rollback failed")}}
+	}
+	return nil
+}
+func (l *routeOutcomeLink) RemoveRoute(netip.Addr) error { return systemtun.ErrRouteNotOwned }
+
+func TestRouteOwnershipAcrossHelper(t *testing.T) {
+	pool := Pool{launch: func(context.Context) (net.Conn, error) {
+		a, b := net.Pipe()
+		go serve(b, func(_ netip.Addr, p systemtun.PacketTunnel, _ systemtun.Plan) (systemtun.Link, error) {
+			return &routeOutcomeLink{&fakeLink{PacketTunnel: p}}, nil
+		})
+		return a, nil
+	}}
+	open, release, err := pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	tunnel, peer := testTransport()
+	defer peer.Close()
+	link, err := open(netip.MustParseAddr("192.0.2.2"), tunnel, testPlan())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer link.Close()
+	ip := netip.MustParseAddr("203.0.113.6")
+	if err := link.AddRoute(ip); err != nil {
+		t.Fatal(err)
+	}
+	if err := link.RemoveRoute(ip); !errors.Is(err, systemtun.ErrRouteNotOwned) {
+		t.Fatal("lost ownership status", err)
+	}
+	err = link.AddRoute(ip.Next())
+	var rollback *systemtun.RouteRollbackError
+	var setup *systemtun.SetupError
+	if !errors.As(err, &rollback) || !errors.As(err, &setup) || setup.Prefix.Addr() != ip.Next() {
+		t.Fatal("lost rollback or setup detail", err)
+	}
+	if err := link.RemoveRoute(ip.Next()); err == nil || errors.Is(err, systemtun.ErrRouteNotOwned) {
+		t.Fatal("unverified route marked active", err)
 	}
 }

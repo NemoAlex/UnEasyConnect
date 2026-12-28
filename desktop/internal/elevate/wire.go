@@ -35,9 +35,11 @@ type request struct {
 	Resolver netip.AddrPort
 }
 type response struct {
-	Name, Error string
-	Setup       *systemtun.SetupError  `json:",omitempty"`
-	Events      []systemtun.RouteEvent `json:",omitempty"`
+	Name, Error    string
+	Setup          *systemtun.SetupError  `json:",omitempty"`
+	Events         []systemtun.RouteEvent `json:",omitempty"`
+	RollbackFailed bool                   `json:",omitempty"`
+	NotOwned       bool                   `json:",omitempty"`
 }
 
 const maxControl = 2 << 20
@@ -145,10 +147,16 @@ func call(c net.Conn, r request) (response, error) {
 		return reply, err
 	}
 	if reply.Error != "" {
+		if reply.NotOwned {
+			return reply, systemtun.ErrRouteNotOwned
+		}
 		err := errors.New(reply.Error)
 		if reply.Setup != nil {
 			reply.Setup.Err = err
-			return reply, reply.Setup
+			err = reply.Setup
+		}
+		if reply.RollbackFailed {
+			err = &systemtun.RouteRollbackError{Err: err}
 		}
 		return reply, err
 	}

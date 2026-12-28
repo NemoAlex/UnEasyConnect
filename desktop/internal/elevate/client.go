@@ -148,10 +148,10 @@ func (l *remoteLink) pump(src, dst systemtun.PacketTunnel) {
 		if src == l.packets && errors.Is(err, io.EOF) {
 			// Only use a reply from the helper, not a control transport error.
 			l.mu.Lock()
-			reply, _ := call(l.ctrl, request{Op: "failure"})
+			reply, failure := call(l.ctrl, request{Op: "failure"})
 			l.mu.Unlock()
 			if reply.Error != "" {
-				err = errors.New(reply.Error)
+				err = failure
 			}
 		}
 		if err == nil {
@@ -170,6 +170,9 @@ func (l *remoteLink) command(r request) error {
 	defer l.mu.Unlock()
 	_, err := call(l.ctrl, r)
 	return err
+}
+func (l *remoteLink) RemoveRoute(ip netip.Addr) error {
+	return l.command(request{Op: "unroute", IP: ip})
 }
 func (l *remoteLink) AddRoute(ip netip.Addr) error { return l.command(request{Op: "route", IP: ip}) }
 func (l *remoteLink) MapDNS(addr netip.AddrPort) (func() error, error) {
