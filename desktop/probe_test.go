@@ -215,3 +215,41 @@ func TestSPACodeFollowsGatewayInDraft(t *testing.T) {
 		t.Fatal("saved security code reappeared after disabling SPA")
 	}
 }
+
+func TestProbeSPAPromptReopen(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process editor")
+	}
+	dir := t.TempDir()
+	profile := "vpn: {protocol: atrust, server: 'https://127.0.0.1:1', atrust: {spa_enabled: true}}\nnetwork: {mode: web}\n"
+	if err := os.WriteFile(filepath.Join(dir, "office.yaml"), []byte(profile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := app.Surface("title:UnEasyConnect")
+	w.Press("office")
+	for _, action := range []string{"cancel", "close", "invalid"} {
+		w.Press("检测网关")
+		app.WaitUntil(time.Second, func() bool { return len(app.Surfaces()) == 3 })
+		prompt := app.Surface("title:SPA 安全码 · office")
+		if field := prompt.Find("id:SPA 安全码"); !field.Focused || !field.Input.Masked || field.Text != "" {
+			t.Fatalf("%s: expected an empty focused secure field", action)
+		}
+		switch action {
+		case "cancel":
+			prompt.Press("取消")
+		case "close":
+			prompt.Close()
+		case "invalid":
+			prompt.Type("id:SPA 安全码", "bad")
+			prompt.Press("验证")
+		}
+		result := app.Surface("title:网关检测 · office")
+		result.WaitForGone("text:正在读取网关登录信息…", time.Second)
+		if action == "invalid" && !strings.Contains(result.Dump(), "安全码格式错误") {
+			t.Fatal(result.Dump())
+		}
+		result.Close()
+		app.WaitUntil(time.Second, func() bool { return len(app.Surfaces()) == 1 })
+	}
+}

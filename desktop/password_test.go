@@ -67,6 +67,10 @@ func TestDesktopPasswordChange(t *testing.T) {
 			app := nsgotest.StartApp(t, func(cx *core.Scope) { c = start(cx, dir); c.connect(path) }, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 			app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] != nil && c.sessions[path].state == "等待修改密码" })
 			win := app.Surface("title:修改密码 · office")
+			first, confirm := win.Find("id:新密码"), win.Find("id:确认新密码")
+			if !first.Focused || confirm.Focused || !first.Input.Masked || !confirm.Input.Masked {
+				t.Fatal("expected two masked fields with focus on the new password")
+			}
 			want := "Old+123!"
 			var wantPosts int32
 			wantLogins := int32(1)

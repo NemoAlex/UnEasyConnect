@@ -11,10 +11,60 @@ import (
 	"time"
 	"uneasyconnect/internal/client"
 
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"uneasyconnect/internal/easyconnect"
 )
+
+func TestSecurePromptFocus(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process window focus")
+	}
+	for _, want := range []string{"code", "other"} {
+		t.Run(want, func(t *testing.T) {
+			var app *core.Scope
+			var field, other core.Ref
+			a := nsgotest.StartApp(t, func(cx *core.Scope) { app = cx }, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+			a.BlurWindow()
+			a.Post(func() {
+				desktop.OpenWindow(app, desktop.WindowOptions{Title: "prompt", Width: 400, Height: 300}, func(cx *core.Scope) core.Node {
+					entry := challengeInput("sms", nil, nil)
+					entry.Ref = &field
+					return box("gap-2", promptInput("code", entry), promptInput("other", base.Input{Ref: &other, Masked: true}))
+				})
+				desktop.OpenWindow(app, desktop.WindowOptions{Title: "front", Width: 300, Height: 200}, func(*core.Scope) core.Node {
+					return core.View{}
+				})
+			})
+			a.Settle()
+			w := a.Surface("title:prompt")
+			if w.Find("id:code").Focused {
+				t.Fatal("focused while inactive")
+			}
+			a.Surface("title:front").FocusWindow()
+			if w.Find("id:code").Focused {
+				t.Fatal("focused while another window has the keyboard")
+			}
+			if want == "other" {
+				a.Post(other.Focus)
+				a.Settle()
+			}
+			w.FocusWindow()
+			if !w.Find("id:" + want).Focused {
+				t.Fatalf("expected focus on %s", want)
+			}
+			a.Post(func() { field.Blur(); other.Blur() })
+			a.Settle()
+			w.BlurWindow()
+			w.FocusWindow()
+			if w.Find("id:code").Focused {
+				t.Fatal("autofocus retried after blur")
+			}
+		})
+	}
+}
 
 func TestInvalidCaptcha(t *testing.T) {
 	var c controller
@@ -101,13 +151,14 @@ func TestChallengeWindow(t *testing.T) {
 				if tc.kind == "radius" {
 					win.Find("text:验证码将在 60 秒后过期")
 				}
-				field := win.Find("id:" + tc.label).Input
-				if !field.Masked || field.AutoComplete != core.AutoCompleteOneTimeCode {
+				field := win.Find("id:" + tc.label)
+				if !field.Focused || !field.Input.Masked || field.Input.AutoComplete != core.AutoCompleteOneTimeCode {
 					t.Fatal("expected a masked field with one-time code AutoFill")
 				}
 			case "captcha":
-				if win.Find("id:"+tc.label).Input.AutoComplete == core.AutoCompleteOneTimeCode {
-					t.Fatal("image CAPTCHA must not request one-time code AutoFill")
+				field := win.Find("id:" + tc.label)
+				if !field.Focused || field.Input.Masked || field.Input.AutoComplete == core.AutoCompleteOneTimeCode {
+					t.Fatal("expected a focused plain CAPTCHA without one-time code AutoFill")
 				}
 			}
 			if tc.kind == "sms" {
