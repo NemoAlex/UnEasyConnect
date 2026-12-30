@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/sshtransport"
 )
 
@@ -28,6 +29,9 @@ func runSSH(ctx context.Context, cfg *Config, path string, out io.Writer, reconn
 	plan, err := sshtransport.Resolve(opts)
 	if err != nil {
 		return &stopReconnectError{err}
+	}
+	for _, key := range plan.IgnoredOptions {
+		diagnostic.Printf(ctx, "ssh.config option=%s result=ignored", key)
 	}
 	timeout, _ := time.ParseDuration(cfg.Timeout)
 	var client *sshtransport.Client

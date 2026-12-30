@@ -26,6 +26,11 @@ import (
 // and echo bytes directly inside each SSH channel.
 func sshEcho(t *testing.T, calls *atomic.Int32) (port int, pin, keyFile string) {
 	t.Helper()
+	return sshEchoWithAuth(t, calls, func(string) {})
+}
+
+func sshEchoWithAuth(t *testing.T, calls *atomic.Int32, record func(string)) (port int, pin, keyFile string) {
+	t.Helper()
 	_, hostKey, _ := ed25519.GenerateKey(nil)
 	signer, err := ssh.NewSignerFromKey(hostKey)
 	if err != nil {
@@ -40,12 +45,14 @@ func sshEcho(t *testing.T, calls *atomic.Int32) (port int, pin, keyFile string) 
 	keyFile = writeConfig(t, string(pem.EncodeToMemory(block)))
 	server := &ssh.ServerConfig{
 		PasswordCallback: func(c ssh.ConnMetadata, password []byte) (*ssh.Permissions, error) {
+			record("password")
 			if c.User() == "tester" && string(password) == "pass" {
 				return nil, nil
 			}
 			return nil, errors.New("bad password")
 		},
 		PublicKeyCallback: func(c ssh.ConnMetadata, k ssh.PublicKey) (*ssh.Permissions, error) {
+			record("publickey")
 			if c.User() == "tester" && bytes.Equal(k.Marshal(), keySigner.PublicKey().Marshal()) {
 				return nil, nil
 			}
@@ -102,12 +109,47 @@ func sshEcho(t *testing.T, calls *atomic.Int32) (port int, pin, keyFile string) 
 	return ln.Addr().(*net.TCPAddr).Port, ssh.FingerprintSHA256(signer.PublicKey()), keyFile
 }
 
+func TestSSHAuthenticationPolicy(t *testing.T) {
+	methods := make(chan string, 32)
+	port, pin, key := sshEchoWithAuth(t, nil, func(method string) { methods <- method })
+	for _, tc := range []struct {
+		name, policy, password, want string
+		success                      bool
+	}{
+		{"password first", "PreferredAuthentications password,publickey", "pass", "password", true},
+		{"key first", "PreferredAuthentications publickey,password", "pass", "publickey", true},
+		{"allowed fallback", "PreferredAuthentications password,publickey", "wrong", "password,publickey", true},
+		{"password disabled", "PasswordAuthentication no", "pass", "publickey", true},
+		{"key disabled", "PubkeyAuthentication no", "wrong", "password", false},
+		{"password only", "PreferredAuthentications password", "wrong", "password", false},
+		{"key only", "PreferredAuthentications publickey", "pass", "publickey", true},
+		{"neither", "PubkeyAuthentication no\n PasswordAuthentication no", "pass", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := writeConfig(t, fmt.Sprintf("Host lab\n HostName 127.0.0.1\n Port %d\n IdentityAgent none\n ConnectionAttempts 3\n %s\n", port, tc.policy))
+			opts := SSHOptions{Host: "lab", ConfigFile: file, Fingerprint: pin, IdentityFile: key, Passphrase: "unlock"}
+			cfg := Config{Protocol: "ssh", Mode: "login", Timeout: "5s", SSH: opts, connectionState: connectionState{Username: "tester", Password: tc.password}}
+			err := runSSH(t.Context(), &cfg, "", io.Discard, false, func() {})
+			if (err == nil) != tc.success {
+				t.Errorf("unexpected authentication result: %v", err)
+			}
+			var got []string
+			for len(methods) > 0 {
+				got = append(got, <-methods)
+			}
+			if strings.Join(got, ",") != tc.want {
+				t.Errorf("server received %v, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestSSHStandalone(t *testing.T) {
 	var calls atomic.Int32
 	port, pin, key := sshEcho(t, &calls)
 	t.Setenv("PATH", "")
 	t.Setenv("UEC_TEST_SSH_PASSWORD", "pass")
-	conf := writeConfig(t, fmt.Sprintf("Host office\n HostName 127.0.0.1\n User tester\n Port %d\n IdentityFile none\n IdentityAgent none\n", port))
+	conf := writeConfig(t, commonSSHConfig+fmt.Sprintf("Host office\n HostName 127.0.0.1\n User tester\n Port %d\n IdentityFile none\n IdentityAgent none\n", port))
 	for _, mode := range []string{"socks", "unified_socks", "tun", "domain-only"} {
 		t.Run(mode, func(t *testing.T) {
 			routes := "'*.lab.invalid:443', '10.3.0.0/16:443'"

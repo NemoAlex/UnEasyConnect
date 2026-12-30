@@ -13,7 +13,6 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
-	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 type Client struct {
@@ -35,36 +34,83 @@ func (p Plan) Connect(ctx context.Context, d *net.Dialer, timeout time.Duration)
 	setup, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c := &Client{timeout: timeout, done: make(chan struct{})}
-	first, err := d.DialContext(setup, "tcp", p.hops[0].address())
-	if err != nil {
-		return nil, fmt.Errorf("SSH 第一跳连接失败: %w", err)
+	// Keep the session's routing controls and never mutate the caller's dialer.
+	local := *d
+	if p.hops[0].noTCPKeepAlive {
+		local.KeepAlive = -1
+		local.KeepAliveConfig = net.KeepAliveConfig{}
 	}
-	c.first = first
-	stop := context.AfterFunc(setup, func() { first.Close() })
-	defer stop()
 	for i, h := range p.hops {
-		var raw net.Conn = first
+		dial := local.DialContext
 		if i > 0 {
-			raw, err = c.last.DialContext(setup, "tcp", h.address())
+			dial = c.last.DialContext
 		}
-		if err == nil {
-			c.last, err = h.handshake(setup, p.home, raw, p.Trusted[h.address()])
-		}
-		if err != nil {
-			first.Close()
-			if setup.Err() != nil {
-				return nil, setup.Err()
+		if err := p.connectHop(setup, c, h, dial); err != nil {
+			if c.first != nil {
+				c.Close()
 			}
+			close(c.done)
 			return nil, fmt.Errorf("SSH 第 %d 跳 (%s): %w", i+1, h.address(), err)
 		}
 	}
-	if !stop() || setup.Err() != nil {
-		first.Close()
-		return nil, setup.Err()
-	}
-	go func() { c.last.Wait(); first.Close(); close(c.done) }()
-	go c.keepalive()
+	go func() { c.last.Wait(); c.Close(); close(c.done) }()
 	return c, nil
+}
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+// Retry establishing a TCP connection or direct-tcpip channel only. A failed
+// host-key check, handshake or authentication is never replayed here.
+func (p Plan) connectHop(ctx context.Context, c *Client, h hop, dial dialFunc) error {
+	for attempt := 1; ; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+		var setup context.Context
+		var cancel context.CancelFunc
+		if h.connectTimeout > 0 {
+			setup, cancel = context.WithTimeout(ctx, h.connectTimeout)
+		} else {
+			setup, cancel = context.WithCancel(ctx)
+		}
+		raw, err := dial(setup, "tcp", h.address())
+		if err != nil {
+			cancel()
+			var rejected *ssh.OpenChannelError
+			if attempt >= h.attempts || ctx.Err() != nil ||
+				errors.As(err, &rejected) && rejected.Reason != ssh.ConnectionFailed {
+				return err
+			}
+			continue
+		}
+		if c.first == nil {
+			c.first = raw
+		}
+		stop := context.AfterFunc(setup, func() { c.Close() })
+		var activity *activityConn
+		if h.aliveInterval > 0 {
+			activity = &activityConn{Conn: raw, start: time.Now()}
+			raw = activity
+		}
+		client, err := h.handshake(setup, p.home, raw, p.Trusted[h.address()])
+		stop()
+		if setup.Err() != nil {
+			err = setup.Err()
+		}
+		cancel()
+		if err != nil {
+			return err
+		}
+		c.last = client
+		if activity != nil {
+			go c.keepalive(activity, client, h.aliveInterval, h.aliveCount)
+		}
+		return nil
+	}
 }
 
 func (h hop) file(home, s string) (string, error) {
@@ -75,69 +121,47 @@ func (h hop) file(home, s string) (string, error) {
 	return expand(home, s), nil
 }
 
-// UnknownKey is returned before sending credentials. Changed or revoked
-// keys and strict host policies never produce a confirmable error.
-type UnknownKey struct{ Address, Algorithm, Fingerprint string }
-
-func (e *UnknownKey) Error() string {
-	return fmt.Sprintf("未知 SSH 主机公钥 %s %s，请核对后加入 known_hosts，末跳也可填写主机指纹", e.Algorithm, e.Fingerprint)
-}
-
-func (h hop) verify(home, approved string) (ssh.HostKeyCallback, error) {
-	if h.fingerprint != "" {
-		return func(_ string, _ net.Addr, key ssh.PublicKey) error {
-			if ssh.FingerprintSHA256(key) != h.fingerprint {
-				return errors.New("SSH 主机指纹与指定值不符，已拒绝连接")
-			}
-			return nil
-		}, nil
-	}
-	file, e := h.file(home, h.known)
-	if e != nil {
-		return nil, e
-	}
-	check, err := knownhosts.New(file)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, fmt.Errorf("无法读取 SSH known_hosts: %w", err)
-	}
-	return func(addr string, remote net.Addr, key ssh.PublicKey) error {
-		if check != nil {
-			err := check(addr, remote, key)
-			if err == nil {
-				return nil
-			}
-			var unknown *knownhosts.KeyError
-			if !errors.As(err, &unknown) || len(unknown.Want) > 0 {
-				return errors.New("SSH 主机公钥已更改、被撤销或验证失败，请核对 known_hosts")
-			}
-		}
-		if h.strict {
-			return errors.New("StrictHostKeyChecking 要求预先将 SSH 主机公钥加入 known_hosts")
-		}
-		pin := ssh.FingerprintSHA256(key)
-		if approved != "" {
-			if approved == pin {
-				return nil
-			}
-			return errors.New("SSH 主机公钥与本次连接确认的指纹不符")
-		}
-		return &UnknownKey{addr, key.Type(), pin}
-	}, nil
-}
-
 func (h hop) handshake(ctx context.Context, home string, raw net.Conn, approved string) (*ssh.Client, error) {
-	verify, err := h.verify(home, approved)
+	cfg, err := h.hostKeyConfig(home, approved, raw.RemoteAddr())
 	if err != nil {
 		return nil, err
 	}
-	cfg := &ssh.ClientConfig{User: h.username, HostKeyCallback: verify}
+	var keyErr error
+	for _, method := range h.authOrder {
+		switch method {
+		case "publickey":
+			// Load keys and contact the agent only when this method is tried.
+			cfg.Auth = append(cfg.Auth, ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
+				keys, err := h.signers(ctx, home)
+				keyErr = err
+				return keys, err
+			}))
+		case "password":
+			if h.password != "" {
+				cfg.Auth = append(cfg.Auth, ssh.Password(h.password))
+			}
+		}
+	}
+	sc, channels, requests, err := ssh.NewClientConn(raw, h.address(), cfg)
+	if err != nil {
+		if len(cfg.HostKeyAlgorithms) > 0 && strings.Contains(err.Error(), "no common algorithm for host key") {
+			return nil, errors.New("SSH 服务器未提供与 known_hosts 记录匹配的主机公钥类型，已拒绝连接，请核对服务器配置和主机公钥")
+		}
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			if keyErr != nil {
+				return nil, keyErr
+			}
+			return nil, errors.New("SSH 认证失败，请检查用户名、密码、私钥或 SSH Agent")
+		}
+		return nil, err
+	}
+	return ssh.NewClient(sc, channels, requests), nil
+}
+
+func (h hop) signers(ctx context.Context, home string) ([]ssh.Signer, error) {
 	var signers []ssh.Signer
 	explicit := len(h.identities) > 0
-	// An explicitly configured password alone should not first offer every
-	// key in the user's agent (servers may limit authentication attempts).
-	if !explicit && h.password != "" {
-		h.noAgent = true
-	} else if !explicit {
+	if !explicit {
 		h.identities = []string{"~/.ssh/id_ed25519", "~/.ssh/id_ecdsa", "~/.ssh/id_rsa"}
 	}
 	var keyErr error
@@ -169,9 +193,8 @@ func (h hop) handshake(ctx context.Context, home string, raw net.Conn, approved 
 	}
 	if !h.noAgent && !h.identitiesOnly {
 		if conn, e := dialAgent(ctx); e == nil {
-			defer conn.Close()
-			stop := context.AfterFunc(ctx, func() { conn.Close() })
-			defer stop()
+			// The handshake context is canceled as soon as authentication ends.
+			context.AfterFunc(ctx, func() { conn.Close() })
 			if deadline, ok := ctx.Deadline(); ok {
 				conn.SetDeadline(deadline)
 			}
@@ -180,45 +203,10 @@ func (h hop) handshake(ctx context.Context, home string, raw net.Conn, approved 
 			}
 		}
 	}
-	if len(signers) > 0 {
-		cfg.Auth = append(cfg.Auth, ssh.PublicKeys(signers...))
-	}
-	if h.password != "" {
-		cfg.Auth = append(cfg.Auth, ssh.Password(h.password))
-	}
-	if len(cfg.Auth) == 0 && keyErr != nil {
+	if len(signers) == 0 {
 		return nil, keyErr
 	}
-	sc, channels, requests, err := ssh.NewClientConn(raw, h.address(), cfg)
-	if err != nil {
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			if keyErr != nil {
-				return nil, keyErr
-			}
-			return nil, errors.New("SSH 认证失败，请检查用户名、密码、私钥或 SSH Agent")
-		}
-		return nil, err
-	}
-	return ssh.NewClient(sc, channels, requests), nil
-}
-
-func (c *Client) keepalive() {
-	tick := time.NewTicker(30 * time.Second)
-	defer tick.Stop()
-	for {
-		select {
-		case <-c.done:
-			return
-		case <-tick.C:
-			timer := time.AfterFunc(90*time.Second, func() { c.Close() })
-			_, _, err := c.last.SendRequest("keepalive@openssh.com", true, nil)
-			timer.Stop()
-			if err != nil {
-				c.Close()
-				return
-			}
-		}
-	}
+	return signers, nil
 }
 
 func (c *Client) DialContext(ctx context.Context, network, address string) (net.Conn, error) {

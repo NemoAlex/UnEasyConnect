@@ -12,6 +12,7 @@ import (
 	"os/user"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +20,7 @@ import (
 )
 
 type hop struct {
+	settings
 	host, port, username, password, passphrase, fingerprint string
 	identities                                              []string
 	known                                                   string
@@ -28,9 +30,10 @@ type hop struct {
 func (h hop) address() string { return net.JoinHostPort(h.host, h.port) }
 
 type Plan struct {
-	Trusted map[string]string // Explicitly approved for this connection and its retries.
-	hops    []hop
-	home    string
+	Trusted        map[string]string // Explicitly approved for this connection and its retries.
+	IgnoredOptions []string          // Recognized names only, never include arguments in diagnostics.
+	hops           []hop
+	home           string
 }
 
 func (p Plan) Username() string { return p.hops[len(p.hops)-1].username }
@@ -89,16 +92,22 @@ func resolve(o config.SSHOptions, home, name string) (Plan, error) {
 			return errors.New("SSH ProxyJump 循环或超过 32 层")
 		}
 		seen[alias] = true
-		r := reader{home: home, alias: alias, values: map[string]string{}, active: true}
+		r := reader{home: home, alias: alias, values: map[string]string{}, active: true, settings: defaultSettings()}
 		if s.KnownHostsFile == "" {
 			s.KnownHostsFile = o.KnownHostsFile
 		}
 		if err := r.read(file, optional, 0); err != nil {
 			return err
 		}
+		for _, key := range r.ignored {
+			if !slices.Contains(p.IgnoredOptions, key) {
+				p.IgnoredOptions = append(p.IgnoredOptions, key)
+			}
+		}
 		v := r.values
 		h := hop{
-			host: first(v["hostname"], s.Host), port: first(s.Port, v["port"], "22"),
+			settings: r.settings,
+			host:     first(v["hostname"], s.Host), port: first(s.Port, v["port"], "22"),
 			username: first(s.Username, v["user"], name), password: s.Password,
 			passphrase: s.Passphrase, fingerprint: s.Fingerprint,
 			noAgent: v["identityagent"] == "none", identitiesOnly: v["identitiesonly"] == "yes",
@@ -114,6 +123,9 @@ func resolve(o config.SSHOptions, home, name string) (Plan, error) {
 		h.identities = r.keys
 		if s.IdentityFile != "" {
 			h.identities = []string{s.IdentityFile}
+		}
+		if err := h.configureAuth(v); err != nil {
+			return err
 		}
 		if jump := v["proxyjump"]; follow && jump != "" && !strings.EqualFold(jump, "none") {
 			for i, part := range strings.Split(jump, ",") {
@@ -158,6 +170,8 @@ func parseJump(s string) (config.SSHOptions, error) {
 // Host sections are evaluated per hop in file order. Only IdentityFile
 // accumulates. Unsupported active directives must never silently change a route.
 type reader struct {
+	settings
+	ignored     []string
 	home, alias string
 	values      map[string]string
 	keys        []string
@@ -248,6 +262,16 @@ func (r *reader) directive(key, label, s string, depth int) error {
 		}
 		return nil
 	}
+	if kind := auxiliaryOption(key); kind != "" {
+		if !validAuxiliary(key, fields) {
+			return fmt.Errorf("SSH %s 参数无效", label)
+		}
+		if kind == "debug" && r.values[key] == "" && !strings.EqualFold(fields[0], "no") {
+			r.ignored = append(r.ignored, key)
+		}
+		r.values[key] = fields[0]
+		return nil
+	}
 	if len(fields) != 1 || fields[0] == "" {
 		return unsupported
 	}
@@ -257,7 +281,7 @@ func (r *reader) directive(key, label, s string, depth int) error {
 		r.keys = append(r.keys, value)
 		return nil
 	case "hostname", "user", "port", "proxyjump", "userknownhostsfile":
-	case "identitiesonly", "batchmode":
+	case "identitiesonly", "batchmode", "passwordauthentication", "pubkeyauthentication":
 		value = strings.ToLower(value)
 		if value != "yes" && value != "no" {
 			return unsupported
@@ -272,9 +296,43 @@ func (r *reader) directive(key, label, s string, depth int) error {
 		if value != "yes" && value != "ask" {
 			return unsupported
 		}
-	case "forwardagent", "addkeystoagent", "usekeychain":
+	case "forwardagent", "forwardx11", "tunnel", "permitlocalcommand", "proxyusefdpass",
+		"enablesshkeysign", "hostbasedauthentication", "kbdinteractiveauthentication",
+		"gssapiauthentication", "gssapidelegatecredentials", "updatehostkeys",
+		"clearallforwardings", "exitonforwardfailure", "gatewayports":
 		if !strings.EqualFold(value, "no") {
 			return unsupported
+		}
+	case "sessiontype":
+		if !strings.EqualFold(value, "none") {
+			return unsupported
+		}
+	case "numberofpasswordprompts":
+		// We never prompt for a password. Zero must not silently allow a supplied one.
+		if n, err := strconv.ParseUint(value, 10, 31); err != nil || n == 0 {
+			return unsupported
+		}
+	case "hostkeyalgorithms", "pubkeyacceptedalgorithms":
+		// Already in x/crypto/ssh's host-key and RSA signer lists. Do not
+		// rewrite either list or silently discard any algorithm restrictions.
+		if value != "+ssh-rsa" {
+			return unsupported
+		}
+	case "ignoreunknown":
+		for _, name := range strings.Split(value, ",") {
+			if auxiliaryOption(strings.ToLower(name)) == "" {
+				return unsupported
+			}
+		}
+	case "preferredauthentications":
+		for _, method := range strings.Split(value, ",") {
+			if method != "publickey" && method != "password" {
+				return unsupported
+			}
+		}
+	case "tcpkeepalive", "serveraliveinterval", "serveralivecountmax", "connecttimeout", "connectionattempts":
+		if r.values[key] == "" && !r.setConnectionOption(key, value) {
+			return fmt.Errorf("SSH %s 参数无效", label)
 		}
 	default:
 		return unsupported

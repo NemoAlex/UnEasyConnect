@@ -186,7 +186,9 @@ connection:
 | `connection.ssh.known_hosts_file` | 指定每一跳使用的主机公钥文件，默认 `~/.ssh/known_hosts`。 |
 | `connection.ssh.fingerprint` | 可选的末跳指纹，格式为 `SHA256:…`。指定后末跳仅核对此指纹，跳板仍逐跳核对公钥。 |
 
-首次连接请通过可信渠道核对指纹。交互确认仅对本次连接及自动重连有效，不写入系统文件。无人值守时请提前准备好已知主机文件或指定末跳指纹。已知公钥变更会中止连接。
+首次连接请通过可信渠道核对指纹。交互确认仅对本次连接及自动重连有效，不写入系统文件。无人值守时请提前准备好已知主机文件或指定末跳指纹。
+
+服务器提供多种主机公钥时，内置 SSH 会逐跳根据 `known_hosts` 中对应主机和端口的记录选择公钥类型，再校验公钥。若公钥不匹配或已被撤销，连接会中止。请先通过可信渠道确认管理员是否更换了主机公钥。
 
 **SSH Config 兼容范围**
 
@@ -206,11 +208,27 @@ Host relay
 Host *
     User operator
     IdentityFile ~/.ssh/id_ed25519
+    ServerAliveInterval 30
+    ServerAliveCountMax 3
 ```
 
-上例依次连接 edge、relay 和 office。也可以给 relay 配置 `ProxyJump edge`，再给 office 配置 `ProxyJump relay`。每跳分别读取匹配的 `Host` 段，支持通配符、`Include`、`UserKnownHostsFile` 和 `IdentitiesOnly`。YAML 中的末跳凭据不会发给跳板。跳板请使用各自的私钥或 SSH Agent。未指定私钥时尝试默认的 Ed25519、ECDSA、RSA 私钥和可用的 SSH Agent。
+上例依次连接 edge、relay 和 office。也可以给 relay 配置 `ProxyJump edge`，再给 office 配置 `ProxyJump relay`。每跳分别读取匹配的 `Host` 段，支持通配符、`Include`、`UserKnownHostsFile` 和 `IdentitiesOnly`。将主机专用设置写在 `Host *` 之前。YAML 中的末跳凭据不会发给跳板。跳板请使用各自的私钥或 SSH Agent。
 
-内置客户端只读取用户配置或显式指定的文件。命中 `ProxyCommand`、遇到 `Match` 等不支持的配置时会报告文件、行号和指令，不执行外部命令，不回退直连。旧 YAML 中的 `connection.ssh.executable` 请删除。
+独立隧道和上游代理按相同规则处理 SSH Config。
+
+| 设置 | 内置 SSH 的行为 |
+|---|---|
+| `ServerAliveInterval`、`ServerAliveCountMax` | 每跳独立检测。默认连续 30 秒未收到数据时发起探测，允许等待 3 个无响应周期。间隔设为 `0` 关闭探测。 |
+| `ConnectTimeout`、`ConnectionAttempts` | 每跳的建连超时覆盖握手。建立 TCP 连接或跳板转发通道失败时，默认只尝试 1 次，可设置总尝试次数，每次重试前等待 1 秒。整条链路仍受应用总超时限制。主机验证或认证失败不会触发此重试。 |
+| `TCPKeepAlive` | 控制本机到第一跳的 TCP 保活，可用 `no` 关闭。与 SSH 保活相互独立。 |
+| `PasswordAuthentication`、`PubkeyAuthentication` | 支持 `yes` 和 `no`。禁用公钥认证时也不会尝试 SSH Agent。 |
+| `PreferredAuthentications` | 支持 `password`、`publickey` 及两者用逗号分隔的顺序。只尝试列出且未禁用的方式。未设顺序时，只填密码就用密码，否则先尝试私钥和可用的 SSH Agent。 |
+| `UseKeychain`、`AddKeysToAgent` | 可以保留。内置 SSH 不读写 macOS 钥匙串，也不会向 Agent 添加密钥。加密私钥可填写口令，或使用已加载密钥的 Agent。 |
+| `HostKeyAlgorithms`、`PubkeyAcceptedAlgorithms` | 仅兼容 `+ssh-rsa` 这一追加写法，沿用内置库的算法策略。其他算法列表或限制会报错。 |
+
+终端、会话环境和显示选项（如 `RequestTTY`、`SendEnv`、`SetEnv`、`LogLevel`）不影响 TCP 隧道。内置客户端会跳过连接复用、压缩等辅助设置，并在 DEBUG 日志中记录选项名。可保留 `IgnoreUnknown UseKeychain`。通配或用来跳过其他未知指令的 `IgnoreUnknown` 会报错。
+
+内置客户端只读取用户配置或显式指定的文件。命中 `ProxyCommand`、遇到 `Match` 等不支持的配置时会报告文件、行号和指令，不执行外部命令，不回退直连。建议用 `ProxyJump` 代替 `ProxyCommand`。旧 YAML 中的 `connection.ssh.executable` 请删除。
 
 ### VPN 服务器证书
 

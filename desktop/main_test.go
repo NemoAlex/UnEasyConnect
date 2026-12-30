@@ -197,7 +197,8 @@ func TestTraySettings(t *testing.T) {
 		window.Screenshot("routing-default")
 	}
 	window.Press("连接方式")
-	window.Find("text:秒")
+	window.Find(`text:"秒"`)
+	window.Find("text:留空时使用 15 秒。")
 	if nsgotest.Target() != "" {
 		window.Screenshot("outbound-default")
 	}

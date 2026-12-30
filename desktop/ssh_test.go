@@ -1,12 +1,71 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"testing"
+
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
-	"testing"
 
 	"uneasyconnect/internal/client"
 )
+
+func TestSSHFieldHints(t *testing.T) {
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"独立隧道": `vpn: {protocol: ssh, server: office}
+network: {mode: socks, routes: {mode: manual, include: ['192.0.2.0/24']}}
+`,
+		"上游代理": `vpn: {protocol: easyconnect, server: 'https://vpn.example.com'}
+connection: {transport: ssh, ssh: {host: office, port: "2222", username: deploy}}
+network: {mode: socks}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := []nsgotest.Option{nsgotest.Storage(map[string]string{})}
+	if nsgotest.Target() == "" {
+		opts = append(opts, nsgotest.Environment(core.Environment{OS: core.OSWindows, Idiom: core.IdiomDesktop}))
+	}
+	a := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) }, opts...)
+	w := a.Surface("title:UnEasyConnect")
+	if nsgotest.Target() == "" {
+		w.Resize(940, 550)
+	}
+	for _, name := range []string{"独立隧道", "上游代理"} {
+		w.Press("id:sidebar-panel >> " + name)
+		if name == "上游代理" {
+			w.Press("连接方式")
+		}
+		w.Find("text:必填。填写服务器 IP 或 SSH Config 中的别名。")
+		w.Find("text:SSH Config 的 Port，未设置则用 22")
+		w.Find("text:SSH Config 的 User，未设置则用当前系统用户名")
+		w.Find("text:留空时跳过密码认证")
+		if nsgotest.Target() != "" {
+			w.Screenshot(name + "-SSH")
+		}
+		w.Press("高级设置")
+		for _, hint := range []string{"SSH Config 的 IdentityFile", "id_ed25519、id_ecdsa 和 id_rsa", "留空时不提供口令", "留空时读取 ~/.ssh/config", "UserKnownHostsFile", "未设置则用 ~/.ssh/known_hosts", "留空时按已知主机文件验证"} {
+			w.Find("text:" + hint)
+		}
+		if nsgotest.Target() != "" {
+			w.ScrollIntoView("text:使用 ProxyJump 时")
+			w.Screenshot(name + "-SSH-advanced")
+		}
+		w.Press("高级设置")
+	}
+	w.Press("id:SSH 密码来源")
+	w.Press("环境变量")
+	w.Type("id:来源内容", "DEMO_SSH_PASSWORD")
+	w.Press("应用")
+	w.Find("text:连接时从所选来源读取。")
+	if w.Exists("text:留空时跳过密码认证") {
+		t.Fatal("a configured password source was described as a blank field")
+	}
+}
 
 func TestSSHProtocolDraft(t *testing.T) {
 	var c editorState

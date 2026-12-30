@@ -49,7 +49,7 @@ func (c *controller) sourceButton(cx *core.Scope, label, key string) core.Node {
 	}, tintedIcon(lucide.Ellipsis, 14, colors.Muted))
 }
 
-func (c *controller) sourceField(cx *core.Scope, key, label string, value *string, hint string, secret bool) core.Node {
+func (c *controller) sourceField(cx *core.Scope, key, label string, value *string, hint string, secret bool) ui.FormRow {
 	addon := c.sourceButton(cx, label, key)
 	if s, ok := c.file.Sources[key]; ok {
 		colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
@@ -265,11 +265,11 @@ func (c *editorState) external(keys ...string) bool {
 	return false
 }
 
-func yamlRow(title string) core.Node {
+func yamlRow(title string) ui.FormRow {
 	return ui.FormRow{Title: title, Detail: "由外部来源提供，请在 YAML 中修改"}
 }
 
-func (c *controller) yamlField(cx *core.Scope, key, label string, value *string, hint string) core.Node {
+func (c *controller) yamlField(cx *core.Scope, key, label string, value *string, hint string) ui.FormRow {
 	if c.external(key) {
 		return yamlRow(label)
 	}

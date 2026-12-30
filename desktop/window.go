@@ -339,7 +339,7 @@ func (c *controller) fileField(cx *core.Scope, label, title, defaultDir string, 
 	return ui.FormRow{Title: label, Control: inputControl(cx, in, core.Pt(fieldWidth), disabled, picker)}
 }
 
-func (c *controller) yamlFileField(cx *core.Scope, key, label, title, defaultDir string, value *string, hint string) core.Node {
+func (c *controller) yamlFileField(cx *core.Scope, key, label, title, defaultDir string, value *string, hint string) ui.FormRow {
 	if c.external(key) {
 		return yamlRow(label)
 	}
@@ -410,8 +410,8 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	}
 	if v.Protocol == "ssh" {
 		return []ui.FormSection{
-			{Title: "SSH 服务器", Children: []core.Node{protocol, c.yamlField(cx, "vpn.server", "SSH 主机", &v.Server, "主机名、IP 或 SSH Config 别名")}},
-			{Title: "SSH 认证", Children: c.sshFields(cx, true)},
+			{Title: "SSH 服务器", Children: []core.Node{protocol, c.sshHost(cx)}},
+			{Title: "SSH 认证", Children: c.sshFields(cx)},
 			{Title: "连接策略", Children: []core.Node{c.reconnectRow(cx)}},
 		}
 	}
