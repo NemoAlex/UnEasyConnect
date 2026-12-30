@@ -9,8 +9,7 @@ const state = {
   protocol: "EasyConnect",
   login: "账号密码",
   domain: "自动获取",
-  reconnect: "开启",
-  verify: "开启",
+  category: "",
 };
 let step = 0;
 
@@ -24,11 +23,21 @@ function examples(rows) {
   return `<dl>${rows.map(([name, value]) => `<div><dt>${name}</dt><dd>${value}</dd></div>`).join("")}</dl>`;
 }
 
-const loginMethods = {
-  EasyConnect: ["账号密码", "客户端证书"],
-  aTrust: ["账号密码", "手机号短信", "证书", "扫码", "CAS", "OAuth2", "HTTPS OAuth2", "钉钉", "浙政钉", "企业微信", "飞书", "一键登录", "浏览器交接"],
-  "天融信 TopSAP": ["账号密码", "短信登录", "文件证书", "证书加密码", "手机 TopSAP 扫码", "企业微信", "钉钉", "浏览器单点登录"],
-  "SSH 隧道": ["账号密码", "私钥"],
+const loginGroups = {
+  EasyConnect: { "": ["账号密码", "客户端证书"] },
+  aTrust: {
+    常规: ["账号密码", "手机号短信", "证书", "扫码"],
+    浏览器登录: ["CAS", "OAuth2", "HTTPS OAuth2"],
+    第三方登录: ["钉钉", "浙政钉", "企业微信", "飞书"],
+    官方客户端: ["一键登录", "浏览器交接"],
+  },
+  "天融信 TopSAP": {
+    账号: ["账号密码", "短信登录"],
+    证书: ["文件证书", "证书加密码"],
+    扫码: ["手机 TopSAP", "企业微信", "钉钉"],
+    浏览器: ["单点登录"],
+  },
+  "SSH 隧道": { "": ["账号密码", "私钥", "SSH Agent"] },
 };
 
 function isSSH() {
@@ -104,36 +113,42 @@ function outboundSettings() {
 }
 
 function gatewaySettings() {
+  const groups = loginGroups[state.protocol];
+  const controls = choices("VPN 协议", "protocol", Object.keys(loginGroups)) +
+    (state.category ? choices("登录类别", "category", Object.keys(groups)) : "") +
+    choices("登录方式", "login", groups[state.category]);
   if (isSSH()) {
-    return choices("VPN 协议", "protocol", Object.keys(loginMethods)) +
-      choices("登录方式示例", "login", loginMethods[state.protocol]) +
-      choices("断线自动重连", "reconnect", ["开启", "关闭"]) +
-      examples([["SSH 主机", "office"], ["SSH 端口", "22"], ["SSH 用户名", "deploy"],
-        state.login === "私钥" ? ["SSH 私钥文件", "~/.ssh/id_ed25519"] : ["SSH 密码", "••••••••"]]);
+    const fields = [["SSH 主机", "office"], ["SSH 端口", "22"], ["SSH 用户名", "deploy"]];
+    if (state.login === "账号密码") fields.push(["SSH 密码", "••••••••"]);
+    if (state.login === "私钥") fields.push(["SSH 私钥文件", "~/.ssh/id_ed25519"]);
+    return controls + (state.login === "SSH Agent" ? "<p>使用本机 SSH Agent 中已加载的密钥登录。</p>" : "") + examples(fields);
   }
-  const atrust = state.protocol === "aTrust";
-  const password = state.login === "账号密码";
-  const handoff = ["一键登录", "浏览器交接"].includes(state.login);
+
+  const handoff = state.category === "官方客户端";
   const fields = [["VPN 服务器地址", "https://vpn.example.com"]];
-  if (password) fields.push(["用户名", "demo"], ["密码", "••••••••"], ["TOTP 密钥", "Base32 或 otpauth://totp/ 链接"]);
-  if (state.login === "手机号短信") fields.push(["手机号", "138****5678"]);
-  if (state.login === "短信登录") fields.push(["用户名或手机号", "demo"]);
-  if (state.login.includes("证书") || (password && state.protocol !== "天融信 TopSAP")) {
-    fields.push(["客户端证书", "client.pem"], ["证书私钥", "client.key"]);
+  let hint = "";
+  if (state.login === "账号密码") {
+    fields.push(["用户名", "demo"], ["密码", "••••••••"], ["TOTP 动态口令", "可选"]);
+  } else if (state.login === "手机号短信") {
+    fields.push(["手机号", "138****5678"]);
+  } else if (state.login === "短信登录") {
+    fields.push(["用户名或手机号", "demo"]);
+  } else if (state.login.includes("证书")) {
+    fields.push(["客户端证书", "client.pem"]);
+    if (state.login === "证书加密码") fields.push(["用户名", "可选"], ["密码", "••••••••"]);
+  } else if (handoff) {
+    hint = "通过本机官方客户端交接同一 VPN 服务器的登录状态。";
+  } else if (state.category.startsWith("浏览器")) {
+    hint = "连接时在浏览器中完成认证。";
+  } else {
+    hint = "连接时使用" + (state.login === "扫码" ? "手机" : state.login) + "扫码并确认登录。";
   }
-  if (state.login === "证书加密码") fields.push(["密码", "••••••••"]);
-  if (state.protocol !== "EasyConnect") fields.push(["设备 ID", "留空自动生成并复用"]);
-  if (state.verify === "开启") fields.push(["CA 证书路径", "ca.pem"]);
-  return (
-    choices("VPN 协议", "protocol", Object.keys(loginMethods)) +
-    choices("登录方式", "login", loginMethods[state.protocol]) +
-    (atrust && !handoff ? choices("认证域示例", "domain", ["自动获取", "员工", "访客"]) : "") +
-    (password ? choices("断线自动重连", "reconnect", ["开启", "关闭"]) : "") +
-    (password ? choices("TLS 证书验证（YAML）", "verify", ["开启", "关闭"]) : "") +
-    (!password && state.login !== "手机号短信" ? "<p>此登录方式为实验性功能，可用性取决于 VPN 服务器配置。" +
-      (handoff ? "需先在本机官方客户端登录同一 VPN 服务器。" : "") + "</p>" : "") +
-    examples(fields)
-  );
+  if (state.login !== "账号密码" && state.login !== "手机号短信") {
+    hint += "此登录方式为实验性功能，需 VPN 服务器支持。";
+  }
+  return controls +
+    (state.protocol === "aTrust" && !handoff ? choices("认证域示例", "domain", ["自动获取", "员工", "访客"]) : "") +
+    (hint ? "<p>" + hint + "</p>" : "") + examples(fields);
 }
 
 function showStep() {
@@ -152,16 +167,20 @@ flow.addEventListener("click", (event) => {
   if (!button) return;
   const key = button.dataset.key;
   if (key) {
+    if (state[key] === button.textContent) return;
     state[key] = button.textContent;
     if (key === "protocol") {
-      state.login = "账号密码";
+      state.category = Object.keys(loginGroups[state.protocol])[0];
+      state.domain = "自动获取";
       if (isSSH()) {
         state.route = "自定义";
         state.outbound = "直连";
       }
     }
-    if (key === "protocol" || key === "login") {
-      state.verify = "开启";
+    if (key === "protocol" || key === "category") {
+      state.login = loginGroups[state.protocol][state.category][0];
+    }
+    if (key === "protocol" || key === "category" || key === "login") {
       state.domain = "自动获取";
       if (!accessModes().includes(state.local)) state.local = "SOCKS5独立端口";
     }
