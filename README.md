@@ -4,7 +4,7 @@ UnEasyConnect 支持 EasyConnect、aTrust、天融信 TopSAP 和 SSH 隧道，�
 
 桌面版和命令行版均支持同时连接多个 VPN。系统TUN 需要管理员权限，本地 SOCKS5 无需提权。
 
-[下载与使用说明](https://nemoalex.github.io/UnEasyConnect/) · [配置参考](CONFIGURATION.md) · [贡献指南](CONTRIBUTING.md) · [<img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" align="absmiddle" alt="加入 UnEasyConnect Discord 服务器">](https://discord.gg/bsmKzbW8V5)
+[下载与使用说明](https://nemoalex.github.io/UnEasyConnect/) · [配置参考](CONFIGURATION.md) · [隐私说明](PRIVACY.md) · [贡献指南](CONTRIBUTING.md) · [<img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&amp;logoColor=white" align="absmiddle" alt="加入 UnEasyConnect Discord 服务器">](https://discord.gg/bsmKzbW8V5)
 
 ## 桌面版
 
