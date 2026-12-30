@@ -95,6 +95,7 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 	w := app.Surface("title:UnEasyConnect")
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "demo")
+	w.Press("SOCKS5独立端口") // Keep the simulated login independent of system TUN authorization.
 	w.Press("确定")
 	w.Type("id:VPN 服务器地址", gateway.URL)
 	w.Press("高级设置")

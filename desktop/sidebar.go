@@ -417,7 +417,7 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 			name = c.name(path) + " 副本"
 		}
 		warning := core.NewSignal(cx, "")
-		protocol, mode := core.NewSignal(cx, "easyconnect"), core.NewSignal(cx, "socks")
+		protocol, mode := core.NewSignal(cx, "easyconnect"), core.NewSignal(cx, "tun")
 		submit := func() {
 			name = strings.TrimSpace(name)
 			except := ""

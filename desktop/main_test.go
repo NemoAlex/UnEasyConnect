@@ -68,6 +68,9 @@ func TestTraySettings(t *testing.T) {
 	if err != nil || saved.VPN.Username != "demo" || saved.VPN.Password != "example" {
 		t.Fatal("saved profile did not round-trip", err)
 	}
+	if saved.Network.Mode != "tun" || saved.Network.SocksListen != "" {
+		t.Fatalf("new profile mode = %q, socks_listen = %q, want tun without a SOCKS listener", saved.Network.Mode, saved.Network.SocksListen)
+	}
 	if nsgotest.Target() != "" {
 		window.Screenshot("gateway")
 	}
@@ -154,7 +157,7 @@ func TestTraySettings(t *testing.T) {
 	stepWidths := func() [4]core.Points {
 		return [4]core.Points{
 			window.Find("本机接入").Bounds().Size.Width,
-			window.Find("域名解析").Bounds().Size.Width,
+			window.Find("分流规则").Bounds().Size.Width,
 			window.Find("连接方式").Bounds().Size.Width,
 			window.Find("VPN 服务器").Bounds().Size.Width,
 		}
@@ -182,12 +185,13 @@ func TestTraySettings(t *testing.T) {
 	window.Type("id:用户名", "demo")
 	window.Type("id:密码", "example")
 	window.Press("本机接入")
-	window.Find("text:本地监听地址")
+	window.Find("text:连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。")
 	if nsgotest.Target() != "" {
 		window.Screenshot("access-default")
 	}
+	window.Press("SOCKS5独立端口")
+	window.Find("text:本地监听地址")
 	window.Press("系统TUN")
-	window.Find("text:连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。")
 	window.Press("分流规则")
 	window.Find("text:路由模式")
 	window.Press("自定义")
