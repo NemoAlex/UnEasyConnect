@@ -132,7 +132,7 @@ func (h *helper) open(ip netip.Addr, tunnel systemtun.PacketTunnel, p systemtun.
 	if err != nil {
 		ctrl.Close()
 		data.Close()
-		return nil, fmt.Errorf("创建系统 TUN 失败：%w", err)
+		return nil, fmt.Errorf("创建系统TUN 失败：%w", err)
 	}
 	link := &remoteLink{name: reply.Name, ctrl: ctrl, packets: &packets{Conn: data}, tunnel: tunnel, failures: make(chan error, 2)}
 	link.wg.Add(2)

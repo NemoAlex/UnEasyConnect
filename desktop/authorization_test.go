@@ -31,7 +31,7 @@ func TestCancelTUNAuthorization(t *testing.T) {
 		c.connect(path)
 	}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 	app.WaitUntil(time.Second, func() bool { return !c.active() })
-	if c.openWindows != 1 || !strings.Contains(c.history[path], "已取消系统 TUN 授权") || !strings.Contains(c.history[path], "连接结束 · 已取消连接") {
+	if c.openWindows != 1 || !strings.Contains(c.history[path], "已取消系统TUN 授权") || !strings.Contains(c.history[path], "连接结束 · 已取消连接") {
 		t.Fatalf("unexpected cancellation: %d windows, %s", c.openWindows, c.history[path])
 	}
 }

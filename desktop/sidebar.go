@@ -463,7 +463,8 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
 				core.Dynamic(func(*core.Scope) core.Node {
 					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(config.SupportsUnified(protocol.Get(), ""))...)
-				})))
+				}),
+				core.Dynamic(func(*core.Scope) core.Node { return accessModeHint(mode.Get()) })))
 		}
 		panel.Children = append(panel.Children, dialogWarning(cx, warning))
 		panel.Footer = []core.Node{cancel, button("确定", true, nil, submit)}

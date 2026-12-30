@@ -24,12 +24,12 @@ func (c *controller) probeGateway() {
 		return
 	}
 	var w *core.Window
-	w = c.openWindow(desktop.WindowOptions{Title: "网关检测 · " + c.name(path), Width: 620, Height: 430, Constraints: desktop.WindowConstraints{MinWidth: 400, MinHeight: 280}}, func(cx *core.Scope) core.Node {
+	w = c.openWindow(desktop.WindowOptions{Title: "VPN 服务器检测 · " + c.name(path), Width: 620, Height: 430, Constraints: desktop.WindowConstraints{MinWidth: 400, MinHeight: 280}}, func(cx *core.Scope) core.Node {
 		ctx, cancel := context.WithCancel(cx.Context())
 		cx.Cleanup(cancel)
 		closeWindow := func() { w.Close() }
 		cx.OnKeyWith("escape", core.KeyOptions{When: core.KeyAlways}, closeWindow)
-		const loading = "正在读取网关登录信息…"
+		const loading = "正在读取 VPN 服务器登录信息…"
 		result := core.NewSignal(cx, loading)
 		pending := core.NewSignal[*client.ProbeCertificateError](cx, nil)
 		run := func(probe func(context.Context) (string, error)) {
@@ -37,10 +37,10 @@ func (c *controller) probeGateway() {
 				summary, err := probe(c.reportContext(ctx, path))
 				var cert *client.ProbeCertificateError
 				if errors.As(err, &cert) && externalPin {
-					summary = cert.Entry.Message + "\n\n网关证书指纹由外部来源提供，请核对指纹并更新对应来源。"
+					summary = cert.Entry.Message + "\n\nVPN 服务器证书指纹由外部来源提供，请核对指纹并更新对应来源。"
 					cert = nil
 				} else if cert != nil {
-					summary = "配置网关  " + cert.Server + "\n\n" + cert.Entry.Message + "\n\n请先通过可信渠道核对指纹。确认后立即重试，点击「保存配置」才会写入文件。"
+					summary = "VPN 服务器  " + cert.Server + "\n\n" + cert.Entry.Message + "\n\n请先通过可信渠道核对指纹。确认后立即重试，点击「保存配置」才会写入文件。"
 				} else if err != nil {
 					summary = "检测失败\n" + primaryError(err)
 				}
@@ -59,7 +59,7 @@ func (c *controller) probeGateway() {
 			}
 			pending.Set(nil)
 			if c.path != path || c.editorRevision != revision || c.locked() {
-				result.Set("配置已更改或正在连接，请重新检测网关。")
+				result.Set("配置已更改或正在连接，请重新检测 VPN 服务器。")
 				return
 			}
 			c.file.Connection.TLS.Fingerprint = cert.Fingerprint
@@ -85,13 +85,13 @@ func (c *controller) probeGateway() {
 					}
 					return box("flex-row items-center gap-2",
 						tintedIcon(lucide.ShieldCheck, 20, colors.Accent),
-						text("请核对网关证书指纹", "text-lg font-semibold"))
+						text("请核对 VPN 服务器证书指纹", "text-lg font-semibold"))
 				}
 				var lead core.Node = tintedIcon(lucide.Activity, 19, colors.Accent)
 				if result.Get() == loading {
 					lead = ui.Spinner{Size: 17, LineWidth: 2, Tint: colors.Accent}
 				}
-				return box("flex-row items-center gap-2", lead, text("网关检测", "text-lg font-semibold"))
+				return box("flex-row items-center gap-2", lead, text("VPN 服务器检测", "text-lg font-semibold"))
 			}),
 			core.View{
 				Style: core.Style{

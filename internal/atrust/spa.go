@@ -28,7 +28,7 @@ func (c *Client) EnableSPAWithStore(address, code, cached string, save func(stri
 		return errors.New("请断开连接后再修改 SPA 安全码")
 	}
 	if !strings.EqualFold(address, net.JoinHostPort(c.host, strconv.Itoa(c.port))) {
-		return errors.New("SPA 接入地址与当前网关不一致")
+		return errors.New("SPA 接入地址与当前 VPN 服务器不一致")
 	}
 	dialer, err := atrustspa.New(address, code, c.device, c.d.Dialer.DialContext)
 	if err != nil {
@@ -95,7 +95,7 @@ func (d *transport) dialSPAGateway(ctx context.Context, network string, targets 
 			return conn, nil
 		}
 	}
-	return nil, errors.New("SPA 网关没有可用的 IP 地址")
+	return nil, errors.New("SPA VPN 服务器没有可用的 IP 地址")
 }
 
 func (d *transport) verifiedGateway() bool {
@@ -128,7 +128,7 @@ func (d *transport) ConfigureSPANodes(groups map[string]ref.NodeGroup) error {
 	for _, group := range groups {
 		for _, address := range slices.Concat(group.WAN, group.LAN) {
 			if !verified && !strings.EqualFold(address, d.spaGateway) {
-				return errors.New("多节点 SPA 需要验证网关证书，请启用证书验证或配置网关指纹")
+				return errors.New("多节点 SPA 需要验证 VPN 服务器证书，请启用证书验证或配置 VPN 服务器指纹")
 			}
 			if !validSPAEndpoint(address, d.validSPAIP) {
 				return errors.New("SPA 隧道节点地址无效")

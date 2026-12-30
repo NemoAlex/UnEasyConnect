@@ -297,7 +297,7 @@ network: {mode: tun}
 	w.Press("高级设置")
 	w.Press("证书")
 	w.Find("text:客户端证书")
-	if w.Enabled("id:忽略网关证书错误") || w.Exists("id:密码") {
+	if w.Enabled("id:忽略 VPN 服务器证书错误") || w.Exists("id:密码") {
 		t.Fatal("insecure certificate login")
 	}
 	w.Press("证书加密码")

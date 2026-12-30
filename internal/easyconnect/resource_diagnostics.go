@@ -31,20 +31,20 @@ func countResources(records []policyRecord) resourceCounts {
 func (n resourceCounts) summary() string {
 	switch {
 	case n.web+n.tcp+n.l3+n.other == 0:
-		return "网关未下发资源"
+		return "VPN 服务器未下发资源"
 	case n.tcp+n.l3+n.other == 0:
-		return "网关仅下发了 WebVPN 资源"
+		return "VPN 服务器仅下发了 WebVPN 资源"
 	case n.web+n.l3+n.other == 0:
-		return "网关仅下发了 TCP 应用资源"
+		return "VPN 服务器仅下发了 TCP 应用资源"
 	case n.web+n.tcp+n.other == 0:
-		return "网关仅下发了 L3 资源"
+		return "VPN 服务器仅下发了 L3 资源"
 	}
-	return fmt.Sprintf("网关下发了 WebVPN %d 项、TCP %d 项、L3 %d 项、其他 %d 项", n.web, n.tcp, n.l3, n.other)
+	return fmt.Sprintf("VPN 服务器下发了 WebVPN %d 项、TCP %d 项、L3 %d 项、其他 %d 项", n.web, n.tcp, n.l3, n.other)
 }
 
 func (n resourceCounts) allocationError(err error) error {
 	if n.tcp > 0 && n.l3 == 0 {
-		return fmt.Errorf("%s，TCP 应用需要网关允许分配 L3 地址。当前不支持独立 TCP 通道。地址分配失败（%w）", n.summary(), err)
+		return fmt.Errorf("%s，TCP 应用需要 VPN 服务器允许分配 L3 地址。当前不支持独立 TCP 通道。地址分配失败（%w）", n.summary(), err)
 	}
 	return fmt.Errorf("%s，L3 地址分配失败（%w）", n.summary(), err)
 }
@@ -69,9 +69,9 @@ func tunnelPolicy(ctx context.Context, data []byte) (*ResourcePolicy, error) {
 		case n.other > 0:
 			return nil, fmt.Errorf("%s，当前没有支持的隧道资源类型", n.summary())
 		case n.web > 0:
-			return nil, errors.New("网关仅下发了 WebVPN 资源，当前客户端不支持 WebVPN 门户，请使用网关网页或官方客户端")
+			return nil, errors.New("VPN 服务器仅下发了 WebVPN 资源，当前客户端不支持 WebVPN 门户，请使用 VPN 服务器网页或官方客户端")
 		default:
-			return nil, errors.New("网关未下发可用资源，请联系管理员确认账号授权")
+			return nil, errors.New("VPN 服务器未下发可用资源，请联系管理员确认账号授权")
 		}
 	}
 	p.counts = n

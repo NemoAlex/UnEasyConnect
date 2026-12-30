@@ -81,16 +81,16 @@ func timeoutSeconds(raw string) string {
 
 func (c *controller) outbound(cx *core.Scope) ui.FormSection {
 	p := &c.proxy
-	form := ui.FormSection{Title: "出站通道"}
+	form := ui.FormSection{Title: "如何连接 VPN 服务器"}
 	if c.external("connection.transport", "connection.use_proxy") {
-		form.Children = append(form.Children, yamlRow("出站方式"))
+		form.Children = append(form.Children, yamlRow("连接方式"))
 	} else if c.external("connection.proxy_url") {
 		form.Children = append(form.Children, yamlRow("SOCKS5 代理地址"))
 	} else {
 		if c.external("connection.ssh") {
-			form.Children = append(form.Children, ui.FormRow{Title: "出站方式", Detail: "SSH 隧道使用外部来源，请在 YAML 中切换"})
+			form.Children = append(form.Children, ui.FormRow{Title: "连接方式", Detail: "SSH 隧道使用外部来源，请在 YAML 中切换"})
 		} else {
-			form.Children = append(form.Children, c.choices("出站方式", &p.mode, "direct", "直连", "socks5", "SOCKS5 代理", "ssh", "SSH 隧道"))
+			form.Children = append(form.Children, c.choices("连接方式", &p.mode, "direct", "直连", "socks5", "SOCKS5 代理", "ssh", "SSH 隧道"))
 		}
 		if p.mode == "ssh" {
 			s := &c.file.Connection.SSH

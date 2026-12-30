@@ -11,7 +11,7 @@ import (
 type TunnelError struct{ Code int }
 
 func (e *TunnelError) Error() string {
-	return fmt.Sprintf("TopSAP 网关拒绝建立数据隧道（错误码 %d）", e.Code)
+	return fmt.Sprintf("TopSAP VPN 服务器拒绝建立数据隧道（错误码 %d）", e.Code)
 }
 
 // validateTunnelLoginAck follows ProcessReceivedDataFromServer/IsLoginAck.

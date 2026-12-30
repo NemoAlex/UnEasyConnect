@@ -51,7 +51,7 @@ func TestConnectedResourceInfo(t *testing.T) {
 	}
 	main.Press("显示更多")
 	win := app.Surface("title:资源信息 · 总部办公")
-	if win.Exists("text:仅显示网关下发的资源信息") {
+	if win.Exists("text:仅显示 VPN 服务器下发的资源信息") {
 		t.Fatal("unexpected resource panel explanation")
 	}
 	win.Find(`text:"办公系统 1"`)
@@ -143,7 +143,7 @@ func TestResourcePanelBelowTelemetry(t *testing.T) {
 	w.Press("显示更多")
 	app.Surface("title:资源信息 · 远程接入").Find("id:搜索资源")
 	c.manager.OnResources(path, []resourceinfo.Entry{})
-	w.WaitFor("text:网关未下发可显示的资源", time.Second)
+	w.WaitFor("text:VPN 服务器未下发可显示的资源", time.Second)
 	w.Press("断开连接")
 	w.WaitForGone("text:资源信息", time.Second)
 	app.Post(func() { delete(c.sessions, path); c.updateStatus() })

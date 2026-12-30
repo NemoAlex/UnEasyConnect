@@ -801,7 +801,7 @@ func parsePortalStep(redirectLocation, baseHost string, scan bool) (authStep, er
 		redirectURL.Scheme, redirectURL.Host = "https", baseHost
 	}
 	if !sameGateway(redirectURL, baseHost) || !middle && redirectURL.EscapedPath() != "/portal/shortcut.html" {
-		return authStep{}, fmt.Errorf("aTrust 登录跳转地址与网关不匹配")
+		return authStep{}, fmt.Errorf("aTrust 登录跳转地址与 VPN 服务器不匹配")
 	}
 	queries, err := url.ParseQuery(redirectURL.RawQuery)
 	if err != nil || len(queries["data"]) > 1 || !middle && !queries.Has("data") {

@@ -26,7 +26,7 @@ type editorState struct {
 
 func newEditorState(app *core.Scope) editorState {
 	return editorState{
-		tab: core.NewSignal(app, "VPN 网关"), draftSummary: core.NewSignal(app, profileSummary{}),
+		tab: core.NewSignal(app, "VPN 服务器"), draftSummary: core.NewSignal(app, profileSummary{}),
 		advanced: core.NewSignal(app, false), sshAdvanced: core.NewSignal(app, false), pinChanged: core.NewSignal(app, 0),
 	}
 }

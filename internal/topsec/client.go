@@ -72,7 +72,7 @@ func NewWithMethod(o protocol.Options, method string) (*Client, error) {
 	case "", "sms", "qrcode", "oauth2":
 	case "cert", "twofactor", "qywechat", "dingtalk":
 		if o.Insecure {
-			return nil, errors.New("TopSAP 证书和第三方扫码登录需要开启网关证书验证")
+			return nil, errors.New("TopSAP 证书和第三方扫码登录需要开启 VPN 服务器证书验证")
 		}
 	default:
 		return nil, errors.New("TopSAP 登录方式无效")

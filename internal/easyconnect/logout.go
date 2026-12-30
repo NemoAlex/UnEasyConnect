@@ -20,7 +20,7 @@ func (c *Client) Logout(parent context.Context) error {
 	defer cancel()
 	reply, err := c.request(ctx, http.MethodPost, "/por/logout.csp", nil)
 	if err == nil && reply["ErrorCode"] != "1" {
-		err = errors.New("EasyConnect 网关未确认注销")
+		err = errors.New("EasyConnect VPN 服务器未确认注销")
 	}
 	diag.Printf(ctx, "easyconnect.logout result=%s", diag.Result(err))
 	return err

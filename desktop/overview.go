@@ -358,7 +358,7 @@ type profileSummary struct {
 }
 
 func modeName(mode string) string {
-	return map[string]string{"socks": "独立 SOCKS5", "unified_socks": "统一 SOCKS5", "tun": "TUN", "web": "网页应用"}[mode]
+	return map[string]string{"tun": "系统TUN", "unified_socks": "SOCKS5共享端口", "socks": "SOCKS5独立端口", "web": "网页应用"}[mode]
 }
 
 func summarizeProfile(f client.ProfileFile) profileSummary {
@@ -386,11 +386,11 @@ func (p profileSummary) label(s *connection) string {
 		if s.mode != "" {
 			p.mode = modeName(s.mode)
 		} else if s.listen != "" {
-			if p.mode != "统一 SOCKS5" {
-				p.mode = "独立 SOCKS5"
+			if p.mode != modeName("unified_socks") {
+				p.mode = modeName("socks")
 			}
 		} else if s.tunnel.IP.IsValid() {
-			p.mode = "TUN"
+			p.mode = modeName("tun")
 		}
 	}
 	if p.protocol == "" || p.mode == "" {
@@ -407,7 +407,7 @@ func (p profileSummary) listLabel(s *connection) string {
 			return socksLabel(p.label(s), s.listen)
 		case s.tunnel.Interface != "" || s.tunnel.IP.IsValid():
 			// A closing tunnel can outlive a change to the saved SOCKS5 profile.
-			p.mode = "TUN"
+			p.mode = modeName("tun")
 			label := p.label(s)
 			if connected && s.tunnel.Interface != "" {
 				return label + " · " + s.tunnel.Interface

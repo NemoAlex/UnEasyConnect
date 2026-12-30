@@ -201,7 +201,7 @@ func tcpRouting(c vpnClient, t *protocol.Tunnel, n unifiedNetwork, r unifiedRule
 		match = t.Policy.TCPMatcher()
 		scope = match
 	} else if tunMatch == nil {
-		return unifiedDialer{}, nil, nil, errors.New("统一入口缺少网关授权策略")
+		return unifiedDialer{}, nil, nil, errors.New("SOCKS5共享端口缺少 VPN 服务器授权策略")
 	}
 	if tunMatch != nil {
 		hasPolicy := t.Policy != nil

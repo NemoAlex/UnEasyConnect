@@ -42,7 +42,7 @@ func (s *Session) CheckSPAAccess(parent context.Context) error {
 			if parent.Err() != nil {
 				return parent.Err()
 			}
-			return fmt.Errorf("SPA 接入检测超时，请检查网关、网络和安全码: %w", ctx.Err())
+			return fmt.Errorf("SPA 接入检测超时，请检查 VPN 服务器、网络和安全码: %w", ctx.Err())
 		case r := <-results:
 			err := r.err
 			if err == nil {
@@ -56,7 +56,7 @@ func (s *Session) CheckSPAAccess(parent context.Context) error {
 			failure = err
 		}
 	}
-	return fmt.Errorf("SPA 接入检测失败，请检查网关、网络和安全码: %w", failure)
+	return fmt.Errorf("SPA 接入检测失败，请检查 VPN 服务器、网络和安全码: %w", failure)
 }
 
 // A reachable HTTPS server can still be the wrong product. Check the same
@@ -67,7 +67,7 @@ func checkSPAManifest(body []byte) error {
 		Data struct{ Server string }
 	}
 	if json.Unmarshal(body, &m) != nil || m.Code == nil || *m.Code != 0 || !strings.Contains(m.Data.Server, "aTrust") {
-		return errors.New("SPA 接入检测未识别到 aTrust 网关，请核对网关地址")
+		return errors.New("SPA 接入检测未识别到 aTrust VPN 服务器，请核对 VPN 服务器地址")
 	}
 	return nil
 }

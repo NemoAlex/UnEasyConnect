@@ -14,7 +14,7 @@ func TestConnectedCatalogExclusions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.entries) != 2 || p.entries[0].Reason != "" || p.entries[1].Reason != "网关策略已排除" {
+	if len(p.entries) != 2 || p.entries[0].Reason != "" || p.entries[1].Reason != "VPN 服务器策略已排除" {
 		t.Fatal("missing resource status")
 	}
 	if p.entries[1].BrowserURL != "" || p.AllowsTCPResource("192.0.2.3", 443) {

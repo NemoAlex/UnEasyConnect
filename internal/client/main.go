@@ -35,17 +35,17 @@ func Run(ctx context.Context, args []string, out io.Writer) (result error) {
 	}
 	var search string
 	if diagnostic == "resources" {
-		f.StringVar(&search, "search", "", "filter gateway resources by keyword")
+		f.StringVar(&search, "search", "", "filter VPN server resources by keyword")
 	}
 	var summary bool
 	if diagnostic == "probe" {
-		f.BoolVar(&summary, "summary", false, "show a readable gateway compatibility summary")
+		f.BoolVar(&summary, "summary", false, "show a readable VPN server compatibility summary")
 	}
 	var checkURL string
 	var checkInsecure bool
 	if diagnostic == "check" {
 		f.StringVar(&checkURL, "url", "", "required HTTP(S) target")
-		f.BoolVar(&checkInsecure, "insecure", false, "skip target certificate verification (gateway uses configuration)")
+		f.BoolVar(&checkInsecure, "insecure", false, "skip target certificate verification (VPN server uses configuration)")
 	}
 
 	captchaMode := f.String("captcha", "web", "CLI captcha mode: web or terminal")

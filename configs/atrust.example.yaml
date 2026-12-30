@@ -1,6 +1,6 @@
 vpn:
   protocol: atrust
-  server: "https://vpn.example.com:443"  # HTTPS 网关地址
+  server: "https://vpn.example.com:443"  # VPN 服务器地址（HTTPS）
   username: ""  # sms 填带引号的手机号，如 "13812345678" 或 "852-12345678"，浏览器登录留空
   password: ""  # 仅 password 登录填写
   totp_secret: ""  # 可选，Base32 密钥或 otpauth://totp/ 链接
@@ -8,7 +8,7 @@ vpn:
     login_method: password  # password、sms、qrcode、cert 等，完整列表见 CONFIGURATION.md
     captcha_type: auto  # auto 按图片比例预选，text 优先输入字符，click 优先点选
     # client_certificate: {cert: "/path/to/client.pem", key: "/path/to/client.key"}
-    # 仅在网关要求 SPA 时取消下面两行注释。多节点接入请开启证书验证。
+    # 仅在 VPN 服务器要求 SPA 时取消下面两行注释。多节点接入请开启证书验证。
     # spa_enabled: true
     # spa_code: ""  # 可预填，留空时弹窗或在终端输入
     auth_domain: ""  # 留空自动获取，多域时选择并在登录成功后记住。清空可重新选择
@@ -20,15 +20,15 @@ connection:  # 可选
   # 使用系统 OpenSSH 时取消下两行注释，保持 use_proxy 为 false、proxy_url 为空
   # transport: ssh
   # ssh: {host: vpn-exit}  # 本机 SSH Config 别名
-  use_proxy: false  # 可选，默认 false；是否通过 SOCKS5 连接网关
+  use_proxy: false  # 可选，默认 false；是否通过 SOCKS5 连接 VPN 服务器
   proxy_url: ""  # use_proxy 为 true 时填写，否则留空或省略。例：socks5h://127.0.0.1:1080
   tls:  # 可选
     verify: true  # 可选，默认 true
-    fingerprint: ""  # 可选，网关证书 SHA-256，多个用英文逗号分隔。填写后仅验证指纹
+    fingerprint: ""  # 可选，VPN 服务器证书 SHA-256，多个用英文逗号分隔。填写后仅验证指纹
     ca: ""  # 可选，私有 CA PEM 路径
 
 network:
-  mode: tun  # tun / socks / unified_socks
+  mode: tun  # tun / unified_socks / socks
   # hosts: {"app.internal.example": "10.20.0.8"}  # 可选；TUN / SOCKS / debug check；手工映射优先
   # socks_listen: "127.0.0.1:1081"  # socks 模式填写
 

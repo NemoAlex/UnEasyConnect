@@ -39,7 +39,7 @@ func (c *controller) resourcePanel(cx *core.Scope, path string, s *connection) c
 			n := min(len(entries), 2*columns)
 			header := sectionHeading(cx, lucide.LayoutGrid(), "资源信息", len(entries))
 			if n == 0 {
-				return box("gap-1", header, text("网关未下发可显示的资源", "text-xs text-text-muted"))
+				return box("gap-1", header, text("VPN 服务器未下发可显示的资源", "text-xs text-text-muted"))
 			}
 			header.Children = append(header.Children, sectionAction(cx, "显示更多", lucide.AppWindow, func() {
 				c.showResourceInfo(cx.CurrentWindow(), path, s)
@@ -199,7 +199,7 @@ func resourceInfoView(cx *core.Scope, entries []resourceinfo.Entry) core.Node {
 			if len(items) == 0 {
 				msg := "没有匹配的资源"
 				if len(entries) == 0 {
-					msg = "网关未下发可显示的资源"
+					msg = "VPN 服务器未下发可显示的资源"
 				}
 				return box("flex-1 items-center justify-center gap-2",
 					tintedIcon(lucide.LayoutGrid, 22, colors.Faint),

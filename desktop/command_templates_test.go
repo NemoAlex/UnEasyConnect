@@ -42,7 +42,7 @@ func TestDesktopCommandTemplates(t *testing.T) {
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "templates")
 	w.Press("确定")
-	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	for _, tc := range []struct{ label, provider string }{{"用户名", "pass"}, {"密码", "1Password"}, {"TOTP 密钥", "Bitwarden"}} {
 		w.Press("id:" + tc.label + "来源")
 		w.Press("外部命令")

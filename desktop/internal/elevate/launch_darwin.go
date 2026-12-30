@@ -122,7 +122,7 @@ func authorizationError(status int32) error {
 	if status == authorizationCanceled {
 		return ErrCanceled
 	}
-	return fmt.Errorf("macOS 系统 TUN 授权失败（OSStatus %d）", status)
+	return fmt.Errorf("macOS 系统TUN 授权失败（OSStatus %d）", status)
 }
 
 // A one-shot system-domain job runs the same binary directly. No shell,

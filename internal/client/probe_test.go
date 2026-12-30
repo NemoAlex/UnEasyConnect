@@ -72,7 +72,7 @@ func TestGatewaySummary(t *testing.T) {
 			if !errors.As(err, &cert) || cert.Server != srv.URL || !strings.Contains(cert.Entry.Message, cert.Fingerprint) {
 				t.Fatal("missing gateway certificate", err)
 			}
-			if summary, err := cert.Retry(t.Context()); err != nil || !strings.Contains(summary, want) || strings.Contains(summary, "已关闭网关证书验证") {
+			if summary, err := cert.Retry(t.Context()); err != nil || !strings.Contains(summary, want) || strings.Contains(summary, "已关闭 VPN 服务器证书验证") {
 				t.Fatal("retry with pin", summary, err)
 			}
 			out.Reset()

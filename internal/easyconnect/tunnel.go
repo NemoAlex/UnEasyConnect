@@ -99,7 +99,7 @@ func (c *Client) token(ctx context.Context) ([48]byte, error) {
 	}
 	sid := hex.EncodeToString(conn.HandshakeState.ServerHello.SessionId)
 	if len(sid) < 31 {
-		return token, errors.New("gateway TLS session identifier too short for L3 token")
+		return token, errors.New("VPN server TLS session identifier too short for L3 token")
 	}
 	// Send both requests on the same TLS session, as expected by ECAgent.
 	for _, path := range []string{"/por/conf.csp", "/por/rclist.csp"} {
@@ -300,7 +300,7 @@ func readIPv4Into(r io.Reader, b []byte) ([]byte, error) {
 	return p, err
 }
 
-var errRejectedSession = errors.New("EasyConnect 网关会话已超时")
+var errRejectedSession = errors.New("EasyConnect VPN 服务器会话已超时")
 
 func expiredSessionReply(body []byte) bool {
 	if !bytes.Contains(body, []byte("20014")) {
@@ -395,7 +395,7 @@ func (c *Client) openTunnel(ctx context.Context) (t *Tunnel, err error) {
 		return nil, policy.counts.allocationError(err)
 	}
 	if reply[0] != 0 {
-		return nil, policy.counts.allocationError(fmt.Errorf("网关拒绝分配，代码 %d", reply[0]))
+		return nil, policy.counts.allocationError(fmt.Errorf("VPN 服务器拒绝分配，代码 %d", reply[0]))
 	}
 	t.IP = netip.AddrFrom4([4]byte{reply[4], reply[5], reply[6], reply[7]})
 	t.heartbeatIP = netip.AddrFrom4([4]byte(reply[12:16]))
@@ -403,7 +403,7 @@ func (c *Client) openTunnel(ctx context.Context) (t *Tunnel, err error) {
 		return nil, fmt.Errorf("VPN 分配的 IP 地址 %s 与需要访问的地址相同。请联系管理员检查 VPN 设置。", t.IP)
 	}
 	if t.IP.IsUnspecified() || t.IP.IsMulticast() {
-		return nil, policy.counts.allocationError(errors.New("网关返回的虚拟 IP 无效"))
+		return nil, policy.counts.allocationError(errors.New("VPN 服务器返回的虚拟 IP 无效"))
 	}
 	for _, step := range []struct {
 		command, want byte

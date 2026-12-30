@@ -25,7 +25,15 @@ function demo() {
   const set = (key, textContent) => press({ dataset: { key }, textContent });
   return (mode, dns) => {
     press(steps[0]);
+    assert.deepEqual([...panel.innerHTML.matchAll(/data-key="local"[^>]*>([^<]+)/g)].map(m => m[1]),
+      ["系统TUN", "SOCKS5共享端口", "SOCKS5独立端口"]);
     set("local", mode);
+    const hints = {
+      "系统TUN": "需要管理员授权",
+      "SOCKS5共享端口": "多个VPN共用一个端口，根据分流规则，自动分发流量。仅支持TCP。",
+      "SOCKS5独立端口": "每个VPN单独监听一个端口。支持TCP和UDP。",
+    };
+    assert.ok(panel.innerHTML.includes(hints[mode]), mode);
     press(steps[1]);
     set("dns", dns);
     return panel.innerHTML;
@@ -34,12 +42,12 @@ function demo() {
 
 test("split DNS and TUN route fields follow the active access mode", () => {
   const rules = demo();
-  for (const mode of ["系统 TUN", "独立 SOCKS5", "统一 SOCKS5"]) {
+  for (const mode of ["系统TUN", "SOCKS5共享端口", "SOCKS5独立端口"]) {
     for (const dns of ["自动", "手动", "禁用"]) {
       const html = rules(mode, dns);
-      assert.equal(html.includes("分域后缀"), mode === "系统 TUN" && dns !== "禁用");
-      assert.equal(html.includes("排除地址"), mode !== "独立 SOCKS5");
-      assert.equal(html.includes("路由模式"), mode !== "独立 SOCKS5");
+      assert.equal(html.includes("分域后缀"), mode === "系统TUN" && dns !== "禁用");
+      assert.equal(html.includes("排除地址"), mode !== "SOCKS5独立端口");
+      assert.equal(html.includes("路由模式"), mode !== "SOCKS5独立端口");
       assert.equal(html.includes("DNS 服务器"), dns === "手动");
       assert.ok(html.includes("域名映射"));
     }

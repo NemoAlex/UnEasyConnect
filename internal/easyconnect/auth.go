@@ -29,7 +29,7 @@ func deviceAuthError(fields map[string]string) error {
 	case "20046":
 		return errors.New("EasyConnect 硬件特征码验证失败，设备可能尚未登记或待审批，请联系管理员确认设备绑定状态")
 	case "20056":
-		return errors.New("网关不支持当前客户端的硬件特征码认证（HID）")
+		return errors.New("VPN 服务器不支持当前客户端的硬件特征码认证（HID）")
 	case "20200":
 		return HIDRegistrationStatus("EasyConnect 设备硬件特征码已提交，请等待管理员审批")
 	case "20201":
@@ -43,7 +43,7 @@ func deviceAuthError(fields map[string]string) error {
 	case "20205":
 		return errors.New("EasyConnect 绑定设备数量已达上限，请联系管理员")
 	case "20206":
-		return errors.New("EasyConnect 网关繁忙，无法提交硬件特征码，请稍后重试")
+		return errors.New("EasyConnect VPN 服务器繁忙，无法提交硬件特征码，请稍后重试")
 	case "20207":
 		return errors.New("EasyConnect 用户组绑定设备数量已达上限，请联系管理员")
 	case "20208":
@@ -53,12 +53,12 @@ func deviceAuthError(fields map[string]string) error {
 	case "20210":
 		return errors.New("EasyConnect 硬件特征码参数无效")
 	case "20233":
-		return errors.New("网关要求硬件特征码认证（HID），请联系管理员确认设备状态")
+		return errors.New("VPN 服务器要求硬件特征码认证（HID），请联系管理员确认设备状态")
 	}
 	service := fields["NextService"]
 	switch service {
 	case "hid/hard_signature":
-		return errors.New("网关要求登记此设备，请确认设备绑定状态或重新连接")
+		return errors.New("VPN 服务器要求登记此设备，请确认设备绑定状态或重新连接")
 	case "hid/contact_admin":
 		return errors.New("请联系管理员确认 EasyConnect 设备审批状态")
 	case "hid/code_failed":
@@ -114,7 +114,7 @@ func requiresPasswordChange(f map[string]string) bool {
 
 func (c *Client) answer(ctx context.Context, ch Challenge) (string, error) {
 	if c.challenge == nil {
-		return "", errors.New("gateway requires " + ch.Kind + " authentication; no challenge handler configured")
+		return "", errors.New("VPN server requires " + ch.Kind + " authentication; no challenge handler configured")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -150,24 +150,24 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 			body, err = c.authenticateSMS(stepCtx, fields, &sms)
 		case next == "4" || service == "auth/hid":
 			if hidSubmitted {
-				return nil, errors.New("EasyConnect 设备登记后网关仍要求硬件特征码认证")
+				return nil, errors.New("EasyConnect 设备登记后 VPN 服务器仍要求硬件特征码认证")
 			}
 			body, stage, err = c.authenticateHID(ctx, !verifyOnly && !c.nonInteractive)
 			hidSubmitted = stage == hidEnrollment
 		case next == "7" || service == "auth/token":
 			if tokenSubmitted {
-				return nil, errors.New("EasyConnect 网关再次要求动态口令，请手动重新连接")
+				return nil, errors.New("EasyConnect VPN 服务器再次要求动态口令，请手动重新连接")
 			}
 			tokenSubmitted = true
 			body, err = c.authenticateToken(stepCtx, fields)
 		case next == "0" || service == "auth/logincert":
 			if certSubmitted {
-				return nil, errors.New("EasyConnect 网关重复要求证书认证，请检查证书及登录方式")
+				return nil, errors.New("EasyConnect VPN 服务器重复要求证书认证，请检查证书及登录方式")
 			}
 			certSubmitted = true
 			body, err = c.authenticateCertificate(stepCtx)
 		default:
-			return nil, errors.New("EasyConnect 网关要求当前客户端尚未支持的追加认证")
+			return nil, errors.New("EasyConnect VPN 服务器要求当前客户端尚未支持的追加认证")
 		}
 		if err != nil {
 			// A dropped reply can hide a consumed code or a completed rebind.
@@ -235,7 +235,7 @@ func (c *Client) additionalAuth(ctx context.Context, fields map[string]string, v
 		}
 		return fields, nil
 	}
-	return nil, errors.New("EasyConnect 追加认证步骤超过上限，请检查网关认证策略")
+	return nil, errors.New("EasyConnect 追加认证步骤超过上限，请检查 VPN 服务器认证策略")
 }
 
 // Restrict client identity to the certificate transaction. A gateway may

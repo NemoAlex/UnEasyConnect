@@ -218,7 +218,7 @@ func catalog(doc resourceDocument, p *ResourcePolicy) []resourceinfo.Entry {
 		case p == nil:
 			item.Reason = "资源规则无效或暂不支持"
 		case p.excluded[r.ID]:
-			item.Reason = "网关策略已排除"
+			item.Reason = "VPN 服务器策略已排除"
 		case r.Proto != "" && r.Proto != "-1" && item.Protocol == "":
 			item.Reason = "暂不支持该协议"
 		case !p.included[i]:

@@ -82,7 +82,7 @@ func runProbe(ctx context.Context, cfg Config, fingerprint string) (string, erro
 		return summary, err
 	}
 	if cfg.sources["connection.tls.fingerprint"].Present() {
-		return "", errors.New("网关证书验证失败，请核对并更新外部来源中的证书指纹")
+		return "", errors.New("VPN 服务器证书验证失败，请核对并更新外部来源中的证书指纹")
 	}
 	entry := req.Entries[0]
 	updated := appendFingerprints(fingerprint, entry.pins)
@@ -127,13 +127,13 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 		return json.NewEncoder(out).Encode(result)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "网关  %s\n", probeLabel(cfg.Server))
+	fmt.Fprintf(&b, "VPN 服务器  %s\n", probeLabel(cfg.Server))
 	if cfg.Insecure {
-		b.WriteString("已关闭网关证书验证\n")
+		b.WriteString("已关闭 VPN 服务器证书验证\n")
 	}
 	switch p := result.(type) {
 	case easyconnect.ProbeResult:
-		b.WriteString("EasyConnect · 网关公布的登录方式\n")
+		b.WriteString("EasyConnect · VPN 服务器公布的登录方式\n")
 		methods := map[string]string{"password": "账号密码", "cert": "客户端证书", "usb_key": "USB-Key", "anonymous": "匿名", "wechat": "微信扫码", "domain_sso": "域单点登录", "dingding": "钉钉", "enterprise_wechat": "企业微信"}
 		if p.Preferred != "" {
 			fmt.Fprintf(&b, "首选入口  %s\n", methods[p.Preferred])
@@ -161,7 +161,7 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 			b.WriteString("当前未要求图形验证码\n")
 		}
 	case []atrust.AuthInfo:
-		b.WriteString("aTrust · 网关公布的登录方式和认证域\n")
+		b.WriteString("aTrust · VPN 服务器公布的登录方式和认证域\n")
 		selected := atrust.AuthType(cfg.ATrustMethod)
 		match := false
 		seen := map[[2]string]bool{}
@@ -193,9 +193,9 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 			fmt.Fprintf(&b, "%s  %s  %s\n", name, probeLabel(item.AuthName), probeLabel(item.LoginDomain))
 		}
 		if selected == "portal" || selected == "auth/one_key" {
-			b.WriteString("需要同一网关的官方客户端会话，检测期间不会连接本机服务。\n")
+			b.WriteString("需要同一 VPN 服务器的官方客户端会话，检测期间不会连接本机服务。\n")
 		} else if ambiguous {
-			b.WriteString("同域登录入口缺少唯一的 authId，请核对网关配置\n")
+			b.WriteString("同域登录入口缺少唯一的 authId，请核对 VPN 服务器配置\n")
 		} else if match {
 			b.WriteString("当前登录方式和认证域匹配\n")
 			if len(seen) > 1 {
@@ -218,16 +218,16 @@ func writeProbe(out io.Writer, cfg *Config, result any) error {
 			fmt.Fprintf(&b, "验证码  %s\n", policy)
 		}
 		if p.Certificate == "on" {
-			b.WriteString("网关提供证书认证，可选择文件证书登录\n")
+			b.WriteString("VPN 服务器提供证书认证，可选择文件证书登录\n")
 		}
 		if p.TwoFactor == "on" {
-			b.WriteString("网关提供证书加密码登录。账号密码登录后的追加验证需连接时确认\n")
+			b.WriteString("VPN 服务器提供证书加密码登录。账号密码登录后的追加验证需连接时确认\n")
 		}
 		if p.OAuthSwitch == "on" {
 			if p.Provider == "dingtalk" {
-				b.WriteString("网关提供钉钉扫码登录\n")
+				b.WriteString("VPN 服务器提供钉钉扫码登录\n")
 			} else {
-				b.WriteString("网关提供企业微信扫码登录\n")
+				b.WriteString("VPN 服务器提供企业微信扫码登录\n")
 			}
 		}
 		protocol := map[string]string{"0": "TLS", "1": "TLCP"}

@@ -142,14 +142,14 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 	}
 	unbound := cfg["ErrorCode"] == "20016" && cfg["USER_PHONE"] == ""
 	if unbound && !c.allowBindSMS {
-		return nil, errors.New("网关未绑定短信接收号码，请联系管理员")
+		return nil, errors.New("VPN 服务器未绑定短信接收号码，请联系管理员")
 	}
 	if !unbound && cfg["ErrorCode"] != "" && cfg["ErrorCode"] != "1" {
-		return nil, errors.New("网关拒绝了 EasyConnect 短信验证请求，请检查网关设置")
+		return nil, errors.New("VPN 服务器拒绝了 EasyConnect 短信验证请求，请检查 VPN 服务器设置")
 	}
 	text := string(body)
 	if _, hasPhone := cfg["USER_PHONE"]; !hasPhone && !unbound && !strings.Contains(text, "验证码已发送到您的手机") && !strings.Contains(text, "请输入验证码：") && !strings.Contains(text, "<USER_PHONE>") {
-		return nil, errors.New("无法获取 EasyConnect 短信验证信息，请检查网关设置")
+		return nil, errors.New("无法获取 EasyConnect 短信验证信息，请检查 VPN 服务器设置")
 	}
 	ch := Challenge{Kind: "sms", Recipient: MaskPhone(cfg["USER_PHONE"])}
 	if cfg == nil && strings.Count(text, "<USER_PHONE>") == 1 {
@@ -177,7 +177,7 @@ func (c *Client) authenticateSMS(ctx context.Context, previous map[string]string
 			}
 			ch.SMSStatus.Message = "请先向所选号码发送验证码。"
 			if target.phone != "" {
-				ch.SMSStatus.Message = "验证通过后，网关会绑定此手机号。请先发送验证码。"
+				ch.SMSStatus.Message = "验证通过后，VPN 服务器会绑定此手机号。请先发送验证码。"
 			}
 		}
 		wait := smsInterval(cmp.Or(cfg["SmsSendInterval"], previous["SmsSendInterval"]))
@@ -257,7 +257,7 @@ func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendSta
 	}
 	const unknown = "无法确认发送结果，请先检查手机短信"
 	const failed = "短信发送失败，请稍后重试"
-	unsupported := SMSResendStatus{Message: "当前网关不支持主动重发", Disabled: true}
+	unsupported := SMSResendStatus{Message: "当前 VPN 服务器不支持主动重发", Disabled: true}
 	expired := errors.New("EasyConnect 短信验证会话已失效，请重新连接")
 	message := unknown
 	var wait time.Duration
@@ -268,7 +268,7 @@ func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendSta
 		case http.StatusUnauthorized:
 			return SMSResendStatus{}, false, expired
 		case http.StatusForbidden:
-			return SMSResendStatus{Message: "网关不允许重新发送短信", Disabled: true}, false, nil
+			return SMSResendStatus{Message: "VPN 服务器不允许重新发送短信", Disabled: true}, false, nil
 		case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
 			return unsupported, false, nil
 		case http.StatusTooManyRequests:
@@ -295,7 +295,7 @@ func (c *Client) sendSMS(ctx context.Context, target smsRecipient) (SMSResendSta
 		case "20017":
 			return unsupported, false, nil
 		case "20054", "20055":
-			return SMSResendStatus{Message: "手机号无效或与网关记录不符，请重新连接", Disabled: true}, false, nil
+			return SMSResendStatus{Message: "手机号无效或与 VPN 服务器记录不符，请重新连接", Disabled: true}, false, nil
 		case "20016":
 			return SMSResendStatus{Message: "未绑定接收号码，请联系管理员", Disabled: true}, false, nil
 		case "": // Unknown reply, never infer success from HTTP 200 or gateway text.

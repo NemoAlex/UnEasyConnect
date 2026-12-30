@@ -20,7 +20,7 @@ func peerCredentials(fd int) (int, uint32, error) {
 func authorize(_ context.Context, exe, path, pid string, _ chan<- uint32) error {
 	const tool = "/usr/bin/pkexec"
 	if _, err := os.Stat(tool); err != nil {
-		return errors.New("系统 TUN 需要 pkexec 和桌面 polkit 认证代理")
+		return errors.New("系统TUN 需要 pkexec 和桌面 polkit 认证代理")
 	}
 	err := exec.Command(tool, "--disable-internal-agent", exe, helperFlag, path, pid).Run()
 	if err == nil {
@@ -37,5 +37,5 @@ func authorize(_ context.Context, exe, path, pid string, _ chan<- uint32) error 
 			return errDenied
 		}
 	}
-	return fmt.Errorf("系统 TUN 授权失败，请检查 polkit 认证代理或使用命令行版：%w", err)
+	return fmt.Errorf("系统TUN 授权失败，请检查 polkit 认证代理或使用命令行版：%w", err)
 }

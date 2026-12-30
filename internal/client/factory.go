@@ -74,7 +74,7 @@ func (route outboundPath) run(ctx context.Context, cfg *Config, configPath strin
 	opts.HID = cfg.EasyConnectHID
 	opts.CertificateLogin = cfg.CertLogin
 	if cfg.Insecure {
-		fmt.Fprintln(os.Stderr, "Gateway TLS certificate verification disabled (connection.tls.verify: false).")
+		fmt.Fprintln(os.Stderr, "VPN server TLS certificate verification disabled (connection.tls.verify: false).")
 	}
 	if cfg.Protocol == "topsec" && cfg.Mode == "probe" {
 		c, err := topsec.NewWithMethod(opts, cfg.TopsecMethod)

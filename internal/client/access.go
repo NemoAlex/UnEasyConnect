@@ -129,7 +129,7 @@ func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tu
 			return &stopReconnectError{err}
 		}
 		defer hub.publishRanked(runCtx, cfg.unifiedOwner(), dialer, allowed, advertised)()
-		fmt.Fprintln(out, "VPN ready; 统一 SOCKS5 网关:", cfg.Listen)
+		fmt.Fprintln(out, "VPN ready; SOCKS5共享端口:", cfg.Listen)
 	} else {
 		host, _, err := net.SplitHostPort(cfg.Listen)
 		if err != nil || !net.ParseIP(host).IsLoopback() {
@@ -150,9 +150,9 @@ func runSOCKS(ctx context.Context, cfg *Config, c vpnClient, tunnel *protocol.Tu
 		go func() { defer close(result); result <- socks5.Serve(runCtx, ln, network) }()
 		defer func() { cancel(); <-result }()
 		if cfg.sources["network.socks_listen"].Present() {
-			fmt.Fprintln(out, "VPN ready; 独立 SOCKS5 listening")
+			fmt.Fprintln(out, "VPN ready; SOCKS5独立端口 listening")
 		} else {
-			fmt.Fprintln(out, "VPN ready; 独立 SOCKS5:", ln.Addr())
+			fmt.Fprintln(out, "VPN ready; SOCKS5独立端口:", ln.Addr())
 		}
 	}
 	if restricted {

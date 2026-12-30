@@ -44,7 +44,7 @@ func runWeb(ctx context.Context, cfg *Config, c vpnClient, out io.Writer, ready 
 	if !slices.ContainsFunc(entries, func(e resourceinfo.Entry) bool {
 		return (e.Type == "WEB" || e.Type == "TP-WEB-7") && e.BrowserURL != ""
 	}) {
-		return errors.New("网关没有可用的 HTTPS 网页应用")
+		return errors.New("VPN 服务器没有可用的 HTTPS 网页应用")
 	}
 	if err := ac.StartOnline(ctx); err != nil {
 		return err
@@ -103,7 +103,7 @@ func showWebApps(cfg *Config, entries []resourceinfo.Entry, out io.Writer, webOn
 			fmt.Fprintf(out, "%s  %s\n", e.Name, e.BrowserURL)
 		}
 	} else if len(links) > 0 {
-		fmt.Fprintf(out, "网关下发了 %d 个 HTTPS 应用，可通过 debug apps 查看。\n", len(links))
+		fmt.Fprintf(out, "VPN 服务器下发了 %d 个 HTTPS 应用，可通过 debug apps 查看。\n", len(links))
 	}
 	return len(links)
 }

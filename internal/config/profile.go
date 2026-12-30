@@ -133,4 +133,4 @@ func SupportsUnified(protocol, method string) bool {
 	return (protocol == "easyconnect" || protocol == "atrust") && (method == "" || method == "password")
 }
 
-const UnifiedRequirement = "统一 SOCKS5 仅支持 EasyConnect 或 aTrust 账号密码登录"
+const UnifiedRequirement = "SOCKS5共享端口仅支持 EasyConnect 或 aTrust 账号密码登录"

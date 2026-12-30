@@ -71,7 +71,7 @@ func (route outboundPath) runClientSession(ctx context.Context, cfg *Config, c v
 				return
 			}
 			if err := ec.Logout(ctx); err != nil {
-				fmt.Fprintln(out, "EasyConnect 已断开，网关未确认注销。")
+				fmt.Fprintln(out, "EasyConnect 已断开，VPN 服务器未确认注销。")
 			}
 		}()
 	}
@@ -79,10 +79,10 @@ func (route outboundPath) runClientSession(ctx context.Context, cfg *Config, c v
 		// Reconnects reuse the selected domain even if saving was declined.
 		cfg.ATrustDomain = ac.LoginDomain()
 		if cfg.unified != nil && ac.LoginUsername() != cfg.Username {
-			return &stopReconnectError{errors.New("统一入口账号与网关返回的账号不一致")}
+			return &stopReconnectError{errors.New("SOCKS5共享端口账号与 VPN 服务器返回的账号不一致")}
 		}
 		if ac.ReusedLogin() && (cfg.unified != nil || cfg.session != nil && cfg.session.change != nil) {
-			return &stopReconnectError{errors.New("网关复用了已有会话，无法确认认证域，请退出原会话后重试")}
+			return &stopReconnectError{errors.New("VPN 服务器复用了已有会话，无法确认认证域，请退出原会话后重试")}
 		}
 		cfg.domainPinned = !ac.ReusedLogin()
 		ready = cfg.domainReady(ctx, ac, out, reconnecting, ready)

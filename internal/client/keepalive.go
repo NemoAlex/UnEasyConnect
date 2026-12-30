@@ -149,7 +149,7 @@ func waitOnline(ctx context.Context, out io.Writer, k *keepaliveTimer, e onlineE
 		case <-ctx.Done():
 			return nil
 		case <-unifiedDone:
-			return &stopReconnectError{fmt.Errorf("统一 SOCKS5 网关监听停止: %w", e.hub.serveErr)}
+			return &stopReconnectError{fmt.Errorf("SOCKS5共享端口监听停止: %w", e.hub.serveErr)}
 		case err = <-e.hosts:
 			return &stopReconnectError{err}
 		case err = <-e.link:

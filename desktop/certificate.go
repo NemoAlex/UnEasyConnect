@@ -24,7 +24,7 @@ func (c *controller) ConfirmCertificates(ctx context.Context, path string, reque
 		}
 		s.state = "等待确认证书"
 		c.updateStatus()
-		opts := desktop.WindowOptions{Title: "确认网关证书 · " + c.name(path), Width: 660, Height: 460, Constraints: desktop.WindowConstraints{MinWidth: 480, MinHeight: 320}}
+		opts := desktop.WindowOptions{Title: "确认 VPN 服务器证书 · " + c.name(path), Width: 660, Height: 460, Constraints: desktop.WindowConstraints{MinWidth: 480, MinHeight: 320}}
 		if len(request.Entries) > 1 {
 			opts.Width, opts.Height = 720, 620
 			opts.Constraints = desktop.WindowConstraints{MinWidth: 560, MinHeight: 600}
@@ -79,7 +79,7 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 	}
 	header := box("gap-2",
 		box("flex-row items-center gap-2", headerIcon, text("请核对证书指纹", "text-lg font-semibold")),
-		core.Text{Content: "配置网关  " + request.Server, Class: "text-sm font-mono", Selectable: core.SelectableOn},
+		core.Text{Content: "VPN 服务器  " + request.Server, Class: "text-sm font-mono", Selectable: core.SelectableOn},
 		text("请先通过可信渠道核对指纹。无法确认时请取消连接。", "text-xs text-text-muted"))
 	rows := box("gap-3")
 	var choices, bulk []*core.Signal[bool]

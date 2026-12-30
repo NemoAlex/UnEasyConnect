@@ -8,7 +8,7 @@ import (
 
 func TestProfileReplacement(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "测试_网关.yaml")
+	path := filepath.Join(dir, "测试_VPN 服务器.yaml")
 	var f ProfileFile
 	if err := f.writeProfile(path, []byte("first")); err != nil {
 		t.Fatal(err)

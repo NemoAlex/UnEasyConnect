@@ -13,7 +13,7 @@ import (
 type PasswordChangeRequired struct{ Code int }
 
 func (e *PasswordChangeRequired) Error() string {
-	return fmt.Sprintf("gateway requires password change (policy code %d)", e.Code)
+	return fmt.Sprintf("VPN server requires password change (policy code %d)", e.Code)
 }
 
 type PasswordPolicy struct {
@@ -35,23 +35,23 @@ func (c *Client) PasswordPolicy(ctx context.Context) (PasswordPolicy, error) {
 	if fields["ErrorCode"] != "1" {
 		code, parseErr := strconv.Atoi(fields["ErrorCode"])
 		if parseErr != nil {
-			return PasswordPolicy{}, errors.New("网关未返回有效的改密策略状态，未提交新密码")
+			return PasswordPolicy{}, errors.New("VPN 服务器未返回有效的改密策略状态，未提交新密码")
 		}
 		return PasswordPolicy{}, fmt.Errorf("查询改密策略失败：ErrorCode=%d (%s)", code, passwordChangeReason(code))
 	}
 	switch fields["FLAG_CHG_PSW"] {
 	case "1":
 	case "0":
-		return PasswordPolicy{}, errors.New("网关未开放自助改密，请联系管理员 (gateway did not permit password change)")
+		return PasswordPolicy{}, errors.New("VPN 服务器未开放自助改密，请联系管理员 (VPN server did not permit password change)")
 	default:
-		return PasswordPolicy{}, errors.New("网关未明确允许修改密码，未提交新密码")
+		return PasswordPolicy{}, errors.New("VPN 服务器未明确允许修改密码，未提交新密码")
 	}
 	if err := c.updateAuthSession(fields); err != nil {
 		return PasswordPolicy{}, err
 	}
 	c.passwordSession = c.session
 	if csrf := fields["CSRF_RAND_CODE"]; csrf == "" || csrf == "-1" {
-		return PasswordPolicy{}, errors.New("网关未返回有效的改密 CSRF 令牌，未提交新密码")
+		return PasswordPolicy{}, errors.New("VPN 服务器未返回有效的改密 CSRF 令牌，未提交新密码")
 	}
 	min, _ := strconv.Atoi(fields["MINLEN"])
 	message := fields["PWD_MSG"]
@@ -88,10 +88,10 @@ func (c *Client) ChangePassword(ctx context.Context, policy PasswordPolicy, oldP
 		return errors.New("password change outcome unknown: response has no valid ErrorCode; verify the new password before retrying")
 	}
 	if code != 1 {
-		return fmt.Errorf("gateway rejected password change: ErrorCode=%d (%s), PswMask=%s", code, passwordChangeReason(code), passwordMask(fields["PswMask"]))
+		return fmt.Errorf("VPN server rejected password change: ErrorCode=%d (%s), PswMask=%s", code, passwordChangeReason(code), passwordMask(fields["PswMask"]))
 	}
 	if mask := fields["PswMask"]; mask != "" && mask != "0" {
-		return fmt.Errorf("gateway rejected the new password policy: PswMask=%s; password change was not confirmed", passwordMask(mask))
+		return fmt.Errorf("VPN server rejected the new password policy: PswMask=%s; password change was not confirmed", passwordMask(mask))
 	}
 	return nil
 }
@@ -138,8 +138,8 @@ func passwordChangeReason(code int) string {
 	case 20248:
 		return "account has no permission to change password"
 	case 20250:
-		return "new password violates the gateway policy"
+		return "new password violates the VPN server policy"
 	default:
-		return "unrecognized gateway error; no automatic retry"
+		return "unrecognized VPN server error; no automatic retry"
 	}
 }

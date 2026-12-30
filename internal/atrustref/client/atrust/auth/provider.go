@@ -299,7 +299,7 @@ func (i AuthInfo) providerError() error {
 	case "missing_redirect", "invalid_redirect":
 		return errors.New(name + "扫码配置缺少有效的 redirect_uri")
 	case "redirect_gateway_mismatch":
-		return errors.New(name + "回调地址与当前 HTTPS 网关或端口不一致")
+		return errors.New(name + "回调地址与当前 VPN 服务器或端口不一致")
 	case "redirect_path_mismatch":
 		return errors.New(name + "回调路径应为 /passport/v1/" + i.AuthType)
 	case "redirect_domain_mismatch":

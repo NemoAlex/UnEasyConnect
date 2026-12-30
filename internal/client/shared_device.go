@@ -61,7 +61,7 @@ func (s *session) attachTUN(ctx context.Context, cfg *Config, ip netip.Addr, pee
 		return "", nil, &sessionConflict{errors.New("共享 TUN 中存在同名配置，请设置不同的 network.unified_id")}
 	}
 	if previous, ok := h.identities[id]; ok && previous != identity {
-		return "", nil, &sessionConflict{errors.New("共享 TUN 的配置名称已绑定其他网关或账号，请设置不同的 network.unified_id")}
+		return "", nil, &sessionConflict{errors.New("共享 TUN 的配置名称已绑定其他 VPN 服务器或账号，请设置不同的 network.unified_id")}
 	}
 	h.mu.RLock()
 	scopes := maps.Clone(h.scopes)
@@ -318,7 +318,7 @@ func (m *Manager) installShared(h *sharedTUN, members map[string]*session, scope
 	for _, s := range m.sessions {
 		for ip := range s.endpoints {
 			if ip == h.self || p.Contains(ip) {
-				e := &sessionConflict{fmt.Errorf("共享 TUN 路由会影响「%s」连接网关 %s，请检查分流规则。", s.displayName(), ip)}
+				e := &sessionConflict{fmt.Errorf("共享 TUN 路由会影响「%s」连接 VPN 服务器 %s，请检查分流规则。", s.displayName(), ip)}
 				m.mu.Unlock()
 				return nil, e
 			}

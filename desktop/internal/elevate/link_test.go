@@ -321,7 +321,7 @@ func TestSetupErrorAcrossHelper(t *testing.T) {
 	}
 	defer release()
 	_, err = open(netip.MustParseAddr("192.0.2.1"), nil, testPlan())
-	if err == nil || err.Error() != "创建系统 TUN 失败："+message {
+	if err == nil || err.Error() != "创建系统TUN 失败："+message {
 		t.Fatalf("lost local error: %v", err)
 	}
 	if got := systemtun.SetupDiagnostic(err); got != " stage=route reason=already_exists" {

@@ -2,8 +2,8 @@ const flow = document.querySelector("#flow");
 const nodes = flow.querySelectorAll(".steps button");
 const panel = flow.querySelector(".settings");
 const state = {
-  local: "系统 TUN",
-  route: "网关下发",
+  local: "系统TUN",
+  route: "VPN 服务器下发",
   dns: "自动",
   outbound: "直连",
   protocol: "EasyConnect",
@@ -31,27 +31,28 @@ const loginMethods = {
 };
 
 function accessModes() {
-  const modes = ["系统 TUN", "独立 SOCKS5"];
-  if (state.protocol !== "天融信 TopSAP" && state.login === "账号密码") modes.push("统一 SOCKS5");
+  const modes = ["系统TUN"];
+  if (state.protocol !== "天融信 TopSAP" && state.login === "账号密码") modes.push("SOCKS5共享端口");
+  modes.push("SOCKS5独立端口");
   if (state.protocol === "aTrust") modes.push("网页应用");
   return modes;
 }
 
 function localSettings() {
   const descriptions = {
-    "系统 TUN": "应用无需设置代理。按系统提示授权后，多个连接共用一张虚拟网卡，按目标自动分流。",
-    "独立 SOCKS5": "每条连接使用独立端口。将应用代理指向本地监听地址，端口填 0 可自动分配。",
-    "统一 SOCKS5": "多个连接共用一个端口，按目标自动分流。仅支持 TCP，适用于 EasyConnect 和 aTrust 账号密码登录。",
+    "系统TUN": "应用无需设置代理，系统按分流规则将流量转给 VPN。需要管理员授权。",
+    "SOCKS5共享端口": "多个VPN共用一个端口，根据分流规则，自动分发流量。仅支持TCP。",
+    "SOCKS5独立端口": "每个VPN单独监听一个端口。支持TCP和UDP。",
     "网页应用": "仅保持 aTrust 网页应用会话，不建立隧道。浏览器可能需要单独登录。",
   };
   let content = choices("本机接入模式", "local", accessModes()) + "<p>" + descriptions[state.local] + "</p>";
-  if (state.local === "独立 SOCKS5") content += examples([["本地监听地址", "127.0.0.1:1081"]]);
-  if (state.local === "统一 SOCKS5") content += examples([["全局监听地址", "127.0.0.1:17890"]]);
+  if (state.local === "SOCKS5独立端口") content += examples([["本地监听地址", "127.0.0.1:1081"]]) + "<p>端口填 0 可自动分配。</p>";
+  if (state.local === "SOCKS5共享端口") content += examples([["全局监听地址", "127.0.0.1:17890"]]) + "<p>仅支持 EasyConnect 和 aTrust 账号密码登录。</p>";
   return content;
 }
 
 function usesRoutes() {
-  return state.local === "系统 TUN" || state.local === "统一 SOCKS5";
+  return state.local === "系统TUN" || state.local === "SOCKS5共享端口";
 }
 
 function rulesSettings() {
@@ -62,10 +63,10 @@ function rulesSettings() {
     fields.push(["排除地址", "10.20.0.9"]);
   }
   if (state.dns === "手动") fields.push(["DNS 服务器", "10.20.0.53"]);
-  if (state.local === "系统 TUN" && state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
+  if (state.local === "系统TUN" && state.dns !== "禁用") fields.push(["分域后缀", "internal.example"]);
   fields.push(["域名映射", "app.internal.example=10.20.0.8"]);
   return (
-    (usesRoutes() ? choices("路由模式", "route", ["网关下发", "全局代理", "自定义"]) : "") +
+    (usesRoutes() ? choices("路由模式", "route", ["VPN 服务器下发", "全局代理", "自定义"]) : "") +
     choices("DNS 模式", "dns", ["自动", "手动", "禁用"]) +
     examples(fields)
   );
@@ -90,7 +91,7 @@ function gatewaySettings() {
   const atrust = state.protocol === "aTrust";
   const password = state.login === "账号密码";
   const handoff = ["一键登录", "浏览器交接"].includes(state.login);
-  const fields = [["网关地址", "https://vpn.example.com"]];
+  const fields = [["VPN 服务器地址", "https://vpn.example.com"]];
   if (password) fields.push(["用户名", "demo"], ["密码", "••••••••"], ["TOTP 密钥", "Base32 或 otpauth://totp/ 链接"]);
   if (state.login === "手机号短信") fields.push(["手机号", "138****5678"]);
   if (state.login === "短信登录") fields.push(["用户名或手机号", "demo"]);
@@ -106,8 +107,8 @@ function gatewaySettings() {
     (atrust && !handoff ? choices("认证域示例", "domain", ["自动获取", "员工", "访客"]) : "") +
     (password ? choices("断线自动重连", "reconnect", ["开启", "关闭"]) : "") +
     (password ? choices("TLS 证书验证（YAML）", "verify", ["开启", "关闭"]) : "") +
-    (!password && state.login !== "手机号短信" ? "<p>此登录方式为实验性功能，可用性取决于网关配置。" +
-      (handoff ? "需先在本机官方客户端登录同一网关。" : "") + "</p>" : "") +
+    (!password && state.login !== "手机号短信" ? "<p>此登录方式为实验性功能，可用性取决于 VPN 服务器配置。" +
+      (handoff ? "需先在本机官方客户端登录同一 VPN 服务器。" : "") + "</p>" : "") +
     examples(fields)
   );
 }
@@ -133,7 +134,7 @@ flow.addEventListener("click", (event) => {
     if (key === "protocol" || key === "login") {
       state.verify = "开启";
       state.domain = "自动获取";
-      if (!accessModes().includes(state.local)) state.local = "独立 SOCKS5";
+      if (!accessModes().includes(state.local)) state.local = "SOCKS5独立端口";
     }
     showStep();
     panel.querySelector(`[data-key="${key}"][aria-pressed="true"]`).focus({ preventScroll: true });

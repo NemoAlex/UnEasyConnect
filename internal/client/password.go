@@ -159,7 +159,7 @@ func (cfg *Config) credentialsChanged(name, next string) {
 		return
 	}
 	if notice != nil {
-		fmt.Fprintf(os.Stderr, "网关密码已修改，但未能保存到 %q。请手动更新 vpn.password。正在使用新密码重新登录。\n", cfg.profilePath)
+		fmt.Fprintf(os.Stderr, "VPN 服务器密码已修改，但未能保存到 %q。请手动更新 vpn.password。正在使用新密码重新登录。\n", cfg.profilePath)
 		return
 	}
 	if name != "" {
@@ -171,7 +171,7 @@ func (cfg *Config) credentialsChanged(name, next string) {
 
 func promptNewPassword(policy easyconnect.PasswordPolicy, old string, read func(string) (string, error), out io.Writer) (string, error) {
 	req := PasswordRequest{MinLength: policy.MinLength, old: old}
-	fmt.Fprintln(out, "网关要求修改密码。输入内容不会显示，留空可取消。")
+	fmt.Fprintln(out, "VPN 服务器要求修改密码。输入内容不会显示，留空可取消。")
 	if policy.MinLength > 0 {
 		fmt.Fprintf(out, "新密码至少需要 %d 个字符。\n", policy.MinLength)
 	}
@@ -221,7 +221,7 @@ func loginInteractivePassword(ctx context.Context, c *easyconnect.Client, cfg *C
 		}
 	}()
 	if cfg.passwordUI == nil && !term.IsTerminal(int(os.Stdin.Fd())) {
-		return fmt.Errorf("网关要求修改密码，请在交互式终端重新连接（策略码 %d）", required.Code)
+		return fmt.Errorf("VPN 服务器要求修改密码，请在交互式终端重新连接（策略码 %d）", required.Code)
 	}
 	policy, err := c.PasswordPolicy(ctx)
 	if err != nil {
@@ -269,7 +269,7 @@ func promptTerminalPassword(ctx context.Context, req PasswordRequest) (PasswordA
 func promptCredentials(req PasswordRequest, read func(string) (string, error), out io.Writer) (PasswordAnswer, error) {
 	var answer PasswordAnswer
 	if req.Rename {
-		fmt.Fprintln(out, "网关要求同时修改账号名和密码。输入内容不会显示，留空可取消。")
+		fmt.Fprintln(out, "VPN 服务器要求同时修改账号名和密码。输入内容不会显示，留空可取消。")
 		name, err := readCredentialPair("新账号名", read, out, func(name, confirm string) error {
 			if strings.TrimSpace(name) != strings.TrimSpace(confirm) {
 				return errors.New("两次输入的账号名不一致")

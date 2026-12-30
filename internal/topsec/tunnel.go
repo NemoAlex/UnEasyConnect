@@ -65,11 +65,11 @@ func (c *Client) OpenTunnel(ctx context.Context) (*protocol.Tunnel, error) {
 	case json.Unmarshal(c.loginInfo, &policy) != nil:
 		return nil, errors.New("无法解析 TopSAP 登录响应中的隧道策略")
 	case policy.User.Version != "ngvone":
-		return nil, errors.New("TopSAP 数据隧道仅支持 NG（ngvone），网关未返回兼容版本")
+		return nil, errors.New("TopSAP 数据隧道仅支持 NG（ngvone），VPN 服务器未返回兼容版本")
 	case policy.User.SM != "SM4":
-		return nil, errors.New("TopSAP 数据隧道仅支持 SM4，网关未指定该加密方式")
+		return nil, errors.New("TopSAP 数据隧道仅支持 SM4，VPN 服务器未指定该加密方式")
 	case policy.User.Compress != "off":
-		return nil, errors.New("TopSAP 数据隧道要求关闭压缩，网关未返回 compress=off")
+		return nil, errors.New("TopSAP 数据隧道要求关闭压缩，VPN 服务器未返回 compress=off")
 	}
 	config, err := parseNetworkConfig(c.loginInfo)
 	if err != nil {

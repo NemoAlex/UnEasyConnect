@@ -54,7 +54,7 @@ func TestEasyConnectPFXEditor(t *testing.T) {
 	win.Press("id:添加配置")
 	win.Type("id:配置名称", "certdemo")
 	win.Press("确定")
-	win.Type("id:网关地址", s.URL)
+	win.Type("id:VPN 服务器地址", s.URL)
 	win.Type("id:用户名", "previous")
 	win.Type("id:密码", "unused")
 	win.Press("客户端证书")

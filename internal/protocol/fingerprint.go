@@ -57,7 +57,7 @@ func NewGatewayCertificate(role string, der []byte, start, end time.Time) Gatewa
 type FingerprintMismatch struct{ Certificates []GatewayCertificate }
 
 func (e *FingerprintMismatch) Error() string {
-	return fmt.Sprintf("网关%s指纹不匹配，请通过可信渠道重新确认。收到的 SHA-256 为 %s", e.Certificates[0].Role, e.Certificates[0].SHA256)
+	return fmt.Sprintf("VPN 服务器%s指纹不匹配，请通过可信渠道重新确认。收到的 SHA-256 为 %s", e.Certificates[0].Role, e.Certificates[0].SHA256)
 }
 
 func (p Fingerprints) Matches(der []byte) bool {
@@ -67,7 +67,7 @@ func (p Fingerprints) Matches(der []byte) bool {
 
 func (p Fingerprints) VerifyLeaf(certs []*x509.Certificate) error {
 	if len(certs) == 0 {
-		return errors.New("网关未提供服务器证书，无法核对指纹")
+		return errors.New("VPN 服务器未提供服务器证书，无法核对指纹")
 	}
 	leaf := certs[0]
 	if !p.Matches(leaf.Raw) {

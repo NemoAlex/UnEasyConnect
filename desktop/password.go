@@ -79,10 +79,10 @@ func (c *controller) PromptPassword(ctx context.Context, path string, req client
 			if req.Message != "" {
 				rules += "\n" + req.Message
 			}
-			title, hint := "网关要求修改密码", "修改成功后将更新此配置，并使用新密码重新登录。"
+			title, hint := "VPN 服务器要求修改密码", "修改成功后将更新此配置，并使用新密码重新登录。"
 			var fields []core.Node
 			if req.Rename {
-				title, hint = "网关要求修改账号名和密码", "修改成功后将更新此配置中的登录信息。"
+				title, hint = "VPN 服务器要求修改账号名和密码", "修改成功后将更新此配置中的登录信息。"
 				fields = append(fields, promptInput("新账号名", base.Input{
 					Placeholder: "输入新的登录账号名", AutoFocus: true, OnChange: func(v string) { name = v; message.Set("") },
 				}))

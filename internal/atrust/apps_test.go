@@ -38,7 +38,7 @@ func TestApplicationResourceViews(t *testing.T) {
 	}
 	if items[0].BrowserURL != "https://portal.test:8443/private" || items[0].Port != "8443" || items[0].Address != "portal.test" ||
 		items[1].Group != "办公" || items[1].Name != "研发" || items[1].Address != "*.app.test; 192.0.2.1" || items[1].Protocol != "TCP" || items[1].Port != "8000-8999" ||
-		items[2].Protocol != "ICMP" || items[2].Port != "" || items[2].Reason != "" || items[3].Reason != "网关策略已排除" || items[5].Service != "VDI" {
+		items[2].Protocol != "ICMP" || items[2].Port != "" || items[2].Reason != "" || items[3].Reason != "VPN 服务器策略已排除" || items[5].Service != "VDI" {
 		t.Fatal(items)
 	}
 	for _, entry := range items[3:] {

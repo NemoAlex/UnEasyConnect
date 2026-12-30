@@ -14,7 +14,7 @@ import (
 	"uneasyconnect/internal/atrustref/client/authchallenge"
 )
 
-var ErrPasswordChange = errors.New("网关要求修改密码")
+var ErrPasswordChange = errors.New("VPN 服务器要求修改密码")
 
 type PasswordPolicy struct {
 	Rename    bool
@@ -86,7 +86,7 @@ func (s *Session) modifyPassword(policy PasswordPolicy) (authStep, error) {
 		return authStep{}, fmt.Errorf("%w：%w", ErrPasswordChange, err)
 	}
 	if next == "" || next == pc.Old || len([]rune(next)) < policy.MinLength || s.antiReplayRand == "" {
-		return authStep{}, fmt.Errorf("%w，新密码或网关随机数无效", ErrPasswordChange)
+		return authStep{}, fmt.Errorf("%w，新密码或 VPN 服务器随机数无效", ErrPasswordChange)
 	}
 	form := url.Values{}
 	if policy.Rename {
@@ -143,14 +143,14 @@ func (s *Session) confirmAlert(step authStep) (authStep, error) {
 		return r
 	}, step.Alert))
 	if s.nonInteractive || s.challengeHandler == nil || msg == "" || strings.EqualFold(msg, "success") || len([]rune(msg)) > 400 || strings.Contains(msg, "<") {
-		return authStep{}, errors.New("需要交互确认网关策略，请在官方客户端查看完整告警")
+		return authStep{}, errors.New("需要交互确认 VPN 服务器策略，请在官方客户端查看完整告警")
 	}
 	r, err := s.challengeHandler.HandleCodeChallenge(authchallenge.CodeChallenge{Kind: "alert", Message: msg})
 	if err != nil {
 		return authStep{}, err
 	}
 	if r.Code != "确认" {
-		return authStep{}, errors.New("未确认网关告警")
+		return authStep{}, errors.New("未确认 VPN 服务器告警")
 	}
 	q := url.Values{}
 	if step.TaskID != "" {
@@ -220,7 +220,7 @@ func (s *Session) policyNotice(id, actionType string) (string, error) {
 		Data struct{ PrevEffect, Effect effect }
 	}
 	if resp.StatusCode != 200 || json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&r) != nil || r.Code == nil || *r.Code != 0 {
-		return "", errors.New("无法读取网关策略告警")
+		return "", errors.New("无法读取 VPN 服务器策略告警")
 	}
 	// When an explicit action is supplied, never confirm the other
 	// phase's text. Older gateways sometimes omit the action entirely.
@@ -231,7 +231,7 @@ func (s *Session) policyNotice(id, actionType string) (string, error) {
 		return r.Data.PrevEffect.Args.NoticeContent, nil
 	case "":
 	default:
-		return "", errors.New("无法确定网关策略告警的适用阶段")
+		return "", errors.New("无法确定 VPN 服务器策略告警的适用阶段")
 	}
 	if n := r.Data.PrevEffect.Args.NoticeContent; n != "" {
 		return n, nil

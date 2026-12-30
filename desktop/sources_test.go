@@ -28,7 +28,7 @@ func TestFieldSources(t *testing.T) {
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "demo")
 	w.Press("确定")
-	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	w.Press("id:用户名来源")
 	w.Press("环境变量")
 	w.Type("id:来源内容", "VPN_USER")
@@ -86,7 +86,7 @@ func TestFilePickerAcrossEditorRefresh(t *testing.T) {
 	app.ChoosePopup("删除…")
 	w.Press("断开并删除")
 	w.Press("总部办公")
-	w.Press("出站方式")
+	w.Press("连接方式")
 	w.Press("SSH 隧道")
 	w.Type("id:SSH 主机", "exit-test")
 	w.Press("高级设置")
@@ -110,7 +110,7 @@ func TestFilePickerAcrossEditorRefresh(t *testing.T) {
 	app.PickFiles = func(nsgotest.FilePick) []core.File {
 		app.Post(func() {
 			c.load(path)
-			c.tab.Set("出站方式")
+			c.tab.Set("连接方式")
 		})
 		return []core.File{{Path: filepath.Join(c.dir, "stale")}}
 	}
@@ -166,8 +166,8 @@ network: {mode: socks, socks_listen: "127.0.0.1:0"}
 		c.load(path)
 		c.overview.Set(false)
 	}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
-	app.Surface("title:UnEasyConnect").Press("检测网关")
-	app.Surface("title:网关检测 · probe").WaitFor("text:外部命令执行失败", 3*time.Second)
+	app.Surface("title:UnEasyConnect").Press("检测 VPN 服务器")
+	app.Surface("title:VPN 服务器检测 · probe").WaitFor("text:外部命令执行失败", 3*time.Second)
 }
 
 func TestYAMLOnlySources(t *testing.T) {
@@ -206,7 +206,7 @@ network:
 		}
 	}
 	w.Press("配置")
-	absent("网关地址来源", "认证域来源", "网关地址", "认证域")
+	absent("VPN 服务器地址来源", "认证域来源", "VPN 服务器地址", "认证域")
 	w.Find("id:用户名来源")
 	w.Find("id:密码来源")
 	w.Find("id:TOTP 密钥来源")
@@ -220,7 +220,7 @@ network:
 	absent("本地监听地址", "本地监听地址来源")
 	w.Press("域名解析")
 	absent("添加分域后缀", "添加DNS 服务器", "DNS 服务器1")
-	w.Press("出站方式")
+	w.Press("连接方式")
 	absent("代理主机", "连接超时")
 	if w.Exists("直连") {
 		t.Fatal("external SOCKS5 shown as direct")
@@ -249,7 +249,7 @@ func TestGatewayDrafts(t *testing.T) {
 	w.Type("id:配置名称", "demo")
 	w.Press("aTrust")
 	w.Press("确定")
-	w.Type("id:网关地址", "https://example.invalid")
+	w.Type("id:VPN 服务器地址", "https://example.invalid")
 	w.Type("id:用户名", "demo")
 	w.Type("id:密码", "example")
 	w.Type("id:认证域", "office")
@@ -257,10 +257,10 @@ func TestGatewayDrafts(t *testing.T) {
 	w.Type("id:设备 ID", id)
 	w.Type("id:TOTP 密钥", "JBSWY3DPEHPK3PXP")
 	w.Press("高级设置")
-	w.Press("id:忽略网关证书错误")
+	w.Press("id:忽略 VPN 服务器证书错误")
 	for _, label := range []string{"证书", "官方客户端", "浏览器交接"} {
 		w.Press(label)
-		if w.Enabled("id:忽略网关证书错误") || label != "证书" && w.Exists("id:认证域") {
+		if w.Enabled("id:忽略 VPN 服务器证书错误") || label != "证书" && w.Exists("id:认证域") {
 			t.Fatal(label)
 		}
 	}
@@ -269,7 +269,7 @@ func TestGatewayDrafts(t *testing.T) {
 	if w.Exists("域名解析") {
 		t.Fatal("web DNS tab")
 	}
-	w.Press("VPN 网关")
+	w.Press("VPN 服务器")
 	w.Press("TopSAP")
 	w.Type("id:用户名", "top")
 	w.Type("id:密码", "pass")
@@ -357,7 +357,7 @@ func TestFilePickerFields(t *testing.T) {
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "files")
 	w.Press("确定")
-	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	w.Type("id:用户名", "demo")
 
 	// Source dialog file picker.
@@ -379,17 +379,17 @@ func TestFilePickerFields(t *testing.T) {
 	nextPick = keyPath
 	w.Press("id:选择证书私钥")
 
-	w.Press("id:忽略网关证书错误")
+	w.Press("id:忽略 VPN 服务器证书错误")
 	if w.Enabled("id:选择CA 证书路径") {
 		t.Fatal("CA file picker must be disabled when ignoring certificate errors")
 	}
 	if !w.Enabled("id:选择客户端证书") || !w.Enabled("id:选择证书私钥") {
 		t.Fatal("client certificate pickers must remain enabled")
 	}
-	w.Press("id:忽略网关证书错误")
+	w.Press("id:忽略 VPN 服务器证书错误")
 
 	// SSH outbound file pickers.
-	w.Press("出站方式")
+	w.Press("连接方式")
 	w.Press("SSH 隧道")
 	w.Type("id:SSH 主机", "exit-test")
 	w.Press("高级设置")
@@ -439,7 +439,7 @@ network:
 	w := a.Surface("title:UnEasyConnect")
 	w.Press("id:sidebar-panel >> office")
 	w.Press("本机接入")
-	w.Press("统一 SOCKS5")
+	w.Press("SOCKS5共享端口")
 	if w.Exists("id:本地监听地址") {
 		t.Fatal("independent port still visible")
 	}
@@ -493,7 +493,7 @@ network:
 	if err != nil || g.Routes["10.1.2.3:80"] != "office" {
 		t.Fatal(g.Routes, err)
 	}
-	w.Press("独立 SOCKS5")
+	w.Press("SOCKS5独立端口")
 	w.Find("id:本地监听地址")
 }
 
@@ -509,13 +509,13 @@ func TestNewUnifiedSOCKSProfile(t *testing.T) {
 	w.Clear("id:回环监听地址")
 	w.Type("id:回环监听地址", "0.0.0.0:1080")
 	w.Press("保存网络设置")
-	w.Find("text:统一 SOCKS5 需要回环 IP 和非零端口")
+	w.Find("text:SOCKS5共享端口需要回环 IP 和非零端口")
 	w.Clear("id:回环监听地址")
 	w.Type("id:回环监听地址", "127.0.0.1:1098")
 	w.Press("保存网络设置")
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "lab")
-	w.Press("统一 SOCKS5")
+	w.Press("SOCKS5共享端口")
 	w.Press("确定")
 	w.Press("本机接入")
 	w.Find("text:socks5h://127.0.0.1:1098")

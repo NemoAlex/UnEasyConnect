@@ -44,7 +44,7 @@ func probeUnsaved(t *testing.T, spa bool) {
 	w.Type("id:配置名称", "office")
 	w.Press("确定")
 	w.Press("aTrust")
-	w.Type("id:网关地址", srv.URL)
+	w.Type("id:VPN 服务器地址", srv.URL)
 	if spa {
 		udp, err := net.ListenPacket("udp", srv.Listener.Addr().String())
 		if err != nil {
@@ -60,16 +60,16 @@ func probeUnsaved(t *testing.T, spa bool) {
 		}
 	}
 	w.Press("高级设置")
-	w.Press("id:忽略网关证书错误")
-	w.Press("检测网关")
-	result := app.Surface("title:网关检测 · office")
+	w.Press("id:忽略 VPN 服务器证书错误")
+	w.Press("检测 VPN 服务器")
+	result := app.Surface("title:VPN 服务器检测 · office")
 	if spa {
 		app.WaitUntil(time.Second, func() bool { return len(app.Surfaces()) >= 3 })
 		prompt := app.Surface("title:SPA 安全码 · office")
 		prompt.Type("id:SPA 安全码", "j7vU-uv2V-GrJu")
 		prompt.Press("验证")
 	}
-	result.WaitForGone("text:正在读取网关登录信息…", 3*time.Second)
+	result.WaitForGone("text:正在读取 VPN 服务器登录信息…", 3*time.Second)
 	if !strings.Contains(result.Dump(), "手机号短信") {
 		t.Fatal(result.Dump())
 	}
@@ -103,7 +103,7 @@ func TestProbeGatewayCertificate(t *testing.T) {
 			main.Type("id:配置名称", "office")
 			main.Press("确定")
 			main.Press("aTrust")
-			main.Type("id:网关地址", srv.URL)
+			main.Type("id:VPN 服务器地址", srv.URL)
 			main.Type("id:用户名", "demo")
 			main.Type("id:密码", "secret")
 			pin := fmt.Sprintf("%X", sha256.Sum256(srv.Certificate().Raw))
@@ -111,11 +111,11 @@ func TestProbeGatewayCertificate(t *testing.T) {
 			if scenario == "changed" {
 				old := strings.Repeat("12", 32)
 				main.Press("高级设置")
-				main.Type("id:网关证书指纹1", old)
+				main.Type("id:VPN 服务器证书指纹1", old)
 				want = old + ", " + pin
 			}
-			main.Press("检测网关")
-			win := app.Surface("title:网关检测 · office")
+			main.Press("检测 VPN 服务器")
+			win := app.Surface("title:VPN 服务器检测 · office")
 			const action = "加入白名单并重新检测"
 			win.WaitFor(action, 4*time.Second)
 			if !strings.Contains(win.Dump(), pin) || len(app.Surfaces()) != 2 || hits.Load() != 0 {
@@ -129,17 +129,17 @@ func TestProbeGatewayCertificate(t *testing.T) {
 				win.Press("关闭")
 			case "edit", "switch":
 				if scenario == "edit" {
-					main.Type("id:网关地址", ".changed")
+					main.Type("id:VPN 服务器地址", ".changed")
 				} else {
 					app.Post(func() { c.add("other", client.ProfileFile{}) })
 					app.WaitUntil(time.Second, func() bool { return c.path != path })
 				}
 				win.Press(action)
-				win.WaitFor("text:配置已更改或正在连接，请重新检测网关。", time.Second)
+				win.WaitFor("text:配置已更改或正在连接，请重新检测 VPN 服务器。", time.Second)
 				win.Press("关闭")
 			default:
 				win.Press(action)
-				win.WaitForGone("text:正在读取网关登录信息…", 4*time.Second)
+				win.WaitForGone("text:正在读取 VPN 服务器登录信息…", 4*time.Second)
 				if hits.Load() != 1 || !strings.Contains(win.Dump(), "手机号短信") || strings.Contains(win.Dump(), action) {
 					t.Fatal("failed to retry once", win.Dump())
 				}
@@ -158,9 +158,9 @@ func TestProbeGatewayCertificate(t *testing.T) {
 			if !c.dirty || c.file.Connection.TLS.Fingerprint != want || strings.Join(c.rulesDraft.pins, ", ") != want {
 				t.Fatal("missing draft pins")
 			}
-			main.Press("检测网关")
-			again := app.Surface("title:网关检测 · office")
-			again.WaitForGone("text:正在读取网关登录信息…", 4*time.Second)
+			main.Press("检测 VPN 服务器")
+			again := app.Surface("title:VPN 服务器检测 · office")
+			again.WaitForGone("text:正在读取 VPN 服务器登录信息…", 4*time.Second)
 			if hits.Load() != 2 || !strings.Contains(again.Dump(), "手机号短信") {
 				t.Fatal("failed to reuse the draft", again.Dump())
 			}
@@ -185,18 +185,18 @@ func TestSPACodeFollowsGatewayInDraft(t *testing.T) {
 	w.Type("id:配置名称", "office")
 	w.Press("确定")
 	w.Press("aTrust")
-	w.Type("id:网关地址", "https://vpn.example")
+	w.Type("id:VPN 服务器地址", "https://vpn.example")
 	w.Press("id:启用 SPA")
 	w.Type("id:用户名", "demo")
 	w.Type("id:密码", "password")
 	w.Type("id:SPA 安全码", "AbC1-xyZ2-XpQr")
-	w.Type("id:网关地址", ":8443")
+	w.Type("id:VPN 服务器地址", ":8443")
 	if w.Find("id:SPA 安全码").Text != "" {
 		t.Fatal("previous code visible on a different port")
 	}
 	w.Type("id:SPA 安全码", "AbC1-xyZ2-XpQs")
-	w.Clear("id:网关地址")
-	w.Type("id:网关地址", "https://VPN.example:443/")
+	w.Clear("id:VPN 服务器地址")
+	w.Type("id:VPN 服务器地址", "https://VPN.example:443/")
 	w.Press("保存配置")
 	w.Find("text:配置已保存")
 	b, err := os.ReadFile(filepath.Join(dir, "office.yaml"))
@@ -229,7 +229,7 @@ func TestProbeSPAPromptReopen(t *testing.T) {
 	w := app.Surface("title:UnEasyConnect")
 	w.Press("office")
 	for _, action := range []string{"cancel", "close", "invalid"} {
-		w.Press("检测网关")
+		w.Press("检测 VPN 服务器")
 		app.WaitUntil(time.Second, func() bool { return len(app.Surfaces()) == 3 })
 		prompt := app.Surface("title:SPA 安全码 · office")
 		if field := prompt.Find("id:SPA 安全码"); !field.Focused || !field.Input.Masked || field.Text != "" {
@@ -244,8 +244,8 @@ func TestProbeSPAPromptReopen(t *testing.T) {
 			prompt.Type("id:SPA 安全码", "bad")
 			prompt.Press("验证")
 		}
-		result := app.Surface("title:网关检测 · office")
-		result.WaitForGone("text:正在读取网关登录信息…", time.Second)
+		result := app.Surface("title:VPN 服务器检测 · office")
+		result.WaitForGone("text:正在读取 VPN 服务器登录信息…", time.Second)
 		if action == "invalid" && !strings.Contains(result.Dump(), "安全码格式错误") {
 			t.Fatal(result.Dump())
 		}

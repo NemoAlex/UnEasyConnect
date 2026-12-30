@@ -348,7 +348,7 @@ func terminalStepMessage(kind string) string {
 	case "device", "device-apply", "test-device":
 		return "请返回终端继续完成设备验证。"
 	case "alert":
-		return "请返回终端确认网关策略告警。"
+		return "请返回终端确认 VPN 服务器策略告警。"
 	case "password":
 		return "请返回终端继续完成密码修改。"
 	default:

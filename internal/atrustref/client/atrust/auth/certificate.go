@@ -40,7 +40,7 @@ func (s *Session) authenticateCertificate(domain string, secondary bool) (authSt
 	tr := s.client.Transport.(*http.Transport).Clone()
 	defer tr.CloseIdleConnections()
 	if tr.TLSClientConfig.InsecureSkipVerify && tr.TLSClientConfig.VerifyConnection == nil {
-		return authStep{}, errors.New("客户端证书认证需要验证网关身份")
+		return authStep{}, errors.New("客户端证书认证需要验证 VPN 服务器身份")
 	}
 	tr.TLSClientConfig.Certificates = []tls.Certificate{*s.certificate}
 	if tr.DialTLSContext != nil {
@@ -75,7 +75,7 @@ func (s *Session) authenticateCertificate(domain string, secondary bool) (authSt
 		}
 	}
 	if ticket == "" {
-		return authStep{}, errors.New("网关未返回有效的证书认证票据")
+		return authStep{}, errors.New("VPN 服务器未返回有效的证书认证票据")
 	}
 	payload := map[string]string{"ticket": ticket, "skipSecondaryAuth": "0"}
 	if secondary {

@@ -158,9 +158,9 @@ func (c *controller) gatewaySettingsDialog(cx *core.Scope, panel ui.Dialog, canc
 	choices := c.gatewayChoices()
 	options := make([]ui.Option[string], 0, len(choices))
 	for _, choice := range choices {
-		mode := "统一 SOCKS5"
+		mode := modeName("unified_socks")
 		if choice.tun {
-			mode = "TUN"
+			mode = modeName("tun")
 		}
 		options = append(options, ui.Option[string]{Value: choice.id, Label: choice.name, Trailing: text(mode, "text-xs text-text-muted")})
 	}
@@ -197,9 +197,9 @@ func (c *controller) gatewaySettingsDialog(cx *core.Scope, panel ui.Dialog, canc
 		c.redraw()
 	}
 	panel.Style.Width = core.Pt(670)
-	panel.Description = "保存后，请断开所有 TUN 和统一 SOCKS5 连接，再重新连接。"
+	panel.Description = "保存后，请断开所有系统TUN 和 SOCKS5共享端口连接，再重新连接。"
 	panel.Children = []core.Node{
-		box("gap-1.5", text("统一 SOCKS5 监听地址（仅限回环地址）", "text-xs font-medium text-text-muted"),
+		box("gap-1.5", text("SOCKS5共享端口监听地址（仅限回环地址）", "text-xs font-medium text-text-muted"),
 			ui.Input{AutoFocus: true, Label: "回环监听地址", TestID: "回环监听地址", DefaultValue: settings.Listen, Placeholder: client.DefaultGatewayListen, NoAutoCorrect: true,
 				OnChange: func(s string) { settings.Listen = strings.TrimSpace(s); warning.Set("") }, OnSubmit: func(s string) { settings.Listen = strings.TrimSpace(s); save() }}),
 		box("gap-2",
@@ -209,7 +209,7 @@ func (c *controller) gatewaySettingsDialog(cx *core.Scope, panel ui.Dialog, canc
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				revision.Get()
 				if len(options) == 0 && len(rows) == 0 {
-					return text("暂无可选配置。请先在「本机接入」中选择「TUN」或「统一 SOCKS5」并保存配置。", "text-xs text-text-muted")
+					return text("暂无可选配置。请先在「本机接入」中选择「系统TUN」或「SOCKS5共享端口」并保存配置。", "text-xs text-text-muted")
 				}
 				if len(rows) == 0 {
 					return nil

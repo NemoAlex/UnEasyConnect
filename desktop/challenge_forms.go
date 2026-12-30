@@ -180,7 +180,7 @@ func (f challengeForm) inputHint(cx *core.Scope, body *core.View) string {
 	field := f.label
 	if ch.Kind == "bind-phone" {
 		field = "手机号码"
-		body.Children = append(body.Children, text("网关允许首次绑定手机。下一步需发送短信并完成验证，手机号不会保存到本地配置。", "text-sm"))
+		body.Children = append(body.Children, text("VPN 服务器允许首次绑定手机。下一步需发送短信并完成验证，手机号不会保存到本地配置。", "text-sm"))
 	}
 	if ch.Kind == "cert-password" {
 		body.Children = append(body.Children, text("仅在本机解锁客户端证书，密码不会保存。", "text-sm"))
@@ -215,7 +215,7 @@ func (f challengeForm) loginHint(cx *core.Scope, ctx context.Context, body *core
 		body.Children = append(body.Children, text("确认使用本机官方客户端在 "+login.Host+" 上的当前账号登录。请先核对官方客户端显示的账号。", "text-sm"))
 		if ch.Kind == "portal" {
 			body.Children = append(body.Children, ui.Button{
-				Text: "打开网关门户，登录并启动官方客户端", Icon: lucide.ExternalLink, IconSize: 13.5,
+				Text: "打开 VPN 服务器门户，登录并启动官方客户端", Icon: lucide.ExternalLink, IconSize: 13.5,
 				Variant: ui.ButtonPrimary, Style: core.Style{AlignSelf: core.AlignStart},
 				OnPress: func() { cx.OpenURL(ch.LoginURL, nil) },
 			})
@@ -229,7 +229,7 @@ func (f challengeForm) loginHint(cx *core.Scope, ctx context.Context, body *core
 				Variant: ui.ButtonPrimary, Style: core.Style{AlignSelf: core.AlignStart},
 				OnPress: func() { cx.OpenURL(page.URL, nil) },
 			},
-			text("若未自动继续，可粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享回调地址。", "text-xs text-text-muted"))
+			text("若未自动继续，可粘贴本次登录的完整 VPN 服务器 HTTPS 回调地址。请勿分享回调地址。", "text-xs text-text-muted"))
 		watchScanPage(cx, page, func(result browserlogin.Result) {
 			if ctx.Err() != nil {
 				return
@@ -242,9 +242,9 @@ func (f challengeForm) loginHint(cx *core.Scope, ctx context.Context, body *core
 	} else if ch.LoginURL != "" {
 		field = "完整回调地址"
 		login, _ := url.Parse(ch.LoginURL)
-		hint := "核对登录站点后在浏览器中登录。完成认证后，将本次 HTTPS 网关回调地址粘贴到下方。请勿分享回调地址。"
+		hint := "核对登录站点后在浏览器中登录。完成认证后，将本次 VPN 服务器 HTTPS 回调地址粘贴到下方。请勿分享回调地址。"
 		if ch.Scan != nil {
-			hint = "核对登录站点后，在浏览器中用" + ch.Scan.Name + "登录，再粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享登录链接或回调地址。"
+			hint = "核对登录站点后，在浏览器中用" + ch.Scan.Name + "登录，再粘贴本次登录的完整 VPN 服务器 HTTPS 回调地址。请勿分享登录链接或回调地址。"
 		}
 		body.Children = append(body.Children,
 			text(hint, "text-sm"),

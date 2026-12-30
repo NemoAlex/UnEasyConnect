@@ -240,7 +240,7 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 		}
 		if seen[key] {
 			if auth.BrowserLogin(kind) {
-				return loginTarget{}, errors.New("aTrust 同域登录入口缺少唯一的 authId，请核对网关配置")
+				return loginTarget{}, errors.New("aTrust 同域登录入口缺少唯一的 authId，请核对 VPN 服务器配置")
 			}
 			continue
 		}
@@ -270,7 +270,7 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 			return loginTarget{}, entryErr
 		}
 		if c.PinDomain || c.domain != "" {
-			return loginTarget{}, errors.New("未找到指定认证域下的登录入口，请重新检测网关")
+			return loginTarget{}, errors.New("未找到指定认证域下的登录入口，请重新检测 VPN 服务器")
 		}
 		var methods []string
 		for _, info := range infos {
@@ -280,9 +280,9 @@ func (c *Client) chooseDomain(ctx context.Context, infos []auth.AuthInfo) (login
 			}
 		}
 		if len(methods) == 0 {
-			return loginTarget{}, errors.New("aTrust 网关未返回登录方式")
+			return loginTarget{}, errors.New("aTrust VPN 服务器未返回登录方式")
 		}
-		return loginTarget{}, errors.New("aTrust 网关未提供" + LoginMethodName(kind) + "登录，可用方式：" + strings.Join(methods, "、"))
+		return loginTarget{}, errors.New("aTrust VPN 服务器未提供" + LoginMethodName(kind) + "登录，可用方式：" + strings.Join(methods, "、"))
 	case 1:
 		return domains[0], nil
 	}
@@ -659,7 +659,7 @@ func (c *Client) Close() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			if err := c.session.Logout(ctx); err != nil && !errors.Is(err, auth.ErrSessionInvalid) {
-				log.Print("aTrust 未能确认网关注销")
+				log.Print("aTrust 未能确认 VPN 服务器注销")
 			}
 		}
 		c.session.Close()

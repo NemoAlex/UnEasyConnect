@@ -57,7 +57,7 @@ func providerEntry(raw, method string, portal *url.URL) (*url.URL, error) {
 }
 
 func providerCallback(raw string, entry, portal *url.URL) (url.Values, error) {
-	invalid := errors.New("TopSAP 扫码回调与当前网关或登录请求不匹配，请重新登录")
+	invalid := errors.New("TopSAP 扫码回调与当前 VPN 服务器或登录请求不匹配，请重新登录")
 	if len(raw) > 8192 || strings.ContainsAny(raw, "\\#") {
 		return nil, invalid
 	}
@@ -121,7 +121,7 @@ func (c *Client) loginProvider(ctx context.Context) error {
 	}
 	cookies := (&http.Response{Header: h}).Cookies()
 	if c.method == "qywechat" && h.Get("Location") != "" {
-		invalid := errors.New("TopSAP 企业微信登录未返回有效的网关会话")
+		invalid := errors.New("TopSAP 企业微信登录未返回有效的 VPN 服务器会话")
 		dest, err := portal.Parse(h.Get("Location"))
 		if err != nil || len(h.Values("Location")) != 1 || !samePortal(dest, &portal) || strings.Contains(h.Get("Location"), "\\") {
 			return invalid

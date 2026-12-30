@@ -12,6 +12,40 @@ import (
 	"uneasyconnect/internal/client"
 )
 
+func TestAccessModeOrder(t *testing.T) {
+	for shared, want := range map[bool]string{
+		true:  "tun,系统TUN,unified_socks,SOCKS5共享端口,socks,SOCKS5独立端口",
+		false: "tun,系统TUN,socks,SOCKS5独立端口",
+	} {
+		if got := strings.Join(accessModes(shared), ","); got != want {
+			t.Fatalf("access modes with shared=%t: %s", shared, got)
+		}
+	}
+}
+
+func TestAccessModeHints(t *testing.T) {
+	dir := t.TempDir()
+	app := nsgotest.StartApp(t, func(cx *core.Scope) { start(cx, dir) },
+		nsgotest.Storage(map[string]string{}),
+		nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	w := app.Surface("title:UnEasyConnect")
+	check := func() {
+		t.Helper()
+		w.Press("系统TUN")
+		w.Find("text:应用无需设置代理，系统按分流规则将流量转给 VPN。需要管理员授权。")
+		w.Press("SOCKS5共享端口")
+		w.Find("text:多个VPN共用一个端口，根据分流规则，自动分发流量。仅支持TCP。")
+		w.Press("SOCKS5独立端口")
+		w.Find("text:每个VPN单独监听一个端口。支持TCP和UDP。")
+	}
+	w.Press("id:添加配置")
+	w.Type("id:配置名称", "office")
+	check()
+	w.Press("确定")
+	w.Press("本机接入")
+	check()
+}
+
 func TestUnifiedATrustCAS(t *testing.T) {
 	dir := t.TempDir()
 	var c *controller
@@ -20,12 +54,12 @@ func TestUnifiedATrustCAS(t *testing.T) {
 	w.Press("id:添加配置")
 	w.Type("id:配置名称", "review")
 	w.Press("aTrust")
-	w.Press("统一 SOCKS5")
+	w.Press("SOCKS5共享端口")
 	w.Press("确定")
-	w.Type("id:网关地址", "https://vpn.example")
+	w.Type("id:VPN 服务器地址", "https://vpn.example")
 	w.Press("浏览器登录")
 	w.Press("本机接入")
-	if c.file.Network.Mode != "socks" || w.Exists("统一 SOCKS5") {
+	if c.file.Network.Mode != "socks" || w.Exists("SOCKS5共享端口") {
 		t.Fatal("CAS cannot use the unified gateway")
 	}
 	w.Press("保存配置")
@@ -59,7 +93,7 @@ func TestExternalModeLabel(t *testing.T) {
 		t.Fatal("stale connection updated")
 	}
 	t.Logf("mode not available in the unresolved profile, label=%q", label)
-	if !strings.Contains(label, "统一 SOCKS5") {
+	if !strings.Contains(label, "SOCKS5共享端口") {
 		t.Error("runtime mode missing from UI event")
 	}
 }
@@ -92,13 +126,13 @@ func TestExternalProtocolEditor(t *testing.T) {
 	w := a.Surface("title:UnEasyConnect")
 	w.Press("配置")
 	w.Press("高级设置")
-	if !w.Enabled("id:网关证书指纹1") {
+	if !w.Enabled("id:VPN 服务器证书指纹1") {
 		t.Fatal("unresolved verification value disabled fingerprint editing")
 	}
 	pin := strings.Repeat("ab", 32)
-	w.Type("id:网关证书指纹1", pin)
+	w.Type("id:VPN 服务器证书指纹1", pin)
 	w.Press("本机接入")
-	w.Press("统一 SOCKS5")
+	w.Press("SOCKS5共享端口")
 	c.ensureAccessMode()
 	if c.file.Network.Mode != "unified_socks" || w.Exists("id:本地监听地址") {
 		t.Fatal("unknown protocol forced independent SOCKS")

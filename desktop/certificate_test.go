@@ -46,7 +46,7 @@ func TestDesktopCertificate(t *testing.T) {
 			if hits.Load() != 0 {
 				t.Fatal("request before confirmation")
 			}
-			win := app.Surface("title:确认网关证书 · office")
+			win := app.Surface("title:确认 VPN 服务器证书 · office")
 			if scenario == "changed" {
 				win.Find("text:证书指纹已变更，请重新核对")
 			}
@@ -114,7 +114,7 @@ func TestDesktopCertificateSelection(t *testing.T) {
 				go func() { result <- c.ConfirmCertificates(ctx, "office", request) }()
 			}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 			app.WaitUntil(time.Second, func() bool { return c.sessions["office"].state == "等待确认证书" })
-			win := app.Surface("title:确认网关证书 · office")
+			win := app.Surface("title:确认 VPN 服务器证书 · office")
 			if !win.Exists("text:证书指纹已变更，请单独核对并勾选") {
 				t.Fatal("missing changed certificate warning")
 			}

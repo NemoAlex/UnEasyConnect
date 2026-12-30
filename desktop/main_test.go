@@ -59,7 +59,7 @@ func TestTraySettings(t *testing.T) {
 	window.Type("id:配置名称", "sample")
 	window.Press("确定")
 	path := filepath.Join(dir, "sample.yaml")
-	window.Type("id:网关地址", "https://vpn.example.com")
+	window.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	window.Type("id:用户名", "demo")
 	window.Type("id:密码", "example")
 	window.Press("保存配置")
@@ -86,15 +86,15 @@ func TestTraySettings(t *testing.T) {
 	checkAdvancedHeight()
 	window.Press("高级设置")
 	checkAdvancedHeight()
-	ignoreY := window.Find("id:忽略网关证书错误").Bounds().Origin.Y
-	pinY := window.Find("id:网关证书指纹1").Bounds().Origin.Y
+	ignoreY := window.Find("id:忽略 VPN 服务器证书错误").Bounds().Origin.Y
+	pinY := window.Find("id:VPN 服务器证书指纹1").Bounds().Origin.Y
 	caY := window.Find("id:CA 证书路径").Bounds().Origin.Y
 	if ignoreY >= pinY || pinY >= caY {
 		t.Fatalf("expected ignore switch above fingerprint above CA, got y = %v, %v, %v", ignoreY, pinY, caY)
 	}
-	window.Type("id:网关证书指纹1", strings.Repeat("af", 32))
+	window.Type("id:VPN 服务器证书指纹1", strings.Repeat("af", 32))
 	window.Find("text:有未保存的修改")
-	if window.Enabled("id:CA 证书路径") || !window.Enabled("id:忽略网关证书错误") {
+	if window.Enabled("id:CA 证书路径") || !window.Enabled("id:忽略 VPN 服务器证书错误") {
 		t.Fatal("fingerprint should disable only the CA field")
 	}
 	window.Press("保存配置")
@@ -102,8 +102,8 @@ func TestTraySettings(t *testing.T) {
 	if err != nil || saved.Connection.TLS.Fingerprint != strings.Repeat("af", 32) {
 		t.Fatal("fingerprint did not round-trip", err)
 	}
-	window.Press("id:忽略网关证书错误")
-	if window.Enabled("id:网关证书指纹1") || window.Enabled("id:CA 证书路径") {
+	window.Press("id:忽略 VPN 服务器证书错误")
+	if window.Enabled("id:VPN 服务器证书指纹1") || window.Enabled("id:CA 证书路径") {
 		t.Fatal("ignoring errors should disable both verification fields")
 	}
 	if nsgotest.Target() != "" {
@@ -114,11 +114,11 @@ func TestTraySettings(t *testing.T) {
 	if err != nil || saved.Connection.TLS.Fingerprint != "" {
 		t.Fatal("ignored fingerprint persisted", err)
 	}
-	window.Press("id:忽略网关证书错误")
-	if !window.Enabled("id:网关证书指纹1") || window.Enabled("id:CA 证书路径") {
+	window.Press("id:忽略 VPN 服务器证书错误")
+	if !window.Enabled("id:VPN 服务器证书指纹1") || window.Enabled("id:CA 证书路径") {
 		t.Fatal("switching back should restore the fingerprint")
 	}
-	window.Clear("id:网关证书指纹1")
+	window.Clear("id:VPN 服务器证书指纹1")
 	server := httptest.NewTLSServer(nil)
 	defer server.Close()
 	if err := os.WriteFile(filepath.Join(dir, "office.pem"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw}), 0600); err != nil {
@@ -126,7 +126,7 @@ func TestTraySettings(t *testing.T) {
 	}
 	window.Type("id:CA 证书路径", "office.pem")
 	for _, wantVerify := range []bool{false, true} {
-		window.Press("id:忽略网关证书错误")
+		window.Press("id:忽略 VPN 服务器证书错误")
 		if window.Enabled("id:CA 证书路径") != wantVerify {
 			t.Fatalf("expected CA field enabled = %t", wantVerify)
 		}
@@ -155,8 +155,8 @@ func TestTraySettings(t *testing.T) {
 		return [4]core.Points{
 			window.Find("本机接入").Bounds().Size.Width,
 			window.Find("域名解析").Bounds().Size.Width,
-			window.Find("出站方式").Bounds().Size.Width,
-			window.Find("VPN 网关").Bounds().Size.Width,
+			window.Find("连接方式").Bounds().Size.Width,
+			window.Find("VPN 服务器").Bounds().Size.Width,
 		}
 	}
 	before := stepWidths()
@@ -186,17 +186,17 @@ func TestTraySettings(t *testing.T) {
 	if nsgotest.Target() != "" {
 		window.Screenshot("access-default")
 	}
-	window.Press("系统 TUN")
+	window.Press("系统TUN")
 	window.Find("text:连接时按系统提示临时授权。最后一个 TUN 连接断开后，辅助进程自动退出。")
 	window.Press("分流规则")
 	window.Find("text:路由模式")
 	window.Press("自定义")
 	window.Find("text:包含网段")
-	window.Press("网关下发")
+	window.Press("VPN 服务器下发")
 	if nsgotest.Target() != "" {
 		window.Screenshot("routing-default")
 	}
-	window.Press("出站方式")
+	window.Press("连接方式")
 	window.Find("text:秒")
 	if nsgotest.Target() != "" {
 		window.Screenshot("outbound-default")
@@ -231,7 +231,7 @@ func TestTraySettings(t *testing.T) {
 	if err != nil || saved.Connection.UseProxy || saved.Connection.ProxyURL != "" {
 		t.Fatal("direct mode retained proxy", err)
 	}
-	window.Press("VPN 网关")
+	window.Press("VPN 服务器")
 	if !window.Enabled("连接") {
 		t.Fatal("saved profile cannot connect")
 	}

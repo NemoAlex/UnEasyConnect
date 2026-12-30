@@ -452,7 +452,7 @@ func (c *controller) save() bool {
 func (c *controller) prepareEditor() bool {
 	_, externalHID := c.file.Sources["vpn.easyconnect.hid.id"]
 	if ec := c.file.VPN.EasyConnect; ec != nil && ec.HID != nil && strings.TrimSpace(ec.HID.ID) == "" && !externalHID {
-		c.tab.Set("VPN 网关")
+		c.tab.Set("VPN 服务器")
 		c.setNotice(noticeError, "请填写硬件特征码或关闭手动指定")
 		return false
 	}
@@ -469,7 +469,7 @@ func (c *controller) prepareEditor() bool {
 		} else {
 			d, err := time.ParseDuration(seconds + "s")
 			if err != nil || d <= 0 || strings.Trim(seconds, "0123456789.") != "" {
-				c.tab.Set("出站方式")
+				c.tab.Set("连接方式")
 				c.setNotice(noticeError, "连接超时请填写大于 0 的秒数")
 				return false
 			}
@@ -481,7 +481,7 @@ func (c *controller) prepareEditor() bool {
 	}
 	raw, err := c.proxy.encode()
 	if err != nil {
-		c.tab.Set("出站方式")
+		c.tab.Set("连接方式")
 		c.setNotice(noticeError, err.Error())
 		return false
 	}

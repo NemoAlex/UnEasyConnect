@@ -637,7 +637,7 @@ func hidStepSucceeded(stage hidStage, fields map[string]string) bool {
 
 func hidDiagnostic(stage hidStage, fields map[string]string, parseErr error) error {
 	if parseErr != nil {
-		return fmt.Errorf("EasyConnect 硬件特征码认证未通过（%s：无法解析网关响应）", stage)
+		return fmt.Errorf("EasyConnect 硬件特征码认证未通过（%s：无法解析 VPN 服务器响应）", stage)
 	}
 	code := func(key string) string {
 		v := fields[key]
@@ -677,7 +677,7 @@ func (c *Client) authenticateHID(ctx context.Context, allowEnrollment bool) ([]b
 	// Result=1 indicates gateway auto-collect / enrollment mode (submithid.csp).
 	if cfg["Result"] == "1" {
 		if !allowEnrollment {
-			return nil, "", errors.New("网关要求登记此设备，请手动重新连接")
+			return nil, "", errors.New("VPN 服务器要求登记此设备，请手动重新连接")
 		}
 		return c.submitHID(ctx, id)
 	}

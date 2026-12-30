@@ -295,7 +295,7 @@ func (s *session) configureNetwork(cfg *Config) error {
 			continue
 		}
 		if !maps.Equal(settings.Routes, peer.settings.Routes) {
-			return &sessionConflict{errors.New("网络冲突规则已修改，请先断开所有 TUN 和统一 SOCKS5 连接，再重新连接。")}
+			return &sessionConflict{errors.New("网络冲突规则已修改，请先断开所有系统TUN 和 SOCKS5共享端口连接，再重新连接。")}
 		}
 		if peer.routeOwner == owner {
 			for _, id := range settings.Routes {

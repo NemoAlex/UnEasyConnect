@@ -38,7 +38,7 @@ func TestSMSChallenge(t *testing.T) {
 					case "expired":
 						return easyconnect.SMSResendStatus{}, expired
 					case "unsupported":
-						return easyconnect.SMSResendStatus{Message: "网关不支持重新发送", Disabled: true}, nil
+						return easyconnect.SMSResendStatus{Message: "VPN 服务器不支持重新发送", Disabled: true}, nil
 					default:
 						return easyconnect.SMSResendStatus{Message: "已请求发送，请留意手机短信", RetryAt: time.Now().Add(time.Minute)}, nil
 					}
@@ -85,7 +85,7 @@ func TestSMSChallenge(t *testing.T) {
 			if !win.Find("id:短信验证码").Focused {
 				t.Fatal("resend should return focus to the SMS field")
 			}
-			win.Find("text:正在请求网关发送短信")
+			win.Find("text:正在请求 VPN 服务器发送短信")
 			if win.Enabled("id:重新发送") || win.Enabled(`text:"验证"`) || !win.Enabled("取消") {
 				t.Fatal("only cancellation should be available while sending")
 			}
@@ -101,7 +101,7 @@ func TestSMSChallenge(t *testing.T) {
 			default:
 				close(release)
 				if scenario == "unsupported" {
-					win.WaitFor("text:网关不支持重新发送", time.Second)
+					win.WaitFor("text:VPN 服务器不支持重新发送", time.Second)
 					app.Advance(2 * time.Second)
 				} else {
 					win.WaitFor("text:已请求发送", time.Second)

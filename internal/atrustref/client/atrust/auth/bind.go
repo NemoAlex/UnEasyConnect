@@ -69,7 +69,7 @@ func (s *Session) bindAuthDevice() (authStep, error) {
 			s.deviceUnbindSent = true
 		case deviceNeedApply:
 			if s.deviceApplySent {
-				return authStep{}, errors.New("网关再次要求提交可信设备申请，请核对申请状态")
+				return authStep{}, errors.New("VPN 服务器再次要求提交可信设备申请，请核对申请状态")
 			}
 			if s.nonInteractive || s.challengeHandler == nil {
 				return authStep{}, errors.New("需要申请添加可信设备，请手动连接并填写申请理由")
@@ -77,7 +77,7 @@ func (s *Session) bindAuthDevice() (authStep, error) {
 			message := "添加可信设备需经管理员审批。请填写 5 至 1024 个字符的申请理由。"
 			if tips := strings.TrimSpace(result.Data.Tips); tips != "" && len([]rune(tips)) <= 120 &&
 				!strings.Contains(tips, "<") && strings.IndexFunc(tips, func(r rune) bool { return !unicode.IsPrint(r) }) < 0 {
-				message += "\n网关提示：" + tips
+				message += "\nVPN 服务器提示：" + tips
 			}
 			answer, err := s.challengeHandler.HandleCodeChallenge(authchallenge.CodeChallenge{
 				Kind:    authchallenge.CodeDeviceApply,
@@ -103,7 +103,7 @@ func (s *Session) bindAuthDevice() (authStep, error) {
 		case 0:
 			step := authStepFromData(result.Data.authStepData)
 			if step.Service == "auth/bindAuthDevice" {
-				return authStep{}, errors.New("网关未返回下一步可信设备绑定指引，请核对绑定状态")
+				return authStep{}, errors.New("VPN 服务器未返回下一步可信设备绑定指引，请核对绑定状态")
 			}
 			return step, nil
 		default:

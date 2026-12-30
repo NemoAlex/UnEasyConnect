@@ -116,7 +116,7 @@ func (refs Sources) authorize(ctx context.Context, path string, confirm ConfirmS
 	}
 	slices.Sort(keys)
 	var b strings.Builder
-	fmt.Fprintf(&b, "配置 %q 将读取以下来源。仅在信任配置和目标网关时允许。\n", path)
+	fmt.Fprintf(&b, "配置 %q 将读取以下来源。仅在信任配置和目标 VPN 服务器时允许。\n", path)
 	for _, k := range keys {
 		s := refs[k]
 		switch {

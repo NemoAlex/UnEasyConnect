@@ -33,7 +33,7 @@ import (
 var ErrSessionExpired = protocol.ErrSessionExpired
 
 // ErrSessionTerminated is an explicit server logout, not a transport failure.
-var ErrSessionTerminated = errors.New("EasyConnect 网关已主动结束此会话")
+var ErrSessionTerminated = errors.New("EasyConnect VPN 服务器已主动结束此会话")
 
 // ErrLoginUnconfirmed prevents replay when the gateway may have received a credential.
 var ErrLoginUnconfirmed = errors.New("EasyConnect 登录结果未确认，请手动连接")
@@ -298,7 +298,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 			return errors.New("EasyConnect 设备登记后请手动重新连接证书账号")
 		}
 		if auth["StartAuth"] == "5" {
-			return errors.New("EasyConnect 网关要求 USB-Key，无法使用文件证书登录")
+			return errors.New("EasyConnect VPN 服务器要求 USB-Key，无法使用文件证书登录")
 		}
 		reply, err := c.additionalAuth(ctx, map[string]string{"NextService": "auth/logincert"}, false)
 		if err != nil {
@@ -311,10 +311,10 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 		return err
 	}
 	if methods.PasswordDisabled {
-		return errors.New("EasyConnect 网关已禁用普通账号密码登录，请检测网关并选择其他登录方式")
+		return errors.New("EasyConnect VPN 服务器已禁用普通账号密码登录，请检测 VPN 服务器并选择其他登录方式")
 	}
 	if !methods.PasswordAuth {
-		return errors.New("EasyConnect 未确认账号密码登录入口，请检测网关并核对登录方式")
+		return errors.New("EasyConnect 未确认账号密码登录入口，请检测 VPN 服务器并核对登录方式")
 	}
 	reply, err := c.submitPassword(ctx, auth, username, password, verifyOnly, "")
 	if err != nil {
@@ -322,7 +322,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	}
 	if auth["RndImg"] != "1" && newCaptchaRequired(reply) {
 		if verifyOnly || c.nonInteractive || c.challenge == nil {
-			return errors.New("EasyConnect 网关已启用图形验证码，请核对账号密码后手动连接")
+			return errors.New("EasyConnect VPN 服务器已启用图形验证码，请核对账号密码后手动连接")
 		}
 		if err := c.updateAuthSession(reply); err != nil {
 			return err
@@ -358,7 +358,7 @@ func (c *Client) login(ctx context.Context, username, password string, verifyOnl
 	case "", "1", "20021", "20029":
 	case "2":
 		if !hasNextAuth(reply) {
-			return errors.New("EasyConnect 网关未返回下一步认证方式")
+			return errors.New("EasyConnect VPN 服务器未返回下一步认证方式")
 		}
 	default:
 		return errors.New("VPN rejected username/password authentication")
@@ -413,7 +413,7 @@ func (c *Client) submitPassword(ctx context.Context, auth map[string]string, use
 	}
 	encrypted, err := rsa.EncryptPKCS1v15(rand.Reader, key, []byte(secret))
 	if err != nil {
-		return nil, errors.New("cannot encrypt password using gateway key")
+		return nil, errors.New("cannot encrypt password using VPN server key")
 	}
 
 	// Headers are written before the form body. Once that starts, a failed

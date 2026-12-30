@@ -160,8 +160,8 @@ func testATrustTunnelCertificate(t *testing.T, prefix, choice string) {
 	main := app.Surface("title:UnEasyConnect")
 	if probeFirst {
 		main.Press("office")
-		main.Press("检测网关")
-		win := app.Surface("title:网关检测 · office")
+		main.Press("检测 VPN 服务器")
+		win := app.Surface("title:VPN 服务器检测 · office")
 		win.WaitFor("加入白名单并重新检测", 4*time.Second)
 		win.Find("text:" + wantPortal)
 		win.Press("加入白名单并重新检测")
@@ -181,7 +181,7 @@ func testATrustTunnelCertificate(t *testing.T, prefix, choice string) {
 				t.Fatal("tunnel traffic before confirmation", n.address)
 			}
 		}
-		return app.Surface("title:确认网关证书 · office")
+		return app.Surface("title:确认 VPN 服务器证书 · office")
 	}
 	var cancelled int32
 	if choice == "" {

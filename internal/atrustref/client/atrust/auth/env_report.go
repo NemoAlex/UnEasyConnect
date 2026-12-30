@@ -82,7 +82,7 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 		return nil, fmt.Errorf("aTrust 终端策略响应无效")
 	}
 	if *re.Code != 0 {
-		return nil, fmt.Errorf("aTrust 终端策略查询失败（网关错误码 %d）", *re.Code)
+		return nil, fmt.Errorf("aTrust 终端策略查询失败（VPN 服务器错误码 %d）", *re.Code)
 	}
 	return &re.Data, nil
 }
@@ -155,7 +155,7 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 		return fmt.Errorf("aTrust 环境上报响应无效")
 	}
 	if *re.Code != 0 {
-		return fmt.Errorf("aTrust 环境上报失败（网关错误码 %d）", *re.Code)
+		return fmt.Errorf("aTrust 环境上报失败（VPN 服务器错误码 %d）", *re.Code)
 	}
 	return nil
 }

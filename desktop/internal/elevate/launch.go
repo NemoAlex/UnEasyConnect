@@ -12,8 +12,8 @@ import (
 	"uneasyconnect/internal/systemtun"
 )
 
-var ErrCanceled = errors.New("已取消系统 TUN 授权")
-var errDenied = errors.New("未获得系统 TUN 授权。请重新连接并完成授权。若没有出现授权框，请检查桌面 polkit 认证代理。")
+var ErrCanceled = errors.New("已取消系统TUN 授权")
+var errDenied = errors.New("未获得系统TUN 授权。请重新连接并完成授权。若没有出现授权框，请检查桌面 polkit 认证代理。")
 
 const helperFlag = "--temporary-tun-helper"
 

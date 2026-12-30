@@ -48,7 +48,7 @@ func (e *AuthError) Error() string {
 // Meanings verified against the supplied official Linux client's zh_cn.js.
 // Keep messages local: gateway responses can contain credentials or cookies.
 var authErrorReasons = map[int]string{
-	-40000: "无法连接 VPN 网关",
+	-40000: "无法连接 VPN 服务器",
 	-40014: "用户名或密码为空",
 	-40016: "请输入图形验证码",
 	-40018: "图形验证码错误",
@@ -76,7 +76,7 @@ var authErrorReasons = map[int]string{
 	-40053: "可信认证失败",
 	-40054: "可信认证及设备标识校验失败",
 	-40055: "设备特征码校验失败，可能需要管理员审核",
-	-40226: "新密码不符合网关密码策略",
+	-40226: "新密码不符合 VPN 服务器密码策略",
 	-40058: "新密码长度不足",
 	-40059: "新密码需要包含大写字母",
 	-40060: "新密码需要包含小写字母",
@@ -86,14 +86,14 @@ var authErrorReasons = map[int]string{
 	-40064: "账号不允许修改密码",
 	-40077: "账号已在其他设备登录，请手动连接并确认是否结束旧会话",
 	-40078: "原密码错误，无法修改密码",
-	-40079: "网关不允许密码认证",
+	-40079: "VPN 服务器不允许密码认证",
 	-40080: "用户名或密码错误",
 	-40081: "用户名或密码错误",
 	-40082: "客户端证书认证失败",
 	-40091: "账号已过期",
 	-40094: "无法连接认证服务器",
 	-40095: "与认证服务器通信失败",
-	-40144: "网关尚未收到扫码确认",
+	-40144: "VPN 服务器尚未收到扫码确认",
 	-40145: "登录二维码无效",
 	-40146: "登录二维码已过期，请重新连接",
 	-40190: "需要绑定 TOTP，请手动连接并用身份验证器扫码",
@@ -459,22 +459,22 @@ func passwordForm(user, password string) url.Values {
 func (p ProbeResult) LoginPolicyError() error {
 	switch {
 	case p.Version != "ngvone":
-		return errors.New("TopSAP 仅支持 NG 网关（ngvone）")
+		return errors.New("TopSAP 仅支持 NG 型 VPN 服务器（ngvone）")
 	case p.ClientCheck != "off":
-		return errors.New("TopSAP 网关要求登录前客户端检查，当前不支持，请使用官方客户端")
+		return errors.New("TopSAP VPN 服务器要求登录前客户端检查，当前不支持，请使用官方客户端")
 	case p.LoginMethod == "" && p.Password != "on":
-		return errors.New("TopSAP 网关未开启账号密码登录")
+		return errors.New("TopSAP VPN 服务器未开启账号密码登录")
 	case p.LoginMethod == "cert" && p.Certificate != "on":
-		return errors.New("TopSAP 网关未开启用户证书登录")
+		return errors.New("TopSAP VPN 服务器未开启用户证书登录")
 	case p.LoginMethod == "twofactor" && p.TwoFactor != "on":
-		return errors.New("TopSAP 网关未开启证书加密码登录")
+		return errors.New("TopSAP VPN 服务器未开启证书加密码登录")
 	case p.LoginMethod == "dingtalk" || p.LoginMethod == "qywechat":
 		if p.OAuthSwitch != "on" || p.oauthURL == "" || (p.Provider == "dingtalk") != (p.LoginMethod == "dingtalk") {
-			return errors.New("TopSAP 网关未提供选中的第三方扫码方式")
+			return errors.New("TopSAP VPN 服务器未提供选中的第三方扫码方式")
 		}
 	}
 	if (p.LoginMethod == "" || p.LoginMethod == "sms") && p.Captcha != "auto" && p.Captcha != "off" && p.Captcha != "on" {
-		return errors.New("TopSAP 网关的图形验证码策略不受支持")
+		return errors.New("TopSAP VPN 服务器的图形验证码策略不受支持")
 	}
 	return nil
 }

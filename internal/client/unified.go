@@ -77,7 +77,7 @@ type unifiedPeer struct {
 func (s *session) joinUnified(cfg *Config) error {
 	u := cfg.unified
 	if strings.TrimSpace(cfg.Username) == "" || strings.TrimSpace(cfg.unifiedOwner()) == "" {
-		return errors.New("统一 SOCKS5 网关需要有效的连接标识和账号")
+		return errors.New("SOCKS5共享端口需要有效的连接标识和账号")
 	}
 	if err := u.validate(); err != nil {
 		return err
@@ -107,15 +107,15 @@ func (s *session) joinUnified(cfg *Config) error {
 		}()
 	}
 	if h.config.Listen != u.Listen || !maps.Equal(h.config.Routes, u.Routes) {
-		return errors.New("统一入口冲突，请核对监听地址和冲突归属表")
+		return errors.New("SOCKS5共享端口冲突，请核对监听地址和冲突归属表")
 	}
 	id := cfg.unifiedOwner()
 	identity := unifiedIdentity{cfg.Protocol, cfg.Server, cfg.Username, cfg.ATrustDomain}
 	if old, ok := h.identities[id]; ok && old != identity {
-		return errors.New("统一入口连接标识已绑定其他网关、协议、账号或认证域，请设置不同的 network.unified_id")
+		return errors.New("SOCKS5共享端口连接标识已绑定其他 VPN 服务器、协议、账号或认证域，请设置不同的 network.unified_id")
 	}
 	if h.members[id] != nil && h.members[id] != s {
-		return errors.New("统一入口连接标识重复，请设置不同的 network.unified_id")
+		return errors.New("SOCKS5共享端口连接标识重复，请设置不同的 network.unified_id")
 	}
 	// Preserve old server-address rules across reconnects. Never let
 	// a disconnect silently transfer an ambiguous rule to another account.

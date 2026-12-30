@@ -60,7 +60,7 @@ func TestWeComChallengeWindow(t *testing.T) {
 			if scenario == "automatic" || scenario == "direct" {
 				first := "请用企业微信扫码，在手机上确认后将自动继续登录。"
 				if scenario == "direct" {
-					first = "核对登录站点后，在浏览器中用企业微信登录，再粘贴本次登录的完整 HTTPS 网关回调地址。请勿分享登录链接或回调地址。"
+					first = "核对登录站点后，在浏览器中用企业微信登录，再粘贴本次登录的完整 VPN 服务器 HTTPS 回调地址。请勿分享登录链接或回调地址。"
 				}
 				for _, size := range [][2]core.Points{{520, 390}, {380, 300}} {
 					win.Resize(size[0], size[1])

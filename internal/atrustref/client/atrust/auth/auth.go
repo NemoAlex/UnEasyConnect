@@ -553,7 +553,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 				continue
 			}
 			if foundAuthInfo != nil {
-				return LoginResult{}, errors.New("aTrust 登录入口不唯一，请重新检测网关")
+				return LoginResult{}, errors.New("aTrust 登录入口不唯一，请重新检测 VPN 服务器")
 			}
 			foundAuthInfo = &authInfo
 			if !needsURL {
@@ -564,7 +564,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	if foundAuthInfo == nil {
 		if needsURL && entryErr == nil {
 			diag.Printf(s.ctx, "atrust.selection method=%s result=not_found", diag.Endpoint(method.AuthType()))
-			return LoginResult{}, errors.New("未找到所选的 aTrust 登录入口，请重新检测网关并核对认证域")
+			return LoginResult{}, errors.New("未找到所选的 aTrust 登录入口，请重新检测 VPN 服务器并核对认证域")
 		}
 		if entryErr != nil {
 			return LoginResult{}, entryErr

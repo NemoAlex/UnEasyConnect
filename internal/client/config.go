@@ -232,12 +232,12 @@ func parseTOTPSecret(input string) (string, error) {
 func (c *Config) validateGateway() error {
 	u, e := url.Parse(c.Server)
 	if e != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("vpn.server must be an HTTPS gateway URL")
+		return errors.New("vpn.server must be an HTTPS VPN server URL")
 	}
 	if u.Port() != "" {
 		port, e := strconv.Atoi(u.Port())
 		if e != nil || port < 1 || port > 65535 {
-			return errors.New("invalid gateway port")
+			return errors.New("invalid VPN server port")
 		}
 	}
 	return nil
@@ -280,7 +280,7 @@ func (c *profileValidator) applyOutbound(raw Profile, path string) error {
 		if c.known("vpn.server") {
 			c.spaAddress = atrustspa.GatewayAuthority(c.Server)
 			if c.spaAddress == "" {
-				return errors.New("SPA 需要有效的 HTTPS 网关地址")
+				return errors.New("SPA 需要有效的 VPN 服务器地址（HTTPS）")
 			}
 		}
 	}
@@ -313,17 +313,17 @@ func (c *profileValidator) applyTLS(raw Profile) error {
 	c.Insecure = c.known("connection.tls.verify") && raw.Connection.TLS.Verify != nil && !*raw.Connection.TLS.Verify
 	c.CA = raw.Connection.TLS.CA
 	if c.Insecure && raw.VPN.Topsec.RequiresVerification() {
-		return errors.New("TopSAP 证书和第三方扫码登录需要开启网关证书验证")
+		return errors.New("TopSAP 证书和第三方扫码登录需要开启 VPN 服务器证书验证")
 	}
 	pins, pinErr := protocol.ParseFingerprints(raw.Connection.TLS.Fingerprint)
 	if pinErr != nil {
 		return pinErr
 	}
 	if c.Insecure && c.CertLogin {
-		return errors.New("EasyConnect 证书登录需要开启网关证书验证")
+		return errors.New("EasyConnect 证书登录需要开启 VPN 服务器证书验证")
 	}
 	if len(pins) > 0 && c.Insecure {
-		return errors.New("配置网关证书指纹时请关闭“忽略网关证书错误”（connection.tls.verify 必须为 true）")
+		return errors.New("配置 VPN 服务器证书指纹时请关闭“忽略 VPN 服务器证书错误”（connection.tls.verify 必须为 true）")
 	}
 	c.fingerprints = pins
 	return nil
@@ -344,7 +344,7 @@ func (c *profileValidator) applyMode(raw Profile) error {
 			return errors.New(config.UnifiedRequirement)
 		}
 	default:
-		return errors.New("network.mode must be tun, socks or unified_socks; diagnostics use debug subcommands")
+		return errors.New("network.mode must be tun, unified_socks, socks or web; diagnostics use debug subcommands")
 	}
 	if c.Mode == "connect" || c.Mode == "unified_socks" {
 		c.unifiedID = raw.Network.UnifiedID

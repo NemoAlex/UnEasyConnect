@@ -128,7 +128,7 @@ func (c *Client) acceptSession(ctx context.Context, b []byte, cookies []*http.Co
 	}
 	c.pendingSession = session
 	if r.UserParam.Version != "" && r.UserParam.Version != "ngvone" {
-		return errors.New("TopSAP 仅支持 NG 网关")
+		return errors.New("TopSAP 仅支持 NG 型 VPN 服务器")
 	}
 	if !r.hasTunnelConfig() {
 		return c.loadSessionConfig(ctx, session)

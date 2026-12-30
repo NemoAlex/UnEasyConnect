@@ -22,7 +22,7 @@
   <iframe title="{{.Name}}二维码" referrerpolicy="no-referrer"></iframe>
   <details>
     <summary>改用手动回调</summary>
-    <p><a href="{{.Manual}}" target="_blank" rel="noreferrer noopener">在新标签页登录</a>，然后粘贴本次登录的完整 HTTPS 网关回调地址。</p>
+    <p><a href="{{.Manual}}" target="_blank" rel="noreferrer noopener">在新标签页登录</a>，然后粘贴本次登录的完整 VPN 服务器 HTTPS 回调地址。</p>
     <input type="password" autocomplete="off" aria-label="完整回调地址" placeholder="完整回调地址">
     <button type="button">提交</button>
   </details>
@@ -76,7 +76,7 @@
   document.querySelector('button').addEventListener('click', () => {
     const value = document.querySelector('input').value.trim();
     if (!value.startsWith('https://')) {
-      statusText.textContent = '请输入完整的 HTTPS 网关回调地址。';
+      statusText.textContent = '请输入完整的 VPN 服务器 HTTPS 回调地址。';
       return;
     }
     submit(value, 'manual');

@@ -130,7 +130,7 @@ func (c *Client) rebindToken(ctx context.Context) (string, error) {
 		(service != "" && service != "auth/token" && service != "totp/unbind") ||
 		(f["NextAuth"] != "" && f["NextAuth"] != "7" && f["NextAuth"] != "-1") ||
 		!strings.EqualFold(f["TotpStatus"], "unbind") || f["Secret"] == "" {
-		return "", errors.New("EasyConnect 未返回新的动态口令绑定信息，请在网关确认重绑状态后再连接")
+		return "", errors.New("EasyConnect 未返回新的动态口令绑定信息，请在 VPN 服务器确认重绑状态后再连接")
 	}
 	if err := c.updateAuthSession(f); err != nil {
 		return "", err

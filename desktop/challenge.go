@@ -171,7 +171,7 @@ type challengeResult struct {
 }
 
 func prepareChallenge(ch protocol.Challenge, page *browserlogin.Page) (challengeForm, error) {
-	label := map[string]string{"spa": "SPA 安全码", "spa-probe": "SPA 安全码", "one_key": "一键登录", "portal": "浏览器会话交接", "alert": "网关策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
+	label := map[string]string{"spa": "SPA 安全码", "spa-probe": "SPA 安全码", "one_key": "一键登录", "portal": "浏览器会话交接", "alert": "VPN 服务器策略告警", "qrcode": "扫码登录", "test-device": "设备验证", "cas": "CAS 登录", "oauth2": "HTTPS OAuth2 登录", "captcha": "图形验证码", "click-captcha": "点选验证码", "sms": "短信验证码", "totp": "动态口令", "custom-token": "自定义令牌码", "bind-totp": "绑定动态口令", "radius": "RADIUS 口令", "secondary": "选择二次认证方式", "domain": "选择认证域", "device": "解绑可信设备"}[ch.Kind]
 	if ch.Kind == "sms-phone" {
 		label = "选择短信接收号码"
 	}

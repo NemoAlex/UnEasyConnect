@@ -222,19 +222,19 @@ func authenticationChallenge(ctx context.Context, ch protocol.Challenge) (answer
 				return result.Callback, nil
 			}
 		}
-		fmt.Fprintf(os.Stderr, "请核对登录站点并在浏览器中打开以下链接：\n%s\n粘贴本次登录的完整 HTTPS 网关回调地址（输入隐藏，留空取消，请勿分享）：", ch.LoginURL)
+		fmt.Fprintf(os.Stderr, "请核对登录站点并在浏览器中打开以下链接：\n%s\n粘贴本次登录的完整 VPN 服务器 HTTPS 回调地址（输入隐藏，留空取消，请勿分享）：", ch.LoginURL)
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "radius" && ch.Message != "" {
 		if !term.IsTerminal(int(os.Stderr.Fd())) {
 			return "", errors.New("请在交互式终端查看 RADIUS 挑战")
 		}
-		fmt.Fprintln(os.Stderr, "网关 RADIUS 挑战  "+policyText(ch.Message))
+		fmt.Fprintln(os.Stderr, "VPN 服务器 RADIUS 挑战  "+policyText(ch.Message))
 		fmt.Fprint(os.Stderr, "请输入回答（输入隐藏）：")
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "bind-phone" {
-		fmt.Fprint(os.Stderr, "首次绑定手机。验证通过后网关会绑定此号码。请输入手机号（输入隐藏，留空取消）：")
+		fmt.Fprint(os.Stderr, "首次绑定手机。验证通过后 VPN 服务器会绑定此号码。请输入手机号（输入隐藏，留空取消）：")
 		return prompt.read(ctx, fd)
 	}
 	if ch.Kind == "cert-password" {
@@ -266,7 +266,7 @@ func authenticationChallenge(ctx context.Context, ch protocol.Challenge) (answer
 		fmt.Fprintln(os.Stderr, "如需重新绑定身份验证器，请输入 /rebind。")
 	}
 	if ch.Kind == "alert" {
-		fmt.Fprintf(os.Stderr, "网关策略告警：%s\n同意继续请输入“确认”：", policyText(ch.Message))
+		fmt.Fprintf(os.Stderr, "VPN 服务器策略告警：%s\n同意继续请输入“确认”：", policyText(ch.Message))
 	} else if ch.Kind == "test-device" || ch.Kind == "qrcode" {
 		if !term.IsTerminal(int(os.Stderr.Fd())) {
 			return "", errors.New("不能重定向登录二维码")
@@ -349,7 +349,7 @@ func promptSMS(ch protocol.Challenge, out io.Writer, read func() (string, error)
 			status.Message = ""
 			continue
 		}
-		fmt.Fprintln(out, "正在请求网关发送短信…")
+		fmt.Fprintln(out, "正在请求 VPN 服务器发送短信…")
 		status, err = ch.ResendSMS()
 		if err != nil {
 			return "", err

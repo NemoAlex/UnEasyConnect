@@ -101,7 +101,7 @@ func smsChallenge(cx *core.Scope, ctx context.Context, ch protocol.Challenge, ca
 	input := promptInput("短信验证码", entry)
 	hint := core.Text{Class: "text-sm text-text-muted", Style: core.Style{MinHeight: core.Pt(36)}, ContentFunc: func() string {
 		if sending.Get() {
-			return "正在请求网关发送短信…"
+			return "正在请求 VPN 服务器发送短信…"
 		}
 		if s := status.Get(); s.Message != "" {
 			return s.Message

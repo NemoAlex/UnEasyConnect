@@ -471,7 +471,7 @@ func TestLoginHIDRegistrationAndRejection(t *testing.T) {
 			name:          "malformed verification",
 			hardIDResult:  "2",
 			loginHIDReply: "<secret-hid-msg>",
-			wantErr:       "设备验证：无法解析网关响应",
+			wantErr:       "设备验证：无法解析 VPN 服务器响应",
 		},
 		{
 			name:          "redacted verification",

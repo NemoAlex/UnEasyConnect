@@ -46,11 +46,11 @@ func TestPrimaryError(t *testing.T) {
 		want string
 	}{
 		{errors.New("主错误\n附加信息"), "主错误"},
-		{fmt.Errorf("创建系统 TUN 失败：%w", setup), conflict},
+		{fmt.Errorf("创建系统TUN 失败：%w", setup), conflict},
 		{errors.Join(errors.New("主错误"), setup), "主错误"},
 		{errors.Join(errors.New("主错误"), &net.OpError{Err: syscall.ECONNREFUSED}), "主错误"},
 		{&net.OpError{Err: syscall.EADDRINUSE}, "本地端口已被占用，请更换监听端口。"},
-		{errors.New("VPN rejected username/password authentication"), "网关拒绝了登录请求，请检查用户名和密码。"},
+		{errors.New("VPN rejected username/password authentication"), "VPN 服务器拒绝了登录请求，请检查用户名和密码。"},
 	} {
 		if got := primaryError(tc.err); got != tc.want {
 			t.Errorf("got %q, want %q", got, tc.want)

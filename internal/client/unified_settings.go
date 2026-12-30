@@ -46,7 +46,7 @@ type networkRule struct {
 func (g GatewaySettings) validate() error {
 	addr, err := netip.ParseAddrPort(g.Listen)
 	if err != nil || !addr.Addr().IsLoopback() || addr.Addr().Zone() != "" || addr.Port() == 0 || addr.String() != g.Listen {
-		return errors.New("统一 SOCKS5 需要回环 IP 和非零端口")
+		return errors.New("SOCKS5共享端口需要回环 IP 和非零端口")
 	}
 	for key, owner := range g.Routes {
 		canonical, err := NetworkRuleKey(SplitNetworkRule(key))

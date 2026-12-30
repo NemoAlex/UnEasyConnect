@@ -27,7 +27,7 @@ func TestSecretRevealToggle(t *testing.T) {
 	w.Type("id:配置名称", "office")
 	w.Press("确定")
 	w.Press("aTrust")
-	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	w.Type("id:用户名", "demo")
 	w.Type("id:密码", "s3cr3t!")
 
@@ -77,10 +77,10 @@ func TestKeyboardShortcutsAndSearchClear(t *testing.T) {
 	w.Type("id:配置名称", "office")
 	w.Key("enter")
 	w.WaitForGone("id:配置名称", time.Second)
-	w.Find("id:网关地址")
+	w.Find("id:VPN 服务器地址")
 
 	// Cmd+S saves the edited profile.
-	w.Type("id:网关地址", "https://vpn.example.com")
+	w.Type("id:VPN 服务器地址", "https://vpn.example.com")
 	w.Type("id:用户名", "demo")
 	w.Type("id:密码", "secret")
 	w.Key("meta+s")
@@ -237,7 +237,7 @@ func TestSidebarMoreButtonVerticallyCentered(t *testing.T) {
 	w := app.Surface("title:UnEasyConnect")
 	w.Press("id:sidebar-panel >> text:office")
 	title := w.Find("id:sidebar-panel >> text:office").Bounds()
-	sub := w.Find("id:sidebar-panel >> text:EasyConnect · 统一 SOCKS5 · 17890").Bounds()
+	sub := w.Find("id:sidebar-panel >> text:EasyConnect · SOCKS5共享端口 · 17890").Bounds()
 	more := w.Find("id:配置更多操作")
 	row := more.Parent
 	for row != nil && row.Bounds().Size.Height <= more.Bounds().Size.Height+4 {

@@ -41,10 +41,10 @@ func ConfigureHTTP(tr *http.Transport, gateway string) {
 			return nil, err
 		}
 		if !strings.EqualFold(host, gateway) {
-			return nil, errors.New("SPA 不允许跨网关连接")
+			return nil, errors.New("SPA 不允许跨 VPN 服务器连接")
 		}
 		if tr.DialContext == nil {
-			return nil, errors.New("SPA 未配置网关拨号器")
+			return nil, errors.New("SPA 未配置 VPN 服务器拨号器")
 		}
 		raw, err := tr.DialContext(ctx, network, addr)
 		if err != nil {

@@ -34,7 +34,7 @@ func loginPolicyError(code string) error {
 	case "20007":
 		return errors.New("EasyConnect 账号已被禁用，请联系管理员")
 	case "20018":
-		return errors.New("EasyConnect 网关在线人数已达授权上限，请稍后再试")
+		return errors.New("EasyConnect VPN 服务器在线人数已达授权上限，请稍后再试")
 	case "20019", "20226":
 		return errors.New("EasyConnect 用户组并发连接数已达上限，请稍后再试")
 	case "20020", "20042", "20266":
@@ -44,11 +44,11 @@ func loginPolicyError(code string) error {
 	case "20040":
 		return errors.New("EasyConnect 当前 IP 已被锁定，请等待解锁或联系管理员")
 	case "20041", "20043", "20053":
-		return errors.New("EasyConnect 网关已启用图形验证码，请核对账号密码后手动连接")
+		return errors.New("EasyConnect VPN 服务器已启用图形验证码，请核对账号密码后手动连接")
 	case "20048":
-		return errors.New("EasyConnect 账号不符合网关登录策略，请联系管理员")
+		return errors.New("EasyConnect 账号不符合 VPN 服务器登录策略，请联系管理员")
 	case "20257":
-		return errors.New("EasyConnect 账号已在线，网关不允许重复登录，请先断开原连接")
+		return errors.New("EasyConnect 账号已在线，VPN 服务器不允许重复登录，请先断开原连接")
 	case "20268":
 		return errors.New("EasyConnect 验证码已过期，请重新获取")
 	}

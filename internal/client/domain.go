@@ -56,7 +56,7 @@ func (m *Manager) CheckDomainSwitch(path string, change *DomainSwitch) error {
 		return errors.New("连接状态已变化，请重新选择认证域")
 	}
 	if s.hub != nil && len(s.hub.members) > 1 {
-		return errors.New("其他连接正在共用统一 SOCKS5 网关，当前入口已绑定认证域。请先断开其他统一网关连接。")
+		return errors.New("SOCKS5共享端口已绑定认证域。请先断开使用该端口的其他连接。")
 	}
 	return nil
 }

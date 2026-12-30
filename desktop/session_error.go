@@ -22,7 +22,7 @@ func primaryError(err error) string {
 	line, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
 	switch line {
 	case "VPN rejected username/password authentication":
-		return "网关拒绝了登录请求，请检查用户名和密码。"
+		return "VPN 服务器拒绝了登录请求，请检查用户名和密码。"
 	case "":
 		return "请查看详细日志了解原因。"
 	}

@@ -44,7 +44,7 @@ func TestOverviewProfileStates(t *testing.T) {
 		if len(w.Query("text:连接概览")) != 2 {
 			t.Fatalf("expected 连接概览 in sidebar and header, got %d", len(w.Query("text:连接概览")))
 		}
-		for _, label := range []string{"EasyConnect · 独立 SOCKS5", "aTrust · TUN", "TopSAP · TUN"} {
+		for _, label := range []string{"EasyConnect · SOCKS5独立端口", "aTrust · 系统TUN", "TopSAP · 系统TUN"} {
 			if len(w.Query("text:"+label)) != 2 {
 				t.Fatalf("expected %q in sidebar and overview, got %d", label, len(w.Query("text:"+label)))
 			}
@@ -106,21 +106,21 @@ func TestProfileSummariesAcrossEdits(t *testing.T) {
 	// the unrelated file. Returning to the overview picks up external edits.
 	w.Press("aTrust")
 	w.Press("手机号短信")
-	w.Find("id:sidebar-panel >> text:aTrust · 独立 SOCKS5")
-	w.Find("id:sidebar-panel >> text:TopSAP · TUN")
+	w.Find("id:sidebar-panel >> text:aTrust · SOCKS5独立端口")
+	w.Find("id:sidebar-panel >> text:TopSAP · 系统TUN")
 	w.Press("返回连接概览")
 	w.Find("text:new.example.com")
-	for _, label := range []string{"aTrust · 独立 SOCKS5", "EasyConnect · TUN"} {
+	for _, label := range []string{"aTrust · SOCKS5独立端口", "EasyConnect · 系统TUN"} {
 		if len(w.Query("text:"+label)) != 2 {
 			t.Fatalf("sidebar and overview should both show %q", label)
 		}
 	}
 	w.Press("总部办公")
 	w.Press("还原")
-	w.Find("id:sidebar-panel >> text:EasyConnect · 独立 SOCKS5")
+	w.Find("id:sidebar-panel >> text:EasyConnect · SOCKS5独立端口")
 	w.Press("研发环境")
-	w.Find("id:sidebar-panel >> text:EasyConnect · 独立 SOCKS5")
-	w.Find("id:content-header >> text:EasyConnect · TUN")
+	w.Find("id:sidebar-panel >> text:EasyConnect · SOCKS5独立端口")
+	w.Find("id:content-header >> text:EasyConnect · 系统TUN")
 }
 
 func TestOverviewRouteLayout(t *testing.T) {

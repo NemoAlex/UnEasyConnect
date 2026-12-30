@@ -69,11 +69,11 @@ func (s *Session) externalCallback(kind authchallenge.ExternalLoginKind, info Au
 	u, err := url.Parse(callback)
 	if err != nil || !sameGateway(u, s.baseHost) || strings.Contains(callback, "#") {
 		trace("invalid_gateway")
-		return errors.New("回调地址必须属于当前 HTTPS 网关并匹配 " + path)
+		return errors.New("HTTPS 回调地址必须属于当前 VPN 服务器并匹配 " + path)
 	}
 	if u.EscapedPath() != path {
 		trace("path_mismatch")
-		return errors.New("回调地址必须属于当前 HTTPS 网关并匹配 " + path)
+		return errors.New("HTTPS 回调地址必须属于当前 VPN 服务器并匹配 " + path)
 	}
 	q, err := url.ParseQuery(u.RawQuery)
 	newDing := info.scan != nil && info.scan.Mode == "ding_new"

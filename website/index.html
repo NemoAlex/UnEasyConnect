@@ -89,7 +89,7 @@
               <path d="M36 4 11 37h17l-3 23 28-36H34Z" fill="#53e1ae" />
             </svg>
             <h3>直连</h3>
-            <p>当前网络可以访问 VPN 服务器时，填好网关地址和账号即可直接连接。</p>
+            <p>填写 VPN 服务器地址和账号，直接连接。</p>
           </article>
           <article>
             <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -99,7 +99,7 @@
               <circle cx="52" cy="45" r="9" fill="#b098ff" />
             </svg>
             <h3>SOCKS5 代理</h3>
-            <p>本机无法直达网关时，通过能访问 VPN 服务器的 SOCKS5 代理建立连接。</p>
+            <p>本机无法直连时，通过已有的 SOCKS5 代理访问 VPN 服务器。</p>
           </article>
           <article>
             <svg viewBox="0 0 64 64" aria-hidden="true">
@@ -109,7 +109,7 @@
               </g>
             </svg>
             <h3>SSH 隧道</h3>
-            <p>填写本机 SSH 别名，通过跳板机连接网关。支持 SSH 配置中的多级跳转。</p>
+            <p>填写本机 SSH 别名，通过跳板机连接 VPN 服务器。支持 SSH 配置中的多级跳转。</p>
           </article>
         </div>
       </section>
@@ -126,7 +126,7 @@
                 <rect x="3" y="4" width="26" height="18" rx="3" fill="#90baff" />
                 <path d="M16 22v5m-7 0h14" />
               </svg>
-              <strong>本机接入</strong><small>系统 TUN</small>
+              <strong>本机接入</strong><small>系统TUN</small>
             </button>
             <button>
               <svg viewBox="0 0 32 32">
@@ -137,7 +137,7 @@
                   <circle cx="24" cy="25" r="4" />
                 </g>
               </svg>
-              <strong>分流规则</strong><small>网关下发</small>
+              <strong>分流规则</strong><small>VPN 服务器下发</small>
             </button>
             <button>
               <svg viewBox="0 0 32 32">
@@ -145,35 +145,35 @@
                 <ellipse cx="16" cy="16" rx="6" ry="13" />
                 <path d="M3 16h26" />
               </svg>
-              <strong>出站方式</strong><small>直连</small>
+              <strong>连接方式</strong><small>直连</small>
             </button>
             <button>
               <svg viewBox="0 0 32 32">
                 <path d="M16 2 28 7v8q0 10-12 15Q4 25 4 15V7Z" fill="#ffbf74" />
                 <path d="m10 15 4 4 8-8" />
               </svg>
-              <strong>VPN 网关</strong><small>EasyConnect</small>
+              <strong>VPN 服务器</strong><small>EasyConnect</small>
             </button>
           </div>
           <div class="settings"></div>
         </div>
       </section>
-      <script src="flow.js?v=ffdc9dc805"></script>
+      <script src="flow.js?v=c2b0a9a417"></script>
       <section class="wrap split" id="cli">
         <div>
           <h2>命令行版</h2>
           <p>
             按协议选择 <a href="https://github.com/NemoAlex/UnEasyConnect/tree/main/configs">YAML 模板</a>，
-            另存为 <code>vpn.local.yaml</code>，填写网关地址、用户名和密码。
+            另存为 <code>vpn.local.yaml</code>，填写 VPN 服务器地址、用户名和密码。
           </p>
           <p>
-            同时连接多个 VPN 时，可重复指定 <code>-config</code>。模板默认使用 TUN 模式。macOS 和 Linux 需加 <code>sudo</code>，Windows 请以管理员身份打开 PowerShell。
+            同时连接多个 VPN 时，可重复指定 <code>-config</code>。模板默认使用系统TUN。macOS 和 Linux 需加 <code>sudo</code>，Windows 请以管理员身份打开 PowerShell。
             按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 断开连接。
           </p>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md">详细配置说明 ↗</a>
         </div>
         <div class="terminal">
-          <div class="terminal-title"><b aria-hidden="true"></b>macOS / Linux · TUN 模式</div>
+          <div class="terminal-title"><b aria-hidden="true"></b>macOS / Linux · 系统TUN 模式</div>
           <div class="commands">
             <small>编辑配置文件</small>
             <code>vi vpn.local.yaml</code>
@@ -188,12 +188,12 @@
         <div>
           <h2>多个 VPN，自动分流</h2>
           <p>办公网、实验室和测试环境可以同时在线。每条连接独立登录，保留各自的访问权限和 DNS。断开一条，其他连接照常使用。</p>
-          <p>同一客户端的多个 TUN 连接共用一张虚拟网卡。用账号密码登录的 EasyConnect 和 aTrust 连接还可共用一个 SOCKS5 端口。</p>
+          <p>系统TUN 让多个连接共用一张虚拟网卡。使用账号密码登录 EasyConnect 或 aTrust 时，也可选择「SOCKS5共享端口」。</p>
           <p>两种模式都能根据访问目标自动选择 VPN。遇到冲突时，可在「本机接入 → 网络设置」中按 IP、网段、域名或 TCP 端口指定连接。</p>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md#网络设置与冲突规则">查看分流与冲突规则 →</a>
         </div>
         <div class="demo" id="routing">
-          <div class="row">TUN 分流演示 <output aria-live="polite"></output></div>
+          <div class="row">系统TUN 分流演示 <output aria-live="polite"></output></div>
           <label class="row"><i></i>办公网 <small>EasyConnect</small><input type="checkbox" role="switch" value="办公网" checked /></label>
           <label class="row"><i></i>实验室 <small>aTrust</small><input type="checkbox" role="switch" value="实验室" checked /></label>
           <label class="row"><i></i>测试环境 <small>天融信 TopSAP</small><input type="checkbox" role="switch" value="测试环境" checked /></label>
@@ -217,7 +217,7 @@
       <section class="wrap split" id="resources">
         <div>
           <h2>内网资源，一目了然</h2>
-          <p>连接后，在「连接概览」中查看网关下发的应用和网络资源。按名称、分组、类型、地址或端口搜索，用默认浏览器一键打开支持直达的网页应用。</p>
+          <p>连接后，在「连接概览」中查看 VPN 服务器下发的应用和网络资源。按名称、分组、类型、地址或端口搜索，用默认浏览器一键打开支持直达的网页应用。</p>
           <p>命令行版也能登录后查询资源，无需建立隧道。</p>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md#资源信息">查看资源查询命令 →</a>
         </div>

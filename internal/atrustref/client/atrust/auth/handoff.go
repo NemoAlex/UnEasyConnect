@@ -34,7 +34,7 @@ func (m Handoff) login(s *Session, _ AuthInfo) error {
 	}
 	cfg := s.client.Transport.(*http.Transport).TLSClientConfig
 	if cfg.InsecureSkipVerify && cfg.VerifyConnection == nil {
-		return errors.New("官方会话交接必须启用网关证书验证")
+		return errors.New("官方会话交接必须启用 VPN 服务器证书验证")
 	}
 	ch := authchallenge.ExternalLoginChallenge{Kind: "one_key", LoginURL: s.baseURL + "/portal/"}
 	if m.Portal {
@@ -63,7 +63,7 @@ func (m Handoff) login(s *Session, _ AuthInfo) error {
 
 func (s *Session) handoff(local *http.Client) error {
 	if s.verifyCode == "" || s.pubKey == "" {
-		return errors.New("网关未提供本次客户端验证参数")
+		return errors.New("VPN 服务器未提供本次客户端验证参数")
 	}
 	b, _ := json.Marshal(map[string]string{"verifyCode": s.verifyCode, "pubKey": s.pubKey})
 	req, err := http.NewRequestWithContext(s.ctx, http.MethodPost, "https://localhost.sangfor.com.cn:54631/v1/service/init", bytes.NewReader(b))
@@ -90,14 +90,14 @@ func (s *Session) handoff(local *http.Client) error {
 	}
 	u, err := url.Parse(origin)
 	if err != nil || !sameGateway(u, s.baseHost) || u.RawQuery != "" || u.Path != "" && u.Path != "/" {
-		return errors.New("官方客户端连接的网关与当前配置不一致")
+		return errors.New("官方客户端连接的 VPN 服务器与当前配置不一致")
 	}
 	var result stepResponse
 	if err := s.passportJSON("public/sessionIdExchange", nil, map[string]string{"sidTicket": r.Data.SIDTicket}, &result); err != nil {
 		return err
 	}
 	if result.Code == nil || *result.Code != 0 {
-		return errors.New("网关未接受本次会话交接")
+		return errors.New("VPN 服务器未接受本次会话交接")
 	}
 	s.nextStep = authStepFromData(result.Data)
 	online, _, err := s.authConfig(true, false)

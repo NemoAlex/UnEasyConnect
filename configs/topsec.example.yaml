@@ -1,6 +1,6 @@
 vpn:
   protocol: topsec
-  server: "https://vpn.example.com:10443"  # HTTPS 网关地址
+  server: "https://vpn.example.com:10443"  # VPN 服务器地址（HTTPS）
   username: ""
   password: ""
   totp_secret: ""  # 可选，已绑定账号的 Base32 密钥或 otpauth://totp/ 链接
@@ -8,7 +8,7 @@ vpn:
   topsec:
     login_method: password  # password / sms / cert / twofactor / qrcode / oauth2 / qywechat / dingtalk
     # 短信登录只填用户名或手机号。扫码和浏览器单点登录请清空用户名、密码及 TOTP。
-    # 证书登录使用 cert，证书加密码使用 twofactor。两者都需开启网关证书验证。
+    # 证书登录使用 cert，证书加密码使用 twofactor。两者都需开启 VPN 服务器证书验证。
     # client_certificate:
     #   cert: "certs/user.pem"  # RSA 支持 PEM、P12、PFX，SM2 使用 PEM
     #   key: "certs/user.key"  # P12 或 PFX 请省略此项
@@ -20,11 +20,11 @@ connection:  # 可选
   # 使用系统 OpenSSH 时取消下两行注释，保持 use_proxy 为 false、proxy_url 为空
   # transport: ssh
   # ssh: {host: vpn-exit}  # 本机 SSH Config 别名
-  use_proxy: false  # 可选，默认 false；是否通过 SOCKS5 连接网关
+  use_proxy: false  # 可选，默认 false；是否通过 SOCKS5 连接 VPN 服务器
   proxy_url: ""  # use_proxy 为 true 时填写，否则留空或省略。例：socks5h://127.0.0.1:1080
   tls:  # 可选
     verify: true  # 可选，默认 true
-    fingerprint: ""  # 可选，网关证书 SHA-256，多个用英文逗号分隔。填写后仅验证指纹
+    fingerprint: ""  # 可选，VPN 服务器证书 SHA-256，多个用英文逗号分隔。填写后仅验证指纹
     ca: ""  # 可选，私有 CA PEM 路径
 
 network:

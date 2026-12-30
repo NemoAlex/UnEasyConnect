@@ -84,7 +84,7 @@ func (c *Client) gatewayTLCPConfig(caPEM []byte) (*tlcp.Config, error) {
 	cfg.VerifyConnection = func(state tlcp.ConnectionState) error {
 		// TLCP presents signing and encryption leaves before the chain.
 		if len(state.PeerCertificates) < 2 {
-			return errors.New("国密网关缺少签名或加密证书")
+			return errors.New("国密 VPN 服务器缺少签名或加密证书")
 		}
 		var missing []protocol.GatewayCertificate
 		for i, role := range []string{"签名证书", "加密证书"} {

@@ -1,5 +1,5 @@
 // Package browserlogin presents third-party QR login pages on loopback.
-// No script supplied by a VPN gateway runs in the local page.
+// No script supplied by a VPN server runs in the local page.
 package browserlogin
 
 import (
@@ -153,7 +153,7 @@ func (s *Scan) complete(ctx context.Context, input string, transport http.RoundT
 				}
 			}
 		}
-		return "", errors.New(s.Name + "未返回网关回调地址，请重新登录或改用手动回调")
+		return "", errors.New(s.Name + "未返回 VPN 服务器回调地址，请重新登录或改用手动回调")
 	}
 	return "", errors.New("扫码方式无效")
 }

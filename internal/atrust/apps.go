@@ -107,7 +107,7 @@ func parseApplications(raw []byte) ([]Application, []resourceinfo.Entry, error) 
 				}
 				for _, address := range item.ExcludeAddressList {
 					excluded := address.resource(base)
-					excluded.Reason = "网关策略已排除"
+					excluded.Reason = "VPN 服务器策略已排除"
 					entries = append(entries, excluded)
 				}
 				if len(item.AddressList)+len(item.ExcludeAddressList) == 0 {

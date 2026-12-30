@@ -24,7 +24,7 @@ func CodeForGateway(target, raw string) (string, error) {
 			return "", err
 		}
 		if gateway := GatewayAuthority(address); gateway == "" || gateway != strings.ToLower(target) {
-			return "", errors.New("SPA 安全码绑定的网关地址或端口与当前配置不一致")
+			return "", errors.New("SPA 安全码绑定的 VPN 服务器地址或端口与当前配置不一致")
 		}
 		code = secret
 	}

@@ -93,15 +93,15 @@ func certificateEntry(err error, address string, existing protocol.Fingerprints)
 		case errors.As(err, &unknown):
 			msg.WriteString("证书签发机构不受信任。")
 		case errors.As(err, &hostname):
-			msg.WriteString("证书与网关地址不匹配。")
+			msg.WriteString("证书与 VPN 服务器地址不匹配。")
 		case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
 			msg.WriteString("证书已过期或尚未生效。")
 		default:
-			msg.WriteString("无法验证网关证书。")
+			msg.WriteString("无法验证 VPN 服务器证书。")
 		}
 	}
 	if address == "" {
-		msg.WriteString("加入后，本配置将仅按指纹验证网关，跳过 CA、域名和有效期检查。\n")
+		msg.WriteString("加入后，本配置将仅按指纹验证 VPN 服务器，跳过 CA、域名和有效期检查。\n")
 	} else {
 		msg.WriteString("仅此节点按指纹验证，跳过 CA、域名和有效期检查。\n")
 	}
@@ -190,7 +190,7 @@ func (cfg *Config) confirmGateway(ctx context.Context, failure error) error {
 	}
 	file, err := cfg.saveFingerprints(request.Entries, selected)
 	if err != nil {
-		return &stopReconnectError{fmt.Errorf("无法保存网关证书白名单：%w", err)}
+		return &stopReconnectError{fmt.Errorf("无法保存 VPN 服务器证书白名单：%w", err)}
 	}
 	cfg.certificateConfirmed = true
 	if ui != nil {
@@ -201,7 +201,7 @@ func (cfg *Config) confirmGateway(ctx context.Context, failure error) error {
 
 func terminalCertificates(ctx context.Context, fd int, request CertificateRequest) ([]int, error) {
 	var msg strings.Builder
-	fmt.Fprintf(&msg, "配置网关  %s\n", request.Server)
+	fmt.Fprintf(&msg, "VPN 服务器  %s\n", request.Server)
 	eligible := 0
 	for i, entry := range request.Entries {
 		if entry.Address != "" {

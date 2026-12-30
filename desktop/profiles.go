@@ -100,9 +100,9 @@ func (c *controller) selectFile(path string, f client.ProfileFile) {
 	c.clearNotice()
 	if c.requireVerification() {
 		c.dirty = true
-		c.setNotice(noticeWarn, "当前登录方式必须验证网关身份，已开启验证，请保存配置")
+		c.setNotice(noticeWarn, "当前登录方式必须验证 VPN 服务器身份，已开启验证，请保存配置")
 	}
-	c.tab.Set("VPN 网关")
+	c.tab.Set("VPN 服务器")
 	c.resetRules()
 	if !c.dirty {
 		c.app.Storage().SetItem("profilePath", path)
@@ -154,7 +154,7 @@ func (c *controller) importFile(path string) {
 	// The CLI's example files can be imported before credentials are filled in.
 	if len(f.Sources) > 0 || !f.VPN.Topsec.PasswordLogin() || f.VPN.ATrust.BrowserLogin() || (f.VPN.ATrust != nil && (f.VPN.ATrust.LoginMethod == "cert" || f.VPN.ATrust.LoginMethod == "qrcode")) || f.VPN.Username != "" && (f.VPN.Password != "" || (f.VPN.ATrust != nil && f.VPN.ATrust.LoginMethod == "sms")) {
 		if c.save() && len(f.Sources) > 0 {
-			c.setNotice(noticeWarn, "此配置使用外部来源。检测或连接前请核对网关、文件和命令。")
+			c.setNotice(noticeWarn, "此配置使用外部来源。检测或连接前请核对 VPN 服务器、文件和命令。")
 		}
 	}
 }
