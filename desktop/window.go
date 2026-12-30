@@ -1078,7 +1078,14 @@ func (c *controller) window(cx *core.Scope) core.Node {
 			return c.editorHeader(cx)
 		})},
 		Actions: []core.Node{core.View{
-			Style: core.Style{Padding: core.Edges{Right: 12}, Direction: core.Row, AlignItems: core.AlignCenter},
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter},
+			StyleFunc: func() core.Style {
+				right := core.Points(12)
+				if isOverview() && !hasCaptionButtons() {
+					right = 4
+				}
+				return core.Style{Padding: core.Edges{Right: right}}
+			},
 			Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
 				if isOverview() {
 					return box("flex-row items-center gap-2", c.overviewActions(cx)...)

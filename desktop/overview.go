@@ -36,7 +36,7 @@ func (c *controller) editProfile(cx *core.Scope, path string) {
 
 func (c *controller) overviewHeader(*core.Scope) core.Node {
 	return core.View{
-		Style:    core.Style{Padding: core.Edges{Left: 12}},
+		Style:    core.Style{Padding: core.Edges{Left: 4}},
 		Children: []core.Node{text("连接概览", "text-base font-semibold")},
 	}
 }
@@ -111,13 +111,32 @@ func (c *controller) profileSummaries(cx *core.Scope) func() map[string]profileS
 	}, maps.Equal).Get
 }
 
+const (
+	connectedHighlightHold = 1800 * time.Millisecond
+	connectedHighlightFade = 900 * time.Millisecond
+)
+
+func activeCardHighlight(cx *core.Scope, s *connection) *core.Signal[bool] {
+	if s.state != "已连接" || s.connectedAt.IsZero() {
+		return nil
+	}
+	age := max(cx.Now().Sub(s.connectedAt), 0)
+	remaining := connectedHighlightHold - age
+	if remaining <= 0 {
+		return nil
+	}
+	highlight := core.NewSignal(cx, true)
+	cx.AfterFunc(remaining, func() { highlight.Set(false) })
+	return highlight
+}
+
 func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSummary) core.Node {
 	colors := ui.ColorsOf(cx)
 	return box("flex-1",
 		core.Scroll{Class: "flex-1", Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
 			c.changes.Get()
 			if len(c.paths) == 0 {
-				return box("py-20 px-6 items-center justify-center gap-3",
+				return box("py-20 px-4 items-center justify-center gap-3",
 					core.Image{Class: "size-16", Source: core.ImageSource{Data: appIcon}, ResizeMode: core.Contain},
 					text("添加 VPN 配置", "text-lg font-semibold"),
 					text("支持 EasyConnect、aTrust 与天融信 TopSAP，也可直接拖入 YAML 配置文件。", "text-xs text-text-muted"),
@@ -126,7 +145,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 						button("导入 YAML", false, nil, func() { c.pick(cx) })))
 			}
 			idleCount := 0
-			list := box("px-6 py-3 gap-2.5")
+			list := box("px-4 py-3 gap-2.5")
 			idle := core.View{
 				Style: core.Style{
 					CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden,
@@ -142,28 +161,69 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					idleCount++
 					if len(idle.Children) > 0 {
 						idle.Children = append(idle.Children, core.View{
-							Style:     core.Style{Height: core.Pt(1), Margin: core.Edges{Left: 16, Right: 16}},
+							Style:     core.Style{Height: core.Pt(1), Margin: core.Edges{Left: 12, Right: 12}},
 							StyleFunc: fillColor(colors.Line),
 						})
 					}
 					idle.Children = append(idle.Children, c.idleProfileRow(cx, path, summary))
 					continue
 				}
-				body := box("flex-1 min-w-0", c.activeProfileRow(cx, path, summary, s))
+				highlight := activeCardHighlight(cx, s)
+				cardStyle := core.Style{
+					CornerRadius: 12, BorderCurve: core.BorderCurveContinuous,
+					BorderWidth: 1, Overflow: core.Hidden,
+				}
+				if highlight != nil {
+					cardStyle.Transition = core.Transition{
+						Duration:   connectedHighlightFade,
+						Easing:     core.EaseOut,
+						Properties: core.TransitionBorder | core.TransitionShadow,
+					}
+				}
+				card := core.View{
+					Style: cardStyle,
+					StyleFunc: func() core.Style {
+						if s.state != "已连接" {
+							warn := colors.Warn()
+							if cx.Dark() {
+								return core.Style{
+									Background:  colors.Surface(),
+									BorderColor: ui.Alpha(warn, 0.48),
+									Shadows:     cardShadow(cx),
+								}
+							}
+							return core.Style{
+								Background:  colors.Surface(),
+								BorderColor: ui.Alpha(warn, 0.50),
+								Shadows:     []core.BoxShadow{{Offset: core.Point{Y: 1}, Blur: 4, Color: ui.Alpha(warn, 0.12)}},
+							}
+						}
+						if highlight != nil && highlight.Get() {
+							up := colors.Up()
+							return core.Style{
+								Background:  colors.Surface(),
+								BorderColor: ui.Alpha(up, 0.72),
+								Shadows:     []core.BoxShadow{{Offset: core.Point{Y: 1}, Blur: 6, Color: ui.Alpha(up, 0.22)}},
+							}
+						}
+						return core.Style{Background: colors.Surface(), BorderColor: colors.Border(), Shadows: cardShadow(cx)}
+					},
+					Children: []core.Node{c.activeProfileRow(cx, path, summary, s)},
+				}
 				change := s.pendingSwitch
 				if change == nil {
 					change = s.switching
 				}
 				if change != nil && s.state != "正在断开" {
-					body.Children = append(body.Children, core.Text{Content: change.Previous().Label() + " → " + change.Label(), MaxLines: 1, Class: "px-4 pb-2 text-xs text-text-muted"})
+					card.Children = append(card.Children, core.Text{Content: change.Previous().Label() + " → " + change.Label(), MaxLines: 1, Class: "px-3 pb-2 text-xs text-text-muted"})
 				}
 				if s.state == "已连接" {
 					if s.routeNotice != "" {
 						tints := ui.TintsOf(cx)
-						body.Children = append(body.Children, core.View{
+						card.Children = append(card.Children, core.View{
 							Style: core.Style{
 								Direction: core.Row, AlignItems: core.AlignStart, Gap: 8,
-								Margin:  core.Edges{Left: 16, Right: 16, Bottom: 8},
+								Margin:  core.Edges{Left: 12, Right: 12, Bottom: 8},
 								Padding: core.Symmetric(6, 10), CornerRadius: 8, BorderWidth: 1,
 							},
 							StyleFunc: func() core.Style {
@@ -183,37 +243,16 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					}
 					if s.domains != nil && len(s.tunnel.DNS) > 0 {
 						wide := core.NewSignal(cx, true)
-						body.OnLayout = func(b core.Bounds) { wide.Set(b.Size.Width >= 680) }
-						body.Children = append(body.Children, core.Dynamic(func(cx *core.Scope) core.Node {
+						card.OnLayout = func(b core.Bounds) { wide.Set(b.Size.Width >= 680) }
+						card.Children = append(card.Children, core.Dynamic(func(cx *core.Scope) core.Node {
 							return c.sessionInfo(cx, path, s, wide.Get())
 						}))
 					} else if info := c.sessionInfo(cx, path, s, true); info != nil {
-						body.Children = append(body.Children, info)
+						card.Children = append(card.Children, info)
 					}
 					if s.tunnel.IP.IsValid() {
-						body.Children = append(body.Children, tunnelDetails(cx, s))
+						card.Children = append(card.Children, tunnelDetails(cx, s))
 					}
-				}
-				card := core.View{
-					Style: core.Style{
-						Direction: core.Row, CornerRadius: 12, BorderCurve: core.BorderCurveContinuous,
-						BorderWidth: 1, Overflow: core.Hidden,
-					},
-					StyleFunc: func() core.Style {
-						return core.Style{Background: colors.Surface(), BorderColor: colors.Border(), Shadows: cardShadow(cx)}
-					},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{Width: core.Pt(4), FlexShrink: core.NoShrink},
-							StyleFunc: func() core.Style {
-								if s.state == "已连接" {
-									return core.Style{Background: colors.Up()}
-								}
-								return core.Style{Background: colors.Warn()}
-							},
-						},
-						body,
-					},
 				}
 				list.Children = append(list.Children, card)
 			}
@@ -232,7 +271,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 			return core.View{
 				Style: core.Style{
 					Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8,
-					Padding: core.Symmetric(6, 24), Borders: core.Edges{Top: 1}, FlexShrink: core.NoShrink,
+					Padding: core.Symmetric(6, 16), Borders: core.Edges{Top: 1}, FlexShrink: core.NoShrink,
 				},
 				StyleFunc: func() core.Style {
 					return core.Style{Background: colors.Inset(), BorderColor: colors.Line()}
@@ -414,12 +453,36 @@ func (c *controller) profileActions(cx *core.Scope, path string) core.Node {
 
 const primaryActionWidth core.Points = 78
 
+func activeIconTile(cx *core.Scope, state string) core.View {
+	colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
+	fg, bg := colors.Warn, tints.Warn
+	icon := lucide.Shield
+	if state == "已连接" {
+		fg, bg = colors.Up, tints.Up
+		icon = lucide.ShieldCheck
+	}
+	return core.View{
+		Style: core.Style{
+			Width: core.Pt(28), Height: core.Pt(28), CornerRadius: 8, BorderWidth: 1, FlexShrink: core.NoShrink,
+			AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter,
+		},
+		StyleFunc: func() core.Style {
+			return core.Style{
+				Background:  bg(),
+				BorderColor: ui.Alpha(fg(), 0.24),
+			}
+		},
+		Children: []core.Node{tintedIcon(icon, 15, fg)},
+	}
+}
+
 func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profileSummary, s *connection) core.View {
 	action := "断开连接"
 	if s.pendingSwitch != nil || s.switching != nil {
 		action = "取消切换"
 	}
-	row := box("flex-row items-center px-4 py-2 gap-2",
+	row := box("flex-row items-center px-3 py-2 gap-2",
+		activeIconTile(cx, s.state),
 		core.Text{Content: c.name(path), MaxLines: 1, Class: "text-base font-semibold", Style: core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(56)}},
 		stateBadge(cx, s.state))
 	if label := summary.listLabel(s); label != "" {
@@ -502,7 +565,7 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
 		connectAction)
-	return box("flex-row items-center px-4 py-2.5 gap-3", iconTile, identity, actions)
+	return box("flex-row items-center px-3 py-2.5 gap-2.5", iconTile, identity, actions)
 }
 
 func telemetryCell(cx *core.Scope, title string, value core.Node) core.View {
@@ -625,7 +688,7 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		cells = append(cells, clock)
 	}
 
-	details := box("px-4 pb-2 gap-1.5")
+	details := box("px-3 pb-2 gap-1.5")
 	if len(cells) > 0 {
 		strip := core.View{
 			Style: core.Style{
@@ -749,7 +812,7 @@ func tunnelDetails(cx *core.Scope, s *connection) core.Node {
 		}
 		details := core.View{
 			Style: core.Style{
-				Margin: core.Edges{Left: 16, Right: 16, Bottom: 8}, Padding: core.Edges{Top: 4},
+				Margin: core.Edges{Left: 12, Right: 12, Bottom: 8}, Padding: core.Edges{Top: 4},
 				Borders: core.Edges{Top: 1}, Gap: 4,
 			},
 			StyleFunc: func() core.Style { return core.Style{BorderColor: colors.Line()} },

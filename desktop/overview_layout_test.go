@@ -124,3 +124,86 @@ func TestWindowsConnectionLayout(t *testing.T) {
 	}
 	w.Find("id:content-header >> text:EasyConnect · 独立 SOCKS5")
 }
+
+func TestOverviewActiveCardAlignment(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("in-process layout check")
+	}
+	app, c := startOverview(t)
+	connectedPath := filepath.Join(c.dir, "总部办公.yaml")
+	connectingPath := filepath.Join(c.dir, "远程接入.yaml")
+	app.Post(func() {
+		done := make(chan struct{})
+		close(done)
+		c.sessions[connectedPath] = &connection{
+			state: "已连接", protocol: "EasyConnect", gateway: "oa.example",
+			listen: "127.0.0.1:1081", connectedAt: c.app.Now(), cancel: func() {}, done: done,
+		}
+		c.sessions[connectingPath] = &connection{
+			state: "连接中", protocol: "aTrust", gateway: "vpn.example",
+			cancel: func() {}, done: done,
+		}
+		c.updateStatus()
+	})
+	w := app.Surface("title:UnEasyConnect")
+	w.Resize(940, 640)
+	w.WaitFor("id:content >> text:已连接", time.Second)
+	w.WaitFor("id:content >> text:连接中", time.Second)
+
+	connectedTitle := w.Find("id:content >> text:总部办公")
+	connectingTitle := w.Find("id:content >> text:远程接入")
+	idleTitle := w.Find("id:content >> text:研发环境")
+
+	connectedRow := connectedTitle.Parent
+	connectingRow := connectingTitle.Parent
+	idleRow := idleTitle.Parent.Parent.Parent // title -> titleRow -> identity -> idleProfileRow
+	if len(connectedRow.Children) < 3 || len(connectingRow.Children) < 3 || len(idleRow.Children) < 2 {
+		t.Fatalf("unexpected overview row structure: connected=%d connecting=%d idle=%d",
+			len(connectedRow.Children), len(connectingRow.Children), len(idleRow.Children))
+	}
+
+	connectedTile := connectedRow.Children[0].Bounds()
+	connectingTile := connectingRow.Children[0].Bounds()
+	idleTile := idleRow.Children[0].Bounds()
+	if connectedTile.Origin.X != idleTile.Origin.X || connectingTile.Origin.X != idleTile.Origin.X {
+		t.Fatalf("active and idle icon tiles misaligned: connected=%v connecting=%v idle=%v",
+			connectedTile, connectingTile, idleTile)
+	}
+	if connectedTile.Size.Width != 28 || connectedTile.Size.Height != 28 {
+		t.Fatalf("unexpected active icon tile size: %v", connectedTile.Size)
+	}
+
+	right := func(b core.Bounds) core.Points { return b.Origin.X + b.Size.Width }
+	badge := w.Find("id:content >> text:已连接").Parent.Bounds()
+	disconnect := connectedRow.Children[len(connectedRow.Children)-1].Bounds()
+	if right(connectedTile) > connectedTitle.Bounds().Origin.X ||
+		right(connectedTitle.Bounds()) > badge.Origin.X ||
+		right(badge) > disconnect.Origin.X {
+		t.Fatalf("overlapping active header elements: tile=%v title=%v badge=%v disconnect=%v",
+			connectedTile, connectedTitle.Bounds(), badge, disconnect)
+	}
+
+	// Connecting cards keep an amber border throughout, while freshly connected cards
+	// briefly highlight green and then settle back to the neutral border.
+	connectedCard := connectedRow.Parent
+	connectingCard := connectingRow.Parent
+	idleCard := idleRow.Parent
+	neutralBorder := idleCard.Style.BorderColor
+	if connectingCard.Style.BorderColor == neutralBorder {
+		t.Fatalf("connecting card should keep an amber border, got neutral %#x", neutralBorder)
+	}
+	if connectedCard.Style.BorderColor == neutralBorder || connectedCard.Style.BorderColor == connectingCard.Style.BorderColor {
+		t.Fatalf("freshly connected card border = %#x, want distinct green highlight (neutral=%#x connecting=%#x)",
+			connectedCard.Style.BorderColor, neutralBorder, connectingCard.Style.BorderColor)
+	}
+	app.Clock.Advance(connectedHighlightHold + 100*time.Millisecond)
+	app.Advance(50 * time.Millisecond)
+	connectedCard = w.Find("id:content >> text:总部办公").Parent.Parent
+	connectingCard = w.Find("id:content >> text:远程接入").Parent.Parent
+	if connectedCard.Style.BorderColor != neutralBorder {
+		t.Fatalf("connected card border after highlight = %#x, want neutral %#x", connectedCard.Style.BorderColor, neutralBorder)
+	}
+	if connectingCard.Style.BorderColor == neutralBorder {
+		t.Fatalf("connecting card border should remain amber after hold, got neutral %#x", neutralBorder)
+	}
+}
