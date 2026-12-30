@@ -106,9 +106,9 @@ func TestSPAActivationExchange(t *testing.T) {
 			defer s.Close()
 			roots := x509.NewCertPool()
 			roots.AddCert(srv.Certificate())
-			s.ConfigureTLS(&tls.Config{RootCAs: roots, InsecureSkipVerify: tc.name == "untrusted"})
+			s.ConfigureTLS(&tls.Config{RootCAs: roots, InsecureSkipVerify: tc.name == "untrusted"}, nil)
 			s.Restore("device", "test", nil)
-			s.EnableSPA("127.0.0.1", nil)
+			s.EnableSPA("127.0.0.1")
 			s.EnableSPAActivation(code, func(got string) error {
 				if got != seed {
 					t.Error("issued credential mismatch")

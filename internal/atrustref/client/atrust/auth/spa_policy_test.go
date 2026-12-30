@@ -36,7 +36,7 @@ func TestSPAResponseScope(t *testing.T) {
 			VerifiedChains: [][]*x509.Certificate{{leaf, other}},
 		}}
 	}
-	if got, origin := s.spaResponsePeer(newResponse(), http.MethodGet, authConfigPath); got != leaf || origin != "ca" {
+	if got, origin := s.gatewayResponsePeer(newResponse(), http.MethodGet, authConfigPath); got != leaf || origin != "ca" {
 		t.Fatalf("CA peer lost: %s", origin)
 	}
 	for name, edit := range map[string]func(*http.Response){
@@ -54,12 +54,12 @@ func TestSPAResponseScope(t *testing.T) {
 	} {
 		r := newResponse()
 		edit(r)
-		if got, _ := s.spaResponsePeer(r, http.MethodGet, authConfigPath); got != nil {
+		if got, _ := s.gatewayResponsePeer(r, http.MethodGet, authConfigPath); got != nil {
 			t.Errorf("accepted %s", name)
 		}
 	}
-	s.spaPins = easyconnect.Fingerprints{sha256.Sum256(other.Raw): {}}
-	if got, origin := s.spaResponsePeer(newResponse(), http.MethodGet, authConfigPath); got != nil || origin != "pin_mismatch" {
+	s.gatewayPins = easyconnect.Fingerprints{sha256.Sum256(other.Raw): {}}
+	if got, origin := s.gatewayResponsePeer(newResponse(), http.MethodGet, authConfigPath); got != nil || origin != "pin_mismatch" {
 		t.Fatal("chain overrode the gateway pin or an intermediate satisfied a leaf pin")
 	}
 	if spaLeafClaim(leaf, antiMITMAttackData{RSACert: base64.StdEncoding.EncodeToString(other.Raw)}) != "different" {
@@ -162,8 +162,8 @@ func TestSPAPolicyResponseTrust(t *testing.T) {
 			ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
 			s := NewSessionContext(ctx, srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
 			defer s.Close()
-			s.ConfigureTLS(tc.tls)
-			s.EnableSPA("127.0.0.1", tc.pins)
+			s.ConfigureTLS(tc.tls, tc.pins)
+			s.EnableSPA("127.0.0.1")
 			s.Restore("device", "private-sid", nil)
 			if _, err := s.Refresh(ctx); err != nil {
 				t.Fatal(err)
@@ -193,8 +193,8 @@ func TestSPAPolicyResponseTrust(t *testing.T) {
 	t.Run("gateway only", func(t *testing.T) {
 		s := NewSessionContext(t.Context(), srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
 		defer s.Close()
-		s.ConfigureTLS(&tls.Config{InsecureSkipVerify: true})
-		s.EnableSPA("127.0.0.1", nil)
+		s.ConfigureTLS(&tls.Config{InsecureSkipVerify: true}, nil)
+		s.EnableSPA("127.0.0.1")
 		s.Restore("device", "private-sid", nil)
 		if _, err := s.ClientResource(); err != nil {
 			t.Fatal(err)
@@ -303,9 +303,9 @@ func TestSPAConfigVerification(t *testing.T) {
 		ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
 		s := NewSessionContext(ctx, srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
 		t.Cleanup(s.Close)
-		s.ConfigureTLS(tlsCfg)
+		s.ConfigureTLS(tlsCfg, pinSet)
 		if spaOn {
-			s.EnableSPA("127.0.0.1", pinSet)
+			s.EnableSPA("127.0.0.1")
 		}
 		s.Restore("device", "private-sid", nil)
 		s.csrfToken = "private-csrf"

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"uneasyconnect/internal/atrustref/log"
+	diag "uneasyconnect/internal/diagnostic"
 )
 
 type PasswordLogin struct {
@@ -78,6 +79,11 @@ func (s *Session) primaryStep(path string, payload map[string]any) (int, error) 
 	}
 	if r.Code == nil {
 		return 0, fmt.Errorf("aTrust %s 缺少结果码", path)
+	}
+	if path == "auth/psw" {
+		_, submitted := payload["graphCheckCode"]
+		diag.Printf(s.ctx, "atrust.password captcha_submitted=%t captcha_required=%t reused=%t report_env=%t next=%s",
+			submitted, r.Data.GraphCheckCodeEnable == 1, *r.Code == alreadyLoggedIn, bool(r.Data.Env.Need), diag.Endpoint(r.Data.NextService))
 	}
 	if *r.Code == alreadyLoggedIn {
 		s.reusedLogin = true

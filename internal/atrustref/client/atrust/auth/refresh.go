@@ -2,8 +2,6 @@ package auth
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -16,8 +14,7 @@ var ErrSessionInvalid = errors.New("aTrust session is invalid; reauthentication 
 func (s *Session) Restore(deviceID, sid string, cookies []Cookie) {
 	s.tunnelKey = ""
 	s.deviceID = deviceID
-	env, _ := json.Marshal(map[string]string{"deviceId": deviceID})
-	s.env = base64.StdEncoding.EncodeToString(env)
+	s.loginEnvReady = false
 	for _, cookie := range cookies {
 		s.client.Jar.SetCookies(&url.URL{Host: cookie.Host, Scheme: cookie.Scheme}, []*http.Cookie{{Name: cookie.Name, Value: cookie.Value, Path: "/"}})
 	}

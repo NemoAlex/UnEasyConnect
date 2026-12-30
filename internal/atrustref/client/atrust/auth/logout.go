@@ -26,11 +26,11 @@ func (s *Session) Logout(ctx context.Context) error {
 	req.Header.Set("Content-Type", "application/json;charset=utf-8")
 	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("x-csrf-token", s.csrfToken)
-	req.Header.Set("x-sdp-env", s.env)
 	req.Header.Set("x-sdp-traceid", s.randSdpId())
 	client := *s.client
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := diag.Do(s.ctx, &client, req)
+	s.traceCookies(resp)
 	if err != nil {
 		return err
 	}
@@ -42,8 +42,10 @@ func (s *Session) Logout(ctx context.Context) error {
 		Code *int `json:"code"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.Code == nil {
+		diag.Printf(s.ctx, "atrust.response endpoint=user/logout result=invalid_response")
 		return errors.New("invalid logout response")
 	}
+	diag.Printf(s.ctx, "atrust.response endpoint=user/logout code=%d", *result.Code)
 	if *result.Code != 0 {
 		return fmt.Errorf("logout failed with code %d", *result.Code)
 	}

@@ -59,6 +59,9 @@ func (s *Session) authConfig(mod, needTicket bool) (int, []AuthInfo, error) {
 }
 
 func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refresh bool) (int, []AuthInfo, error) {
+	// A new challenge (including a captcha retry) invalidates the previous
+	// login environment even if the tunnel can keep using its earlier key.
+	s.loginEnvReady = false
 	log.Println("Perform GET /passport/v1/public/authConfig")
 
 	params := WithSharedParams(nil)
@@ -121,7 +124,11 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 		return 0, nil, err
 	}
 	if re.Code != nil {
-		diag.Printf(s.ctx, "atrust.config code=%d methods=%d refresh=%t", *re.Code, len(re.Data.AuthServerInfoList), refresh)
+		login := "unspecified"
+		if re.Data.IsLogin != nil {
+			login = strconv.Itoa(*re.Data.IsLogin)
+		}
+		diag.Printf(s.ctx, "atrust.config code=%d methods=%d refresh=%t is_login=%s", *re.Code, len(re.Data.AuthServerInfoList), refresh, login)
 	}
 	if re.Code != nil && *re.Code != 0 {
 		if *re.Code == 10000004 || *re.Code == 75500002 {
@@ -135,8 +142,8 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	if refresh && *re.Data.IsLogin != 1 {
 		return 0, nil, ErrSessionInvalid
 	}
+	leaf, origin := s.gatewayResponsePeer(resp, http.MethodGet, authConfigPath)
 	if s.spaEnabled && re.Code != nil && len(re.Data.UDPSPA) != 0 {
-		leaf, origin := s.spaResponsePeer(resp, http.MethodGet, authConfigPath)
 		s.inspectSPAPolicy("authConfig", refresh, leaf, origin, re.Data.gatewayPolicyFields)
 	}
 	responseCSRFToken := re.Data.CSRF
@@ -177,6 +184,7 @@ func (s *Session) authConfigContext(ctx context.Context, mod, needTicket, refres
 	s.signKey = sangforSignatureKey(re.Data.AntiMITM)
 	if verified {
 		s.tunnelKey = hex.EncodeToString(s.signKey)
+		s.loginEnvReady = !refresh && needTicket && re.Code != nil && leaf != nil
 	}
 	// The anti-MITM ticket authorizes the endpoint strategy request.
 	if re.Data.AntiMITM.Ticket != "" {
@@ -737,7 +745,7 @@ func (s *Session) clientResource(ctx context.Context, modules map[string]any, re
 	if err != nil || !s.spaEnabled {
 		return body, err
 	}
-	peer, origin := s.spaResponsePeer(resp, http.MethodPost, clientResourcePath)
+	peer, origin := s.gatewayResponsePeer(resp, http.MethodPost, clientResourcePath)
 	if peer == nil {
 		// Only the initial, explicitly insecure gateway-only mode is
 		// allowed here. ConfigureSPANodes limits it to the original address.

@@ -28,7 +28,7 @@ func (s *Session) EnableSPAActivation(code string, install func(string) error) {
 		return
 	}
 	cfg := s.client.Transport.(*http.Transport).TLSClientConfig
-	if cfg == nil || cfg.InsecureSkipVerify && (cfg.VerifyConnection == nil || len(s.spaPins) == 0) {
+	if cfg == nil || cfg.InsecureSkipVerify && (cfg.VerifyConnection == nil || len(s.gatewayPins) == 0) {
 		return
 	}
 	s.activation = &spaActivation{code: code, id: id, install: install}
@@ -139,7 +139,7 @@ func (s *Session) confirmSPASeed(parent context.Context, a *spaActivation) error
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
 		return ErrSessionInvalid
 	}
-	peer, _ := s.spaResponsePeer(resp, http.MethodPost, spaConfirmPath)
+	peer, _ := s.gatewayResponsePeer(resp, http.MethodPost, spaConfirmPath)
 	if resp.StatusCode != http.StatusOK || peer == nil {
 		return errors.New("SPA confirmation rejected")
 	}

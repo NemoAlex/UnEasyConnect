@@ -32,8 +32,8 @@ func TestSPAResponseRetainsGatewayIdentity(t *testing.T) {
 	roots.AddCert(srv.Certificate())
 	s := NewSessionContext(t.Context(), strings.TrimPrefix(srv.URL, "https://"), nil, d.DialContext)
 	defer s.Close()
-	s.ConfigureTLS(&tls.Config{RootCAs: roots})
-	s.EnableSPA("127.0.0.1", nil)
+	s.ConfigureTLS(&tls.Config{RootCAs: roots}, nil)
+	s.EnableSPA("127.0.0.1")
 	for range 2 {
 		req, _ := http.NewRequest("GET", srv.URL+authConfigPath, nil)
 		resp, err := s.request(req)
@@ -42,7 +42,7 @@ func TestSPAResponseRetainsGatewayIdentity(t *testing.T) {
 		}
 		io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
-		leaf, origin := s.spaResponsePeer(resp, http.MethodGet, authConfigPath)
+		leaf, origin := s.gatewayResponsePeer(resp, http.MethodGet, authConfigPath)
 		if origin != "ca" || !leaf.Equal(srv.Certificate()) {
 			t.Fatal("missing verified SPA peer")
 		}
@@ -73,7 +73,7 @@ func TestSPAAccessRetriesOnlyManifest(t *testing.T) {
 	defer s.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	s.ConfigureTLS(&tls.Config{RootCAs: roots})
+	s.ConfigureTLS(&tls.Config{RootCAs: roots}, nil)
 	if err := s.CheckSPAAccess(t.Context()); err != nil || calls.Load() != 3 {
 		t.Fatal(err, calls.Load())
 	}
@@ -129,11 +129,11 @@ func TestSPAAuthConfigPolicyRecognition(t *testing.T) {
 	defer s.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	s.ConfigureTLS(&tls.Config{RootCAs: roots})
+	s.ConfigureTLS(&tls.Config{RootCAs: roots}, nil)
 	if _, _, err := s.authConfig(false, true); err != nil || strings.Contains(events.String(), "policy=") {
 		t.Fatal("unexpected handling with SPA disabled", err)
 	}
-	s.EnableSPA("127.0.0.1", nil)
+	s.EnableSPA("127.0.0.1")
 	if _, _, err := s.authConfig(false, true); err != nil {
 		t.Fatal(err)
 	}
@@ -170,9 +170,9 @@ func TestSPAResourceDoesNotAcknowledgeOrLogSeed(t *testing.T) {
 	defer s.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	s.ConfigureTLS(&tls.Config{RootCAs: roots})
+	s.ConfigureTLS(&tls.Config{RootCAs: roots}, nil)
 	s.Restore("device", "sid", nil)
-	s.EnableSPA("127.0.0.1", nil)
+	s.EnableSPA("127.0.0.1")
 	raw, err := s.ClientResource()
 	if err != nil || string(raw) != body || calls.Load() != 1 {
 		t.Fatalf("resource request failed or repeated: %v", err)

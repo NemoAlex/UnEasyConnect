@@ -106,7 +106,7 @@ func (s *Session) SPAConfig(ctx context.Context, refresh bool) (*SPAPolicy, erro
 	if len(re.Data) != 0 && json.Unmarshal(re.Data, &data) != nil {
 		return nil, errors.New("invalid aTrust spaConfig data")
 	}
-	leaf, origin := s.spaResponsePeer(resp, http.MethodGet, spaConfigPath)
+	leaf, origin := s.gatewayResponsePeer(resp, http.MethodGet, spaConfigPath)
 	device, outer := data.keyClaims()
 	peerCert := spaLeafClaim(leaf, data.AntiMITM)
 	rawEnvelope := bytes.TrimSpace(data.UDPSPA)
@@ -284,7 +284,7 @@ func verifySPAPolicySignature(mod, exp string, decrypted []byte, signHex string)
 // Check the connection that delivered this exact response. A previous
 // manifest, another session or a tunnel's certificate cannot vouch for it.
 // A configured leaf pin takes precedence over the ordinary CA chain.
-func (s *Session) spaResponsePeer(resp *http.Response, method, path string) (*x509.Certificate, string) {
+func (s *Session) gatewayResponsePeer(resp *http.Response, method, path string) (*x509.Certificate, string) {
 	if resp == nil || resp.Request == nil || resp.Request.Method != method {
 		return nil, "wrong_source"
 	}
@@ -300,8 +300,8 @@ func (s *Session) spaResponsePeer(resp *http.Response, method, path string) (*x5
 		return nil, "missing_peer"
 	}
 	leaf := state.PeerCertificates[0]
-	if len(s.spaPins) != 0 {
-		if s.spaPins.Matches(leaf.Raw) {
+	if len(s.gatewayPins) != 0 {
+		if s.gatewayPins.Matches(leaf.Raw) {
 			return leaf, "pin"
 		}
 		return nil, "pin_mismatch"

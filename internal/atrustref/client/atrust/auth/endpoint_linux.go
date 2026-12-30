@@ -1,12 +1,25 @@
 package auth
 
 import (
+	"context"
+	"net"
 	"os"
 	"regexp"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
+
+const clientPlatform = "Linux"
+
+func loginDeviceInfo(_ context.Context, hostname string) (string, string) {
+	return hostname, ""
+}
+
+func physicalInterface(iface net.Interface) bool {
+	_, err := os.Stat("/sys/class/net/" + iface.Name + "/device")
+	return err == nil
+}
 
 var kernelVersion = regexp.MustCompile(`^[0-9]+(\.[0-9]+){0,2}`)
 

@@ -41,6 +41,16 @@ func WithVersion(ctx context.Context, version string) context.Context {
 	return context.WithValue(ctx, versionKey{}, version)
 }
 
+// Version returns the application version supplied by the CLI or desktop.
+// Diagnostic build metadata such as the VCS revision stays local.
+func Version(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	version, _ := ctx.Value(versionKey{}).(string)
+	return version
+}
+
 func Start(ctx context.Context, protocol string) context.Context {
 	emit, _ := ctx.Value(sinkKey{}).(func(string))
 	if emit == nil {
@@ -54,7 +64,7 @@ func Start(ctx context.Context, protocol string) context.Context {
 	default:
 		protocol = "unknown"
 	}
-	version, _ := ctx.Value(versionKey{}).(string)
+	version := Version(ctx)
 	build := "dev"
 	if info, ok := debug.ReadBuildInfo(); ok {
 		if v := info.Main.Version; v != "" && v != "(devel)" {
@@ -71,6 +81,11 @@ func Start(ctx context.Context, protocol string) context.Context {
 	}
 	Printf(ctx, "session.start version=%s os=%s arch=%s protocol=%s go=%s build=%s", version, runtime.GOOS, runtime.GOARCH, protocol, runtime.Version(), build)
 	return ctx
+}
+
+// Enabled lets callers skip collecting metadata when no trace is active.
+func Enabled(ctx context.Context) bool {
+	return ctx != nil && ctx.Value(traceKey{}) != nil
 }
 
 // Printf accepts constant labels, counts, locally defined enums and parsed
@@ -144,7 +159,7 @@ func Endpoint(path string) string {
 }
 
 func Do(ctx context.Context, c *http.Client, req *http.Request) (*http.Response, error) {
-	if ctx == nil || ctx.Value(traceKey{}) == nil {
+	if !Enabled(ctx) {
 		return c.Do(req)
 	}
 	start := time.Now()

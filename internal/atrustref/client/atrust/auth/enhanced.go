@@ -54,13 +54,23 @@ func (s *Session) passportJSONContext(ctx context.Context, path string, query ur
 	if _, ok := payload.(url.Values); ok {
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	}
-	req.Header.Set("x-sdp-env", s.env)
 	var resp *http.Response
-	if path == qrStatusPath {
+	switch {
+	case method == http.MethodPost && (path == "auth/psw" || path == "auth/smsCheckCode"):
+		header, envErr := s.getEnv(ctx)
+		if envErr != nil {
+			return envErr
+		}
+		req.Header.Set("X-Sdp-Env", header)
+		resp, err = s.envRequest(req)
+		if err != nil {
+			return fmt.Errorf("aTrust %s: %w", path, err)
+		}
+	case path == qrStatusPath:
 		// The polling context is already tied to the session. Per-request
 		// traces at 5 Hz would scroll the terminal QR code out of view.
 		resp, err = s.client.Do(req)
-	} else {
+	default:
 		resp, err = s.request(req)
 	}
 	if err != nil {

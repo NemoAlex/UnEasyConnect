@@ -1,13 +1,43 @@
 package auth
 
 import (
+	"context"
 	"debug/pe"
 	"fmt"
+	"net"
 	"strings"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+const clientPlatform = "Windows"
+
+func loginDeviceInfo(_ context.Context, hostname string) (string, string) {
+	var buf [256]uint16
+	n := uint32(len(buf))
+	if windows.GetComputerNameEx(windows.ComputerNameDnsHostname, &buf[0], &n) == nil && n > 0 {
+		hostname = windows.UTF16ToString(buf[:n])
+	}
+	// The Windows agent reads only this product value in the 32-bit view.
+	key, err := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Sangfor\aTrust`, registry.QUERY_VALUE|registry.WOW64_32KEY)
+	if err != nil {
+		return hostname, ""
+	}
+	defer key.Close()
+	id, _, err := key.GetStringValue("EDRAgentid")
+	if err != nil || len(id) > 256 {
+		return hostname, ""
+	}
+	return hostname, strings.TrimSpace(id)
+}
+
+func physicalInterface(iface net.Interface) bool {
+	const hardwareInterface = 1 // MIB_IF_ROW2.InterfaceAndOperStatusFlags
+	row := windows.MibIfRow2{InterfaceIndex: uint32(iface.Index)}
+	return windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &row) == nil &&
+		row.InterfaceAndOperStatusFlags&hardwareInterface != 0
+}
 
 func platformFacts() endpointFacts {
 	f := endpointFacts{family: "windows", subOS: "windows"}

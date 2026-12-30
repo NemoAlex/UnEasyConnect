@@ -150,7 +150,7 @@ func TestCertificateTicket(t *testing.T) {
 		srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
 		srv.StartTLS()
 		s := newTLSTestSession(srv)
-		s.ConfigureTLS(srv.Client().Transport.(*http.Transport).TLSClientConfig)
+		s.ConfigureTLS(srv.Client().Transport.(*http.Transport).TLSClientConfig, nil)
 		s.certificate = &srv.TLS.Certificates[0]
 		_, err := s.authenticateCertificate("office", secondary)
 		srv.Close()

@@ -21,7 +21,7 @@ import (
 )
 
 func TestClientEnvFingerprint(t *testing.T) {
-	s := &Session{deviceID: "00112233445566778899aabbccddeeff", macAddresses: []string{"02:00:11:22:33:44"}}
+	s := &Session{ctx: diag.WithVersion(t.Context(), "v1.2.3"), deviceID: "00112233445566778899aabbccddeeff"}
 	facts := endpointFacts{family: "Linux", version: "6.8.0", arch: "aarch64", subOS: "Ubuntu", brand: "Example", model: "M1", hostname: "test-machine", ip: "192.0.2.1", mac: "02:aa:bb:cc:dd:ee"}
 	want := map[string]any{
 		"endpoint.os.family": "Linux", "endpoint.os.version": "6.8.0", "endpoint.os.arch": "aarch64", "endpoint.os.sub_os": "Ubuntu",
@@ -33,6 +33,9 @@ func TestClientEnvFingerprint(t *testing.T) {
 		strategy.Env = append(strategy.Env, endpointStrategyItem{Name: key})
 	}
 	env := s.clientEnvFingerprint(strategy, facts)
+	if env["endpoint.atrust_client.version"] != "1.2.3" || env["endpoint.uem_client.version"] != "" {
+		t.Error("incorrect application or UEM version")
+	}
 	missing := s.clientEnvFingerprint(strategy, endpointFacts{})
 	for key, value := range want {
 		if !reflect.DeepEqual(env[key], value) {

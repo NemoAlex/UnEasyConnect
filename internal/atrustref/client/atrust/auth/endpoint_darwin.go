@@ -1,6 +1,34 @@
 package auth
 
-import "golang.org/x/sys/unix"
+import (
+	"context"
+	"net"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const clientPlatform = "Mac"
+
+func loginDeviceInfo(ctx context.Context, hostname string) (string, string) {
+	// ComputerName is the user-visible name, which can differ from kern.hostname.
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "/usr/sbin/scutil", "--get", "ComputerName").Output()
+	if name := strings.TrimRight(string(out), "\r\n"); err == nil && name != "" {
+		return name, ""
+	}
+	return hostname, ""
+}
+
+func physicalInterface(iface net.Interface) bool {
+	suffix, ok := strings.CutPrefix(iface.Name, "en")
+	_, err := strconv.ParseUint(suffix, 10, 32)
+	return ok && err == nil
+}
 
 func platformFacts() endpointFacts {
 	f := endpointFacts{family: "macOS", subOS: "macOS", brand: "Apple"}

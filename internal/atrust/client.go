@@ -97,9 +97,9 @@ func New(o protocol.Options, domain, device string) (*Client, error) {
 }
 func (c *Client) newSession(ctx context.Context) *auth.Session {
 	s := auth.NewSessionContext(ctx, net.JoinHostPort(c.host, strconv.Itoa(c.port)), nil, c.d.DialContext)
-	s.ConfigureTLS(c.d.config)
+	s.ConfigureTLS(c.d.config, c.opts.Fingerprints)
 	if c.d.SPAEnabled() {
-		s.EnableSPA(c.host, c.opts.Fingerprints)
+		s.EnableSPA(c.host)
 		s.EnableSPAActivation(c.activationCode, c.installSeed)
 	}
 	return s
@@ -352,7 +352,12 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	if AuthType(c.method) == "" {
 		return errors.New("未知的 aTrust 登录方式")
 	}
+	b, err := hex.DecodeString(c.device)
+	if err != nil || len(b) != 16 {
+		return errors.New("invalid aTrust device ID")
+	}
 	c.session = c.newSession(ctx)
+	c.session.SetDeviceID(c.device)
 	if c.d.SPAEnabled() {
 		if err := c.session.CheckSPAAccess(ctx); err != nil {
 			return err
@@ -374,10 +379,6 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 			selectedID = &target.authID
 		}
 	}
-	b, err := hex.DecodeString(c.device)
-	if err != nil || len(b) != 16 {
-		return errors.New("invalid aTrust device ID")
-	}
 	method, err := auth.NewLoginMethod(auth.LoginMethodOptions{AuthType: AuthType(c.method), Username: user, Password: password, Phone: user, Domain: target.domain})
 	if err != nil {
 		return err
@@ -390,7 +391,6 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		AllowRadius:     c.AllowRadius && c.opts.ChallengeHandler != nil,
 		PasswordChange:  c.PasswordChange, Certificate: c.opts.Certificate,
 		DeviceID:         c.device,
-		MACAddresses:     []string{net.HardwareAddr{2, b[0], b[1], b[2], b[3], b[4]}.String()},
 		TOTPSecret:       c.opts.TOTPSecret,
 		TOTPProvider:     c.opts.TOTPProvider,
 		NonInteractive:   c.opts.NonInteractive || c.opts.ChallengeHandler == nil,

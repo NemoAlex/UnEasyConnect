@@ -13,12 +13,6 @@ import (
 	"uneasyconnect/internal/protocol"
 )
 
-// The desktop client reports a flat endpoint fingerprint to reportEnv.
-// Gateways with endpoint-variable access policies reject tunnel requests
-// with 73700002 (EndpointVarsNotFound) when only the browser layout was
-// reported. See Mythologyli/zju-connect#174.
-const clientVersion = "2.4.10.50"
-
 type endpointStrategyItem struct {
 	Name   string `json:"name"`
 	BindID string `json:"bindId"`
@@ -28,7 +22,7 @@ type endpointStrategyData struct {
 	Env []endpointStrategyItem `json:"env"`
 }
 
-// Both requests carry a ticket. Never follow a redirect or expose the query
+// Requests carry a ticket or login data. Never follow a redirect or expose the query
 // in a transport error. Reconnect logic still needs the method and cause.
 func (s *Session) envRequest(req *http.Request) (*http.Response, error) {
 	client := *s.client
@@ -87,10 +81,14 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 	return &re.Data, nil
 }
 
+// The desktop client reports a flat endpoint fingerprint to reportEnv.
+// Gateways with endpoint-variable access policies reject tunnel requests
+// with 73700002 (EndpointVarsNotFound) when only the browser layout was
+// reported. See Mythologyli/zju-connect#174.
 func (s *Session) clientEnvFingerprint(strategy *endpointStrategyData, facts endpointFacts) map[string]any {
 	env := map[string]any{
 		"endpoint.device_id":             s.deviceID,
-		"endpoint.atrust_client.version": clientVersion,
+		"endpoint.atrust_client.version": s.clientVersion(),
 		"endpoint.sandboxType":           "None",
 		"endpoint.domain_name":           "",
 		"endpoint.edr_agentid":           "",
@@ -100,7 +98,7 @@ func (s *Session) clientEnvFingerprint(strategy *endpointStrategyData, facts end
 		"endpoint.security.is_domain":            false,
 		"endpoint.antivirus.is_latest":           false,
 
-		"endpoint.uem_client.version":                                              clientVersion,
+		"endpoint.uem_client.version":                                              "",
 		"endpoint.uem_client.secure_events":                                        []any{},
 		"endpoint.uem_client.application.skip_check_sandbox_web_resource":          false,
 		"endpoint.uem_client.application.skip_check_platform_sandbox_web_resource": false,
@@ -154,6 +152,7 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&re); err != nil || re.Code == nil {
 		return fmt.Errorf("aTrust 环境上报响应无效")
 	}
+	diag.Printf(s.ctx, "atrust.response endpoint=/controller/v1/public/reportEnv code=%d", *re.Code)
 	if *re.Code != 0 {
 		return fmt.Errorf("aTrust 环境上报失败（VPN 服务器错误码 %d）", *re.Code)
 	}

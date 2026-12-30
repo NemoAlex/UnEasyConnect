@@ -3,6 +3,7 @@ package auth
 import (
 	"net"
 	"os"
+	"slices"
 	"strings"
 )
 
@@ -72,6 +73,32 @@ func interfaceMAC(mac net.HardwareAddr) string {
 		}
 	}
 	return ""
+}
+
+// The login payload lists hardware adapters. reportEnv instead uses the
+// single interface carrying the gateway connection.
+func loginMACs(interfaces []net.Interface, physical func(net.Interface) bool) []string {
+	macs := []string{}
+	var fallback string
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		mac := interfaceMAC(iface.HardwareAddr)
+		if mac == "" {
+			continue
+		}
+		if physical(iface) {
+			macs = append(macs, mac)
+		} else if fallback == "" || mac < fallback {
+			fallback = mac
+		}
+	}
+	if len(macs) == 0 && fallback != "" {
+		return []string{fallback}
+	}
+	slices.Sort(macs)
+	return slices.Compact(macs)
 }
 
 func hardwareValue(value string) string {
