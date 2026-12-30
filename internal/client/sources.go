@@ -76,7 +76,7 @@ func readSource(ctx context.Context, v ValueSource, path, key string) (string, e
 		defer cancel()
 		cmd := exec.CommandContext(timed, v.Command[0], v.Command[1:]...)
 		cmd.WaitDelay = time.Second
-		if _, err := prepareUserCommand(cmd); err != nil {
+		if err := prepareUserCommand(cmd); err != nil {
 			return "", fmt.Errorf("%s 无法设置命令执行权限", key)
 		}
 		var out sourceOutput
@@ -185,7 +185,7 @@ func (refs Sources) resolve(ctx context.Context, p *Profile, path, diagnostic st
 	if err := read(selectors...); err != nil {
 		return err
 	}
-	routed := diagnostic == "routes" || diagnostic == "" && (p.Network.Mode == "tun" || p.Network.Mode == "unified_socks")
+	routed := diagnostic == "routes" || diagnostic == "" && (p.VPN.Protocol == "ssh" || p.Network.Mode == "tun" || p.Network.Mode == "unified_socks")
 	network := routed || diagnostic == "check" || diagnostic == "" && p.Network.Mode == "socks"
 	selectors = []string{"vpn." + p.VPN.Protocol + ".login_method"}
 	if p.VPN.Protocol == "atrust" {
@@ -242,7 +242,7 @@ func sourceActive(p Profile, k, diagnostic string, routed, network bool) bool {
 		return network
 	}
 	if strings.HasPrefix(k, "connection.ssh.") {
-		return p.Connection.Transport == "ssh"
+		return p.Connection.Transport == "ssh" || p.VPN.Protocol == "ssh"
 	}
 	for _, proto := range []string{"topsec", "atrust", "easyconnect"} {
 		if strings.HasPrefix(k, "vpn."+proto+".") && p.VPN.Protocol != proto {

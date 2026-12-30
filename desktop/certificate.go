@@ -24,7 +24,11 @@ func (c *controller) ConfirmCertificates(ctx context.Context, path string, reque
 		}
 		s.state = "等待确认证书"
 		c.updateStatus()
-		opts := desktop.WindowOptions{Title: "确认 VPN 服务器证书 · " + c.name(path), Width: 660, Height: 460, Constraints: desktop.WindowConstraints{MinWidth: 480, MinHeight: 320}}
+		title := "确认 VPN 服务器证书"
+		if request.SSH {
+			title = "确认 SSH 主机公钥"
+		}
+		opts := desktop.WindowOptions{Title: title + " · " + c.name(path), Width: 660, Height: 460, Constraints: desktop.WindowConstraints{MinWidth: 480, MinHeight: 320}}
 		if len(request.Entries) > 1 {
 			opts.Width, opts.Height = 720, 620
 			opts.Constraints = desktop.WindowConstraints{MinWidth: 560, MinHeight: 600}
@@ -77,9 +81,13 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 	if anyChanged {
 		headerIcon = tintedIcon(lucide.ShieldAlert, 20, colors.Danger)
 	}
+	heading, server, action := "请核对证书指纹", "VPN 服务器  ", "加入白名单并重试"
+	if request.SSH {
+		heading, server, action = "请核对 SSH 主机指纹", "SSH 服务器  ", "本次信任并重试"
+	}
 	header := box("gap-2",
-		box("flex-row items-center gap-2", headerIcon, text("请核对证书指纹", "text-lg font-semibold")),
-		core.Text{Content: "VPN 服务器  " + request.Server, Class: "text-sm font-mono", Selectable: core.SelectableOn},
+		box("flex-row items-center gap-2", headerIcon, text(heading, "text-lg font-semibold")),
+		core.Text{Content: server + request.Server, Class: "text-sm font-mono", Selectable: core.SelectableOn},
 		text("请先通过可信渠道核对指纹。无法确认时请取消连接。", "text-xs text-text-muted"))
 	rows := box("gap-3")
 	var choices, bulk []*core.Signal[bool]
@@ -167,7 +175,7 @@ func certificateForm(cx *core.Scope, request client.CertificateRequest, cancel f
 			return "已选 " + strconv.Itoa(selected.Get()) + " / " + strconv.Itoa(len(choices))
 		}})
 	}
-	submit := button("加入白名单并重试", true, func() bool { return selected.Get() == 0 }, func() {
+	submit := button(action, true, func() bool { return selected.Get() == 0 }, func() {
 		var indices []int
 		for i, checked := range choices {
 			if checked.GetUntracked() {

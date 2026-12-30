@@ -91,19 +91,19 @@ func TestFilePickerAcrossEditorRefresh(t *testing.T) {
 	w.Type("id:SSH 主机", "exit-test")
 	w.Press("高级设置")
 	path := c.path
-	picked := filepath.Join(c.dir, "ssh-bin")
+	picked := filepath.Join(c.dir, "ssh-key")
 	app.PickFiles = func(nsgotest.FilePick) []core.File {
 		app.Post(func() { c.finished(other, nil) })
 		return []core.File{{Path: picked}}
 	}
-	w.Press("id:选择SSH 可执行文件")
-	if got := w.Find("id:SSH 可执行文件").Text; got != picked {
+	w.Press("id:选择SSH 私钥文件")
+	if got := w.Find("id:SSH 私钥文件").Text; got != picked {
 		t.Fatalf("after deleting another profile, field shows %q, want %q", got, picked)
 	}
 	w.Press("保存配置")
 	saved, err := client.OpenProfile(path)
-	if err != nil || saved.Connection.SSH.Executable != picked {
-		t.Fatalf("saved SSH executable = %q, err = %v", saved.Connection.SSH.Executable, err)
+	if err != nil || saved.Connection.SSH.IdentityFile != picked {
+		t.Fatalf("saved SSH identity = %q, err = %v", saved.Connection.SSH.IdentityFile, err)
 	}
 
 	// A reload of this same profile invalidates the picker, even on the same tab.
@@ -114,8 +114,8 @@ func TestFilePickerAcrossEditorRefresh(t *testing.T) {
 		})
 		return []core.File{{Path: filepath.Join(c.dir, "stale")}}
 	}
-	w.Press("id:选择SSH 可执行文件")
-	if c.dirty || c.file.Connection.SSH.Executable != picked || w.Find("id:SSH 可执行文件").Text != picked {
+	w.Press("id:选择SSH 私钥文件")
+	if c.dirty || c.file.Connection.SSH.IdentityFile != picked || w.Find("id:SSH 私钥文件").Text != picked {
 		t.Fatal("stale file selection modified the reloaded profile")
 	}
 }
@@ -325,14 +325,14 @@ func TestFilePickerFields(t *testing.T) {
 	certPath := filepath.Join(dir, "client.pem")
 	keyPath := filepath.Join(dir, "client.key")
 	sshConfigPath := filepath.Join(dir, "ssh_config")
-	sshBinPath := filepath.Join(dir, "ssh-bin")
+	sshKeyPath := filepath.Join(dir, "ssh-key")
 	secretPath := filepath.Join(dir, "secret.txt")
 	for path, content := range map[string][]byte{
 		caPath:        pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		certPath:      pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
 		keyPath:       pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
 		sshConfigPath: []byte("Host exit-test\n  HostName 127.0.0.1\n"),
-		sshBinPath:    []byte("#!/bin/sh\n"),
+		sshKeyPath:    pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
 		secretPath:    []byte("top-secret\n"),
 	} {
 		if err := os.WriteFile(path, content, 0600); err != nil {
@@ -395,8 +395,8 @@ func TestFilePickerFields(t *testing.T) {
 	w.Press("高级设置")
 	nextPick = sshConfigPath
 	w.Press("id:选择SSH 配置文件")
-	nextPick = sshBinPath
-	w.Press("id:选择SSH 可执行文件")
+	nextPick = sshKeyPath
+	w.Press("id:选择SSH 私钥文件")
 
 	w.Press("保存配置")
 	w.Find("text:配置已保存")
@@ -413,7 +413,7 @@ func TestFilePickerFields(t *testing.T) {
 	if saved.VPN.EasyConnect == nil || saved.VPN.EasyConnect.Certificate.Cert != certPath || saved.VPN.EasyConnect.Certificate.Key != keyPath {
 		t.Fatalf("client cert = %+v", saved.VPN.EasyConnect)
 	}
-	if saved.Connection.SSH.ConfigFile != sshConfigPath || saved.Connection.SSH.Executable != sshBinPath {
+	if saved.Connection.SSH.ConfigFile != sshConfigPath || saved.Connection.SSH.IdentityFile != sshKeyPath {
 		t.Fatalf("ssh files = %+v", saved.Connection.SSH)
 	}
 }

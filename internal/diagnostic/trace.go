@@ -50,7 +50,7 @@ func Start(ctx context.Context, protocol string) context.Context {
 	ctx = context.WithValue(ctx, traceKey{}, t)
 	// A failed config load may have left an unvalidated value in protocol.
 	switch protocol {
-	case "easyconnect", "atrust", "topsec":
+	case "easyconnect", "atrust", "topsec", "ssh":
 	default:
 		protocol = "unknown"
 	}

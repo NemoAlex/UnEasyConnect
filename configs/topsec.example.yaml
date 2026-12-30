@@ -17,7 +17,7 @@ vpn:
 connection:  # 可选
   reconnect: true  # 可选，默认 true，仅账号密码登录生效
   timeout: 15s  # 可选，默认 15s
-  # 使用系统 OpenSSH 时取消下两行注释，保持 use_proxy 为 false、proxy_url 为空
+  # 使用内置 SSH 上游 时取消下两行注释，保持 use_proxy 为 false、proxy_url 为空
   # transport: ssh
   # ssh: {host: vpn-exit}  # 本机 SSH Config 别名
   use_proxy: false  # 可选，默认 false；是否通过 SOCKS5 连接 VPN 服务器

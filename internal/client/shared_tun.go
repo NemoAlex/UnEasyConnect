@@ -52,6 +52,7 @@ type tunNetwork interface {
 // A scope is retained through outages. It can prevent a competing match,
 // but contains no dialer or upstream connection.
 type tunScope struct {
+	tcpOnly       bool
 	plan          systemtun.Plan
 	domains       []string
 	pool          netip.Prefix
@@ -70,7 +71,7 @@ type tunPeer struct {
 	pending sync.WaitGroup
 	failed  chan error
 	network tunNetwork
-	tcpDial unifiedDialer
+	tcpDial socks5.ContextDialer
 	allowed tcpGrant
 	hosts   *vpn.HostResolver
 }
@@ -81,6 +82,9 @@ func (s *tunScope) covers(ip netip.Addr) bool {
 }
 
 func (s *tunScope) packetRank(network, host string, port uint16) int {
+	if s.tcpOnly {
+		return 0
+	}
 	if ip, err := netip.ParseAddr(host); err == nil {
 		if !s.covers(ip) {
 			return 0

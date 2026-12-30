@@ -365,7 +365,7 @@ func (c *controller) choices(title string, current *string, options ...string) c
 		} else {
 			*current = value
 		}
-		if c.file.Path == "" && c.rulesDraft.dnsFollowsMode {
+		if c.file.VPN.Protocol != "ssh" && c.file.Path == "" && c.rulesDraft.dnsFollowsMode {
 			n := &c.file.Network
 			switch current {
 			case &n.DNS.Mode:
@@ -404,9 +404,16 @@ var aTrustLoginGroups = []loginGroup{
 
 func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 	v := &c.file.VPN
-	protocol := c.choices("VPN 类型", &v.Protocol, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP")
+	protocol := c.choices("VPN 类型", &v.Protocol, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP", "ssh", "SSH 隧道")
 	if c.external("vpn.protocol") {
 		protocol = yamlRow("VPN 类型")
+	}
+	if v.Protocol == "ssh" {
+		return []ui.FormSection{
+			{Title: "SSH 服务器", Children: []core.Node{protocol, c.yamlField(cx, "vpn.server", "SSH 主机", &v.Server, "主机名、IP 或 SSH Config 别名")}},
+			{Title: "SSH 认证", Children: c.sshFields(cx, true)},
+			{Title: "连接策略", Children: []core.Node{c.reconnectRow(cx)}},
+		}
 	}
 	spaCode := core.NewSignal(cx, "")
 	var address core.Node
@@ -566,16 +573,8 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("手机号登录需要手动输入短信验证码，断线后请手动连接。"))
 	case !v.Topsec.PasswordLogin(), c.easyConnectCert(), v.Protocol == "atrust" && (v.ATrust.BrowserLogin() || v.ATrust.LoginMethod == "cert" || v.ATrust.LoginMethod == "qrcode"):
 		policyGroup.Children = append(policyGroup.Children, gatewayHint("断线后请手动重新连接。"))
-	case c.external("connection.reconnect"):
-		policyGroup.Children = append(policyGroup.Children, yamlRow("断线后自动重连"))
 	default:
-		conn := &c.file.Connection
-		reconnect := core.NewSignal(cx, conn.Reconnect == nil || *conn.Reconnect)
-		policyGroup.Children = append(policyGroup.Children, ui.FormRow{Title: "断线后自动重连", Control: ui.Switch{
-			Label: "自动重连", TestID: "自动重连", Disabled: c.locked,
-			Checked:  reconnect.Get,
-			OnChange: func(on bool) { conn.Reconnect = &on; reconnect.Set(on); c.changed() },
-		}})
+		policyGroup.Children = append(policyGroup.Children, c.reconnectRow(cx))
 	}
 
 	policyGroup.Children = append(policyGroup.Children,
@@ -733,6 +732,28 @@ func (c *editorState) ensureSocksListen() bool {
 	return true
 }
 
+func (c *controller) reconnectRow(cx *core.Scope) core.Node {
+	if c.external("connection.reconnect") {
+		return yamlRow("断线后自动重连")
+	}
+	conn := &c.file.Connection
+	reconnect := core.NewSignal(cx, conn.Reconnect == nil || *conn.Reconnect)
+	return ui.FormRow{Title: "断线后自动重连", Control: ui.Switch{
+		Label: "自动重连", TestID: "自动重连", Disabled: c.locked, Checked: reconnect.Get,
+		OnChange: func(on bool) { conn.Reconnect = &on; reconnect.Set(on); c.changed() },
+	}}
+}
+
+func protocolAccessHint(protocol, mode string) core.Node {
+	if protocol == "ssh" {
+		if mode == "tun" {
+			return gatewayHint("仅转发 TCP，接管的地址不支持 UDP 和 Ping。需要管理员授权。")
+		}
+		return gatewayHint("仅转发 TCP。请在应用中启用代理端域名解析。")
+	}
+	return accessModeHint(mode)
+}
+
 func accessModeHint(mode string) core.Node {
 	switch mode {
 	case "tun":
@@ -765,7 +786,7 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 		if c.external("network.mode") {
 			return []ui.FormSection{{Title: "本机流量接入", Children: []core.Node{yamlRow("接入模式")}}}
 		}
-		form := ui.FormSection{Title: "本机流量接入", Children: []core.Node{c.choices("接入模式", &n.Mode, modes...), accessModeHint(n.Mode)}}
+		form := ui.FormSection{Title: "本机流量接入", Children: []core.Node{c.choices("接入模式", &n.Mode, modes...), protocolAccessHint(c.file.VPN.Protocol, n.Mode)}}
 		if n.Mode == "web" {
 			return []ui.FormSection{form}
 		}
@@ -812,7 +833,7 @@ func (c *controller) editor(cx *core.Scope) []ui.FormSection {
 }
 
 func protocolName(protocol string) string {
-	return map[string]string{"easyconnect": "EasyConnect", "atrust": "aTrust", "topsec": "TopSAP"}[protocol]
+	return map[string]string{"easyconnect": "EasyConnect", "atrust": "aTrust", "topsec": "TopSAP", "ssh": "SSH 隧道"}[protocol]
 }
 
 func (c *controller) flow(cx *core.Scope) core.Node {
@@ -822,9 +843,9 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 	if mode == "" {
 		mode = modeName("socks")
 	}
-	if n.Mode == "tun" || n.Mode == "unified_socks" {
+	if n.Mode == "tun" || n.Mode == "unified_socks" || c.file.VPN.Protocol == "ssh" {
 		rules, summary = "分流规则", "VPN 服务器下发"
-		if n.Routes.Mode == "global" {
+		if n.Routes.Mode == "global" || c.file.VPN.Protocol == "ssh" && n.Routes.Mode == "" {
 			summary = "全局代理"
 		} else if n.Routes.Mode == "manual" {
 			summary = "自定义路由"
@@ -874,6 +895,10 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 			tray.Children = append(tray.Children, tintedIcon(lucide.ArrowRight, 14, colors.Faint))
 		}
 		step := item
+		title := step.name
+		if c.file.VPN.Protocol == "ssh" && title == "VPN 服务器" {
+			title = "SSH 服务器"
+		}
 		selected := func() bool { return c.tab.Get() == step.name }
 		iconBg := colors.Inset
 		iconFg := colors.Muted
@@ -884,7 +909,7 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 			titleFg = colors.Accent
 		}
 		tray.Children = append(tray.Children, base.Button{
-			Label: step.name, Selected: selected, OnPress: func(core.PressEvent) { c.tab.Set(step.name) },
+			Label: title, Selected: selected, OnPress: func(core.PressEvent) { c.tab.Set(step.name) },
 			Style: core.Style{
 				FlexGrow: 1, FlexShrink: core.Shrink(1), FlexBasis: core.Pt(0), MinWidth: core.Pt(0),
 				Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10,
@@ -919,7 +944,7 @@ func (c *controller) flow(cx *core.Scope) core.Node {
 				core.View{
 					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Gap: 1},
 					Children: []core.Node{
-						core.Text{Content: step.name, MaxLines: 1, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold}, StyleFunc: textColor(titleFg)},
+						core.Text{Content: title, MaxLines: 1, Style: core.Style{FontSize: 13, FontWeight: ui.Semibold}, StyleFunc: textColor(titleFg)},
 						core.Text{Content: step.detail, MaxLines: 1, Style: core.Style{FontSize: 11.5}, StyleFunc: textColor(colors.Muted)},
 					},
 				},
@@ -1129,7 +1154,7 @@ func (c *controller) window(cx *core.Scope) core.Node {
 								Style:    core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter},
 								Children: []core.Node{core.Dynamic(c.noticeStatus)},
 							},
-							ui.Button{Text: "检测 VPN 服务器", Variant: ui.ButtonOutline, Disabled: c.locked, OnPress: c.probeGateway},
+							ui.Button{Text: "检测 VPN 服务器", Variant: ui.ButtonOutline, Disabled: func() bool { c.refresh.Get(); return c.locked() || c.file.VPN.Protocol == "ssh" }, OnPress: c.probeGateway},
 							ui.Button{Text: "还原", Variant: ui.ButtonOutline, Disabled: func() bool { c.notice.Get(); return !c.dirty || c.file.Path == "" }, OnPress: func() { c.load(c.path) }},
 							button("保存配置", true, c.locked, func() { c.save() }),
 						},

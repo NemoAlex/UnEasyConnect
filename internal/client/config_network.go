@@ -14,6 +14,9 @@ import (
 type NetworkRuleError struct{ error }
 
 func (c *profileValidator) applyNetworkRules(raw Profile, diagnostic string) error {
+	if c.Protocol == "ssh" {
+		return c.applySSHNetwork(raw, diagnostic)
+	}
 	// Keep inactive editor values in the profile, never in the running configuration.
 	if err := c.applyRoutes(raw, diagnostic); err != nil {
 		return err

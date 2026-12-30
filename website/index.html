@@ -48,7 +48,7 @@
           <div>
             <div class="tag"><i></i>开源 · 跨平台 VPN 客户端</div>
             <h1>更好的<span class="keycap">国产VPN</span>客户端</h1>
-            <p>支持 EasyConnect、aTrust 和天融信 TopSAP 协议。<br />桌面版和命令行版均支持同时连接多个 VPN。</p>
+            <p>支持 EasyConnect、aTrust、天融信 TopSAP 和 SSH 隧道。<br />桌面版和命令行版均支持同时连接多个 VPN。</p>
             <div class="actions">
               <a
                 id="open-download"
@@ -109,7 +109,7 @@
               </g>
             </svg>
             <h3>SSH 隧道</h3>
-            <p>填写本机 SSH 别名，通过跳板机连接 VPN 服务器。支持 SSH 配置中的多级跳转。</p>
+            <p>内置 SSH 可直接分流 TCP，也可通过跳板机连接 VPN 服务器。支持密码、私钥、别名和多级跳转。</p>
           </article>
         </div>
       </section>
@@ -188,7 +188,7 @@
         <div>
           <h2>多个 VPN，自动分流</h2>
           <p>办公网、实验室和测试环境可以同时在线。每条连接独立登录，保留各自的访问权限和 DNS。断开一条，其他连接照常使用。</p>
-          <p>系统TUN 让多个连接共用一张虚拟网卡。使用账号密码登录 EasyConnect 或 aTrust 时，也可选择「SOCKS5共享端口」。</p>
+          <p>系统TUN 让多个连接共用一张虚拟网卡。SSH 隧道和使用账号密码登录的 EasyConnect、aTrust 也可选择「SOCKS5共享端口」。</p>
           <p>两种模式都能根据访问目标自动选择 VPN。遇到冲突时，可在「本机接入 → 网络设置」中按 IP、网段、域名或 TCP 端口指定连接。</p>
           <a href="https://github.com/NemoAlex/UnEasyConnect/blob/main/CONFIGURATION.md#网络设置与冲突规则">查看分流与冲突规则 →</a>
         </div>

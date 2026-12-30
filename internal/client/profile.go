@@ -327,8 +327,11 @@ func (f *ProfileFile) ResolvePaths() {
 			f.Sources[k] = src
 		}
 	}
-	if !strings.HasPrefix(f.Connection.SSH.ConfigFile, "~/") {
-		resolve(&f.Connection.SSH.ConfigFile)
+	s := &f.Connection.SSH
+	for _, p := range []*string{&s.ConfigFile, &s.IdentityFile, &s.KnownHostsFile} {
+		if !strings.HasPrefix(*p, "~/") {
+			resolve(p)
+		}
 	}
 	resolve(&f.Connection.TLS.CA)
 	if t := f.VPN.Topsec; t != nil {

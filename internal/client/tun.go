@@ -99,11 +99,12 @@ func tunPlan(ctx context.Context, c vpnClient, routes, dns, domains, exclude, un
 		p.Domains = strings.Split(domains, ",")
 	}
 	var err error
-	p.Exclude, err = underlayIPs(ctx, underlay)
-	if err != nil {
-		return p, err
+	if underlay != "" {
+		p.Exclude, err = underlayIPs(ctx, underlay)
+		if err != nil {
+			return p, err
+		}
 	}
-	// The SOCKS listener is local for SSH. Protect the actual first hop too.
 	p.Exclude = append(p.Exclude, sshFirstHop...)
 	for _, v := range strings.Split(exclude, ",") {
 		if strings.TrimSpace(v) == "" {

@@ -23,7 +23,14 @@ function demo() {
   });
   const press = (button) => click({ target: { closest: () => button } });
   const set = (key, textContent) => press({ dataset: { key }, textContent });
-  return (mode, dns) => {
+  return (mode, dns, ssh = false) => {
+    if (ssh) {
+      press(steps[3]);
+      set("protocol", "SSH 隧道");
+      set("login", "私钥");
+      assert.match(panel.innerHTML, /SSH 私钥文件/);
+      assert.doesNotMatch(panel.innerHTML, /VPN 服务器地址/);
+    }
     press(steps[0]);
     assert.deepEqual([...panel.innerHTML.matchAll(/data-key="local"[^>]*>([^<]+)/g)].map(m => m[1]),
       ["系统TUN", "SOCKS5共享端口", "SOCKS5独立端口"]);
@@ -33,9 +40,9 @@ function demo() {
       "SOCKS5共享端口": "多个VPN共用一个端口，根据分流规则，自动分发流量。仅支持TCP。",
       "SOCKS5独立端口": "每个VPN单独监听一个端口。支持TCP和UDP。",
     };
-    assert.ok(panel.innerHTML.includes(hints[mode]), mode);
+    if (!ssh) assert.ok(panel.innerHTML.includes(hints[mode]), mode);
     press(steps[1]);
-    set("dns", dns);
+    if (!ssh) set("dns", dns);
     return panel.innerHTML;
   };
 }
@@ -51,5 +58,13 @@ test("split DNS and TUN route fields follow the active access mode", () => {
       assert.equal(html.includes("DNS 服务器"), dns === "手动");
       assert.ok(html.includes("域名映射"));
     }
+  }
+});
+
+test("standalone SSH routes apply to all TCP access modes", () => {
+  for (const mode of ["系统TUN", "SOCKS5共享端口", "SOCKS5独立端口"]) {
+    const html = demo()(mode, "", true);
+    assert.match(html, /包含目标/);
+    assert.doesNotMatch(html, /VPN 服务器下发|DNS 模式/);
   }
 });

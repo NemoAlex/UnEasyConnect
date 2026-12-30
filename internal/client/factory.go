@@ -18,10 +18,11 @@ import (
 	"uneasyconnect/internal/topsec"
 )
 
-// outboundPath is owned by one attempt. An SSH listener and its first
+// outboundPath is owned by one attempt. An SSH dialer and its first
 // hop never overwrite the configured proxy or survive into the next retry.
 type outboundPath struct {
 	proxy    string
+	ssh      protocol.Dialer
 	firstHop []netip.Addr
 }
 
@@ -37,7 +38,9 @@ func (route outboundPath) run(ctx context.Context, cfg *Config, configPath strin
 		}
 	}
 	var d protocol.Dialer
-	if cfg.Outbound == "direct" {
+	if route.ssh != nil {
+		d = route.ssh
+	} else if cfg.Outbound == "direct" {
 		d = cfg.session.dialer(timeout)
 	} else {
 		proxyDialer, err := socks5.New(route.proxy, timeout)

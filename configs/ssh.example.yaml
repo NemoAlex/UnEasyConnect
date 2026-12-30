@@ -1,0 +1,31 @@
+# 独立 SSH 隧道，直接转发 TCP，无需连接 VPN 服务器。
+vpn:
+  protocol: ssh
+  server: office  # SSH Config 别名、主机名或 IP，无需 https://
+  username: ""    # 留空使用 SSH Config 或本机用户名
+  password: ""    # 使用密钥时留空。密码也可写成 {env: SSH_PASSWORD}
+
+connection:
+  reconnect: true
+  timeout: 15s
+  ssh:
+    # port: "2222"  # 默认读取 SSH Config，未配置时为 22
+    # identity_file: ~/.ssh/id_ed25519
+    # passphrase: {env: SSH_KEY_PASSPHRASE}
+    # known_hosts_file: ~/.ssh/known_hosts
+    # fingerprint: "SHA256:..."  # 可选，先向管理员核对末跳指纹
+    config_file: ""  # 默认读取 ~/.ssh/config，可通过 ProxyJump 多级跳转
+
+network:
+  mode: tun  # 也可填 unified_socks 或 socks
+  # socks_listen: "127.0.0.1:1081"  # socks 必填
+  routes:
+    mode: manual
+    include:
+      - 10.20.0.0/16
+      - "*.internal.example:443"
+      - "db.example:3306"
+    exclude:
+      - 10.20.0.9
+  hosts:
+    git.internal.example: 10.20.0.8

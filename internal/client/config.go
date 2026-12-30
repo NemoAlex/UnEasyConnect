@@ -17,6 +17,7 @@ import (
 	"uneasyconnect/internal/config"
 	"uneasyconnect/internal/easyconnect"
 	"uneasyconnect/internal/protocol"
+	"uneasyconnect/internal/sshtransport"
 )
 
 type SSHOptions = config.SSHOptions
@@ -66,7 +67,9 @@ type Config struct {
 	editorProbe    bool // The editor handles trust in the unsaved draft.
 	profilePath    string
 	unifiedID      string
-	SSH            SSHOptions
+	SSH            SSHOptions `json:"-" yaml:"-"`
+	sshRules       sshRules
+	sshTrusted     map[string]string
 	Reconnect      bool
 	Hosts          map[string][]netip.Addr
 	ATrustMethod   string                      `json:"-" yaml:"-"`
@@ -284,15 +287,42 @@ func (c *profileValidator) applyOutbound(raw Profile, path string) error {
 			}
 		}
 	}
+	if c.Protocol == "ssh" {
+		if c.Outbound != "direct" || raw.Connection.ProxyURL != "" {
+			return errors.New("独立 SSH 隧道不支持再设置上游代理，请通过 ProxyJump 跳转")
+		}
+		if raw.Connection.SSH.Host != "" || raw.Connection.SSH.Username != "" || raw.Connection.SSH.Password != "" {
+			return errors.New("独立 SSH 请使用 vpn.server、vpn.username 和 vpn.password")
+		}
+		if c.TOTPSecret != "" || c.totpCode != "" || c.otpProvider() != nil {
+			return errors.New("SSH 不支持 TOTP")
+		}
+		c.Outbound = "ssh"
+	}
 	if c.Outbound == "ssh" {
 		c.SSH = raw.Connection.SSH
-		if c.known("connection.ssh.host") && !validSSHHost(c.SSH.Host) {
-			return errors.New("connection.ssh.host must be an SSH alias or hostname")
+		if c.Protocol == "ssh" {
+			c.SSH.Host = c.Server
 		}
-		if p := c.SSH.ConfigFile; p != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") {
-			c.SSH.ConfigFile = filepath.Join(filepath.Dir(path), p)
+		if c.SSH.Port != "" {
+			n, e := strconv.ParseUint(c.SSH.Port, 10, 16)
+			if e != nil || n == 0 {
+				return errors.New("SSH 端口须为 1 至 65535")
+			}
 		}
-	} else if raw.Connection.SSH != (SSHOptions{}) {
+		hostKey := "connection.ssh.host"
+		if c.Protocol == "ssh" {
+			hostKey = "vpn.server"
+		}
+		if c.known(hostKey) && !sshtransport.ValidHost(c.SSH.Host) {
+			return errors.New("请填写 SSH 主机名、IP 或 SSH Config 别名，端口单独填写")
+		}
+		for _, p := range []*string{&c.SSH.ConfigFile, &c.SSH.IdentityFile, &c.SSH.KnownHostsFile} {
+			if *p != "" && !filepath.IsAbs(*p) && !strings.HasPrefix(*p, "~/") {
+				*p = filepath.Join(filepath.Dir(path), *p)
+			}
+		}
+	} else if c.known("vpn.protocol") && raw.Connection.SSH != (SSHOptions{}) {
 		return errors.New("connection.ssh requires transport: ssh")
 	}
 	if c.Outbound != "direct" && c.Outbound != "ssh" && c.Outbound != "socks5" {

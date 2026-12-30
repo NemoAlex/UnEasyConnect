@@ -1,5 +1,7 @@
 gitee.com/Trisia/gotlcp v1.3.24 h1:fyM/ZqUSXIARwiQjxLKJSdo9zXIbhQvRljS5cdfO3IM=
 gitee.com/Trisia/gotlcp v1.3.24/go.mod h1:xWBQFqYDXO5RgJHabpFofnJlZ17CV7LYPnuc6MO00ws=
+github.com/Microsoft/go-winio v0.6.2 h1:F2VQgta7ecxGYO8k3ZZz3RS8fVIXVxONVUPlNERoyfY=
+github.com/Microsoft/go-winio v0.6.2/go.mod h1:yd8OoFMLzJbo9gZq8j5qaps8bJ9aShtEA8Ipt1oGCvU=
 github.com/andybalholm/brotli v1.0.6 h1:Yf9fFpf49Zrxb9NlQaluyE92/+X7UVHlhMNJN2sxfOI=
 github.com/andybalholm/brotli v1.0.6/go.mod h1:fO7iG3H7G2nSZ7m0zPUDn85XEX2GTukHGRSepvi9Eig=
 github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc h1:biVzkmvwrH8WK8raXaxBx6fRVTlJILwEwQGL1I/ByEI=

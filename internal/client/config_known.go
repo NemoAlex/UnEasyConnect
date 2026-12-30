@@ -40,8 +40,8 @@ func validateProfile(raw Profile, refs Sources, path, diagnostic string, unknown
 	c.Server = raw.VPN.Server
 	c.Username = raw.VPN.Username
 	c.Password = raw.VPN.Password
-	if c.known("vpn.protocol") && c.Protocol != "easyconnect" && c.Protocol != "atrust" && c.Protocol != "topsec" {
-		return c.Config, errors.New("vpn.protocol must be easyconnect, atrust or topsec")
+	if c.known("vpn.protocol") && c.Protocol != "easyconnect" && c.Protocol != "atrust" && c.Protocol != "topsec" && c.Protocol != "ssh" {
+		return c.Config, errors.New("vpn.protocol must be easyconnect, atrust, topsec or ssh")
 	}
 	c.TOTPSecret = strings.TrimSpace(raw.VPN.TOTPSecret)
 	if c.TOTPSecret != "" {
@@ -60,7 +60,7 @@ func validateProfile(raw Profile, refs Sources, path, diagnostic string, unknown
 	if err := c.applyEasyConnect(raw, diagnostic, hasUser, hasPassword); err != nil {
 		return c.Config, err
 	}
-	if c.known("vpn.server") {
+	if c.Protocol != "ssh" && c.known("vpn.server", "vpn.protocol") {
 		if err := c.validateGateway(); err != nil {
 			return c.Config, err
 		}
@@ -87,7 +87,7 @@ func validateProfile(raw Profile, refs Sources, path, diagnostic string, unknown
 			}
 		}
 	}
-	if diagnostic != "probe" && c.known("vpn.protocol", "vpn."+c.Protocol+".login_method") {
+	if c.Protocol != "ssh" && diagnostic != "probe" && c.known("vpn.protocol", "vpn."+c.Protocol+".login_method") {
 		if err := c.validateCredentials(hasUser, hasPassword); err != nil {
 			return c.Config, err
 		}

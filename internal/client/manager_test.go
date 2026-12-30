@@ -114,8 +114,7 @@ func TestSimultaneousSOCKS(t *testing.T) {
 	if first == second {
 		t.Fatal("listeners share a port")
 	}
-	// The SSH startup probe has a very short polling deadline. Check each
-	// listener directly so a slow greeting is distinguishable from a bind error.
+	// Check each listener directly so a slow greeting is distinguishable from a bind error.
 	greet := func(addr string) {
 		t.Helper()
 		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)

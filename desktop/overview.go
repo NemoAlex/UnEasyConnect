@@ -366,6 +366,9 @@ func summarizeProfile(f client.ProfileFile) profileSummary {
 	if u, err := url.Parse(f.VPN.Server); err == nil {
 		host = u.Host
 	}
+	if f.VPN.Protocol == "ssh" {
+		host = f.VPN.Server
+	}
 	p := profileSummary{
 		protocol: protocolName(f.VPN.Protocol),
 		mode:     modeName(f.Network.Mode),

@@ -82,7 +82,10 @@ func timeoutSeconds(raw string) string {
 func (c *controller) outbound(cx *core.Scope) ui.FormSection {
 	p := &c.proxy
 	form := ui.FormSection{Title: "如何连接 VPN 服务器"}
-	if c.external("connection.transport", "connection.use_proxy") {
+	if c.file.VPN.Protocol == "ssh" {
+		form.Title = "SSH 连接"
+		form.Children = append(form.Children, gatewayHint("使用内置 SSH 客户端。如需跳转，请在 SSH Config 中设置 ProxyJump。"))
+	} else if c.external("connection.transport", "connection.use_proxy") {
 		form.Children = append(form.Children, yamlRow("连接方式"))
 	} else if c.external("connection.proxy_url") {
 		form.Children = append(form.Children, yamlRow("SOCKS5 代理地址"))
@@ -93,16 +96,8 @@ func (c *controller) outbound(cx *core.Scope) ui.FormSection {
 			form.Children = append(form.Children, c.choices("连接方式", &p.mode, "direct", "直连", "socks5", "SOCKS5 代理", "ssh", "SSH 隧道"))
 		}
 		if p.mode == "ssh" {
-			s := &c.file.Connection.SSH
-			form.Children = append(form.Children,
-				c.yamlField(cx, "connection.ssh.host", "SSH 主机", &s.Host, "SSH Config 别名或主机名"),
-				disclosureRow(cx, "高级设置", c.sshAdvanced),
-				core.Show{When: c.sshAdvanced.Get, Then: func(cx *core.Scope) core.Node {
-					return core.Group{
-						c.yamlFileField(cx, "connection.ssh.config_file", "SSH 配置文件", "选择 SSH 配置文件", "~/.ssh", &s.ConfigFile, "可选，默认使用系统 OpenSSH 配置"),
-						c.yamlFileField(cx, "connection.ssh.executable", "SSH 可执行文件", "选择 SSH 可执行文件", "", &s.Executable, "可选，默认使用 ssh"),
-					}
-				}})
+			form.Children = append(form.Children, c.yamlField(cx, "connection.ssh.host", "SSH 主机", &c.file.Connection.SSH.Host, "主机名、IP 或 SSH Config 别名"))
+			form.Children = append(form.Children, c.sshFields(cx, false)...)
 		}
 		if p.mode == "socks5" {
 			form.Children = append(form.Children,
@@ -123,4 +118,31 @@ func (c *controller) outbound(cx *core.Scope) ui.FormSection {
 		}, core.Pt(96), c.locked, nil),
 		text("秒", "text-xs text-text-muted"))})
 	return form
+}
+
+func (c *controller) sshFields(cx *core.Scope, standalone bool) []core.Node {
+	s := &c.file.Connection.SSH
+	user, password, prefix := &s.Username, &s.Password, "connection.ssh."
+	if standalone {
+		user, password, prefix = &c.file.VPN.Username, &c.file.VPN.Password, "vpn."
+	}
+	return []core.Node{
+		c.yamlField(cx, "connection.ssh.port", "SSH 端口", &s.Port, "SSH Config 或 22"),
+		c.sourceField(cx, prefix+"username", "SSH 用户名", user, "SSH Config 或当前用户", false),
+		c.sourceField(cx, prefix+"password", "SSH 密码", password, "使用密钥时可留空", true),
+		disclosureRow(cx, "高级设置", c.sshAdvanced),
+		core.Show{When: c.sshAdvanced.Get, Then: func(cx *core.Scope) core.Node {
+			var phrase core.Node = c.field(cx, "私钥口令", &s.Passphrase, "加密私钥可填写", true)
+			if c.external("connection.ssh.passphrase") {
+				phrase = yamlRow("私钥口令")
+			}
+			return core.Group{
+				c.yamlFileField(cx, "connection.ssh.identity_file", "SSH 私钥文件", "选择 SSH 私钥文件", "~/.ssh", &s.IdentityFile, "可选，支持 SSH Agent"), phrase,
+				c.yamlFileField(cx, "connection.ssh.config_file", "SSH 配置文件", "选择 SSH 配置文件", "~/.ssh", &s.ConfigFile, "默认 ~/.ssh/config"),
+				c.yamlFileField(cx, "connection.ssh.known_hosts_file", "已知主机文件", "选择 known_hosts", "~/.ssh", &s.KnownHostsFile, "默认 ~/.ssh/known_hosts"),
+				c.yamlField(cx, "connection.ssh.fingerprint", "SSH 主机指纹", &s.Fingerprint, "末跳公钥 SHA256:…"),
+				gatewayHint("默认逐跳检查 known_hosts。指定指纹时，末跳只接受该指纹，请先向管理员核对。"),
+			}
+		}},
+	}
 }

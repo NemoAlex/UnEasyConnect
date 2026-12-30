@@ -2,9 +2,15 @@
 package config
 
 type SSHOptions struct {
-	Host       string `yaml:"host"`
-	ConfigFile string `yaml:"config_file,omitempty"`
-	Executable string `yaml:"executable,omitempty"`
+	Host           string `yaml:"host,omitempty"`
+	ConfigFile     string `yaml:"config_file,omitempty"`
+	Port           string `yaml:"port,omitempty"`
+	Username       string `yaml:"username,omitempty"`
+	Password       string `yaml:"password,omitempty"`
+	IdentityFile   string `yaml:"identity_file,omitempty"`
+	Passphrase     string `yaml:"passphrase,omitempty"`
+	KnownHostsFile string `yaml:"known_hosts_file,omitempty"`
+	Fingerprint    string `yaml:"fingerprint,omitempty"`
 }
 
 type Profile struct {
@@ -130,7 +136,7 @@ func (p Profile) LoginMethod() string {
 }
 
 func SupportsUnified(protocol, method string) bool {
-	return (protocol == "easyconnect" || protocol == "atrust") && (method == "" || method == "password")
+	return protocol == "ssh" || (protocol == "easyconnect" || protocol == "atrust") && (method == "" || method == "password")
 }
 
-const UnifiedRequirement = "SOCKS5共享端口仅支持 EasyConnect 或 aTrust 账号密码登录"
+const UnifiedRequirement = "SOCKS5共享端口支持 SSH 隧道、EasyConnect 或 aTrust 账号密码登录"

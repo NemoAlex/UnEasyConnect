@@ -31,6 +31,7 @@ type CertificateEntry struct {
 }
 
 type CertificateRequest struct {
+	SSH     bool
 	Server  string
 	Entries []CertificateEntry
 }

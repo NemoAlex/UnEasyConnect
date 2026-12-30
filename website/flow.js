@@ -28,11 +28,16 @@ const loginMethods = {
   EasyConnect: ["账号密码", "客户端证书"],
   aTrust: ["账号密码", "手机号短信", "证书", "扫码", "CAS", "OAuth2", "HTTPS OAuth2", "钉钉", "浙政钉", "企业微信", "飞书", "一键登录", "浏览器交接"],
   "天融信 TopSAP": ["账号密码", "短信登录", "文件证书", "证书加密码", "手机 TopSAP 扫码", "企业微信", "钉钉", "浏览器单点登录"],
+  "SSH 隧道": ["账号密码", "私钥"],
 };
+
+function isSSH() {
+  return state.protocol === "SSH 隧道";
+}
 
 function accessModes() {
   const modes = ["系统TUN"];
-  if (state.protocol !== "天融信 TopSAP" && state.login === "账号密码") modes.push("SOCKS5共享端口");
+  if (isSSH() || (state.protocol !== "天融信 TopSAP" && state.login === "账号密码")) modes.push("SOCKS5共享端口");
   modes.push("SOCKS5独立端口");
   if (state.protocol === "aTrust") modes.push("网页应用");
   return modes;
@@ -45,17 +50,27 @@ function localSettings() {
     "SOCKS5独立端口": "每个VPN单独监听一个端口。支持TCP和UDP。",
     "网页应用": "仅保持 aTrust 网页应用会话，不建立隧道。浏览器可能需要单独登录。",
   };
+  if (isSSH()) {
+    descriptions["系统TUN"] = "按分流规则转发 TCP，需要管理员授权。";
+    descriptions["SOCKS5独立端口"] = "仅支持 TCP，请启用代理端域名解析。";
+  }
   let content = choices("本机接入模式", "local", accessModes()) + "<p>" + descriptions[state.local] + "</p>";
   if (state.local === "SOCKS5独立端口") content += examples([["本地监听地址", "127.0.0.1:1081"]]) + "<p>端口填 0 可自动分配。</p>";
-  if (state.local === "SOCKS5共享端口") content += examples([["全局监听地址", "127.0.0.1:17890"]]) + "<p>仅支持 EasyConnect 和 aTrust 账号密码登录。</p>";
+  if (state.local === "SOCKS5共享端口") content += examples([["全局监听地址", "127.0.0.1:17890"]]) + "<p>支持 SSH 隧道、EasyConnect 和 aTrust 账号密码登录。</p>";
   return content;
 }
 
 function usesRoutes() {
-  return state.local === "系统TUN" || state.local === "SOCKS5共享端口";
+  return isSSH() || state.local === "系统TUN" || state.local === "SOCKS5共享端口";
 }
 
 function rulesSettings() {
+  if (isSSH()) {
+    const fields = [["排除地址", "10.20.0.9"]];
+    if (state.route === "自定义") fields.unshift(["包含目标", "10.20.0.0/16, *.internal.example:443"]);
+    return choices("路由模式", "route", ["自定义", "全局代理"]) + examples(fields) +
+      "<p>域名由 SSH 服务器解析，IP 排除规则仅适用于地址和静态映射。</p>";
+  }
   if (state.local === "网页应用") return "<p>网页应用使用浏览器的网络与 DNS 设置。</p>";
   const fields = [];
   if (usesRoutes()) {
@@ -74,8 +89,9 @@ function rulesSettings() {
 
 function outboundSettings() {
   const fields = [["连接超时", "15 秒"]];
+  if (isSSH()) return examples(fields) + "<p>使用内置 SSH，可通过 SSH Config 设置多级 ProxyJump。</p>";
   if (state.outbound === "SSH 隧道") {
-    fields.push(["SSH 主机", "vpn-exit"], ["SSH 配置文件", "~/.ssh/config"], ["SSH 可执行文件", "ssh"]);
+    fields.push(["SSH 主机", "vpn-exit"], ["SSH 配置文件", "~/.ssh/config"], ["SSH 私钥文件", "~/.ssh/id_ed25519"]);
   } else if (state.outbound === "SOCKS5 代理") {
     fields.push(
       ["代理主机", "proxy.example.com"],
@@ -88,6 +104,13 @@ function outboundSettings() {
 }
 
 function gatewaySettings() {
+  if (isSSH()) {
+    return choices("VPN 协议", "protocol", Object.keys(loginMethods)) +
+      choices("登录方式示例", "login", loginMethods[state.protocol]) +
+      choices("断线自动重连", "reconnect", ["开启", "关闭"]) +
+      examples([["SSH 主机", "office"], ["SSH 端口", "22"], ["SSH 用户名", "deploy"],
+        state.login === "私钥" ? ["SSH 私钥文件", "~/.ssh/id_ed25519"] : ["SSH 密码", "••••••••"]]);
+  }
   const atrust = state.protocol === "aTrust";
   const password = state.login === "账号密码";
   const handoff = ["一键登录", "浏览器交接"].includes(state.login);
@@ -130,7 +153,13 @@ flow.addEventListener("click", (event) => {
   const key = button.dataset.key;
   if (key) {
     state[key] = button.textContent;
-    if (key === "protocol") state.login = "账号密码";
+    if (key === "protocol") {
+      state.login = "账号密码";
+      if (isSSH()) {
+        state.route = "自定义";
+        state.outbound = "直连";
+      }
+    }
     if (key === "protocol" || key === "login") {
       state.verify = "开启";
       state.domain = "自动获取";

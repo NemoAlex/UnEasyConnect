@@ -3,6 +3,7 @@ module uneasyconnect
 go 1.25.0
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	gitee.com/Trisia/gotlcp v1.3.24
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc
 	github.com/ebitengine/purego v0.11.3

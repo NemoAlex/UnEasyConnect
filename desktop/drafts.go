@@ -10,7 +10,14 @@ import (
 )
 
 // Only the active protocol and login method are part of the saved profile.
+type transportDraft struct {
+	profile client.ProfileFile
+	rules   networkDraft
+	proxy   proxyForm
+}
+
 type gatewayDrafts struct {
+	transport *transportDraft
 	protocols map[string]client.ProfileFile
 	topsec    map[string]client.ProfileFile
 	spaCodes  map[string]string
@@ -73,6 +80,34 @@ func (d *gatewayDrafts) switchSPAGateway(v *client.ATrustOptions, oldURL, newURL
 func (c *editorState) switchProtocol(next string) {
 	v := &c.file.VPN
 	if v.Protocol == next {
+		return
+	}
+	// SSH targets and VPN gateways must never inherit each other's credentials,
+	// TLS settings, source commands or routing policy.
+	if next == "ssh" || v.Protocol == "ssh" {
+		saved := &transportDraft{c.file, c.rulesDraft, c.proxy}
+		restored := c.drafts.transport
+		c.drafts.transport = saved
+		if restored == nil {
+			restored = &transportDraft{proxy: readProxy("")}
+			f := &restored.profile
+			f.VPN.Protocol = next
+			f.Network.Mode = c.file.Network.Mode
+			if f.Network.Mode == "web" {
+				f.Network.Mode = "socks"
+			}
+			f.Network.DNS.Mode = defaultDNSMode(f.Network.Mode)
+			if next == "ssh" {
+				f.Network.DNS.Mode = "disabled"
+				f.Network.Routes.Mode = "manual"
+			}
+		}
+		c.file.Profile, c.file.Sources = restored.profile.Profile, restored.profile.Sources
+		c.rulesDraft, c.proxy = restored.rules, restored.proxy
+		c.ensureSocksListen()
+		if v.Protocol != next {
+			c.switchProtocol(next)
+		}
 		return
 	}
 	previousMode := c.file.Network.Mode

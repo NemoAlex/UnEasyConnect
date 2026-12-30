@@ -1,6 +1,6 @@
 # <img src="website/logo.svg" width="44" height="44" align="absmiddle" alt=""> UnEasyConnect
 
-UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、Linux 和 Windows 上运行，无需安装官方客户端。
+UnEasyConnect 支持 EasyConnect、aTrust、天融信 TopSAP 和 SSH 隧道，可在 macOS、Linux 和 Windows 上运行，无需安装官方客户端。
 
 桌面版和命令行版均支持同时连接多个 VPN。系统TUN 需要管理员权限，本地 SOCKS5 无需提权。
 
@@ -14,6 +14,8 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 
 将 [EasyConnect](configs/easyconnect.example.yaml)、[aTrust](configs/atrust.example.yaml) 或 [天融信 TopSAP](configs/topsec.example.yaml) 的配置模板另存为 `vpn.local.yaml`，填写 VPN 服务器地址（含 `https://`）和登录信息。
 
+也可以使用 [SSH 隧道模板](configs/ssh.example.yaml)，按 IP、网段、域名和端口直接转发 TCP。内置 SSH 支持账号密码、私钥、SSH Config 别名和多级 ProxyJump，无需安装 OpenSSH。也可用作 [VPN 上游](CONFIGURATION.md#ssh-隧道)。
+
 模板默认使用 TUN 模式，请以管理员权限启动。
 
 | 系统 | 启动命令 |
@@ -24,7 +26,7 @@ UnEasyConnect 支持 EasyConnect、aTrust 和天融信 TopSAP，可在 macOS、L
 「本机接入」支持以下模式：
 
 - **系统TUN**：同一进程的多个 VPN 共用一张虚拟网卡。
-- **[SOCKS5共享端口](CONFIGURATION.md#socks5共享端口)**：多个 EasyConnect、aTrust 账号共用一个端口，按分流规则和 VPN 服务器授权自动选择连接。
+- **[SOCKS5共享端口](CONFIGURATION.md#socks5共享端口)**：SSH 隧道和多个 EasyConnect、aTrust 账号可共用一个端口，按分流规则自动选择连接。
 - **SOCKS5独立端口**：每个 VPN 单独监听一个端口。
 
 系统TUN 和 SOCKS5共享端口使用相同的分流规则。多个 VPN 使用同一地址、网段或域名时，可在[本机接入 → 网络设置](CONFIGURATION.md#网络设置与冲突规则)中指定连接。

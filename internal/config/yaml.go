@@ -21,6 +21,16 @@ func Decode(b []byte) (Profile, Sources, error) {
 	if dec.Decode(&extra) != io.EOF {
 		return raw, nil, errors.New("configuration must contain exactly one document")
 	}
+	// Keep numeric SSH ports convenient without allowing numeric credentials
+	// or loosening the schema for other fields.
+	if options := mappingValue(mappingValue(doc.Content[0], "connection"), "ssh"); options != nil {
+		if mappingValue(options, "executable") != nil {
+			return raw, nil, errors.New("内置 SSH 不支持 connection.ssh.executable，请删除该字段")
+		}
+		if port := mappingValue(options, "port"); port != nil && port.Tag == "!!int" {
+			port.Tag = "!!str"
+		}
+	}
 	if err := validateConfigNode(doc.Content[0]); err != nil {
 		return raw, nil, err
 	}
@@ -48,6 +58,17 @@ func Decode(b []byte) (Profile, Sources, error) {
 		return raw, nil, errors.New("TOTP 密钥与动态验证码只能配置一个来源")
 	}
 	return raw, refs, nil
+}
+
+func mappingValue(node *yaml.Node, name string) *yaml.Node {
+	if node != nil && node.Kind == yaml.MappingNode {
+		for i := 0; i < len(node.Content); i += 2 {
+			if node.Content[i].Value == name {
+				return node.Content[i+1]
+			}
+		}
+	}
+	return nil
 }
 
 func validateConfigNode(n *yaml.Node) error {

@@ -1,6 +1,6 @@
 # UnEasyConnect 配置参考
 
-每份 YAML 配置对应一个 VPN。桌面版可直接导入，命令行版用 `-config` 指定文件。按 VPN 服务器类型查看模板：[EasyConnect](configs/easyconnect.example.yaml) · [aTrust](configs/atrust.example.yaml) · [天融信 TopSAP](configs/topsec.example.yaml)。
+每份 YAML 配置对应一个连接。桌面版可直接导入，命令行版用 `-config` 指定文件。按 VPN 服务器类型查看模板：[EasyConnect](configs/easyconnect.example.yaml) · [aTrust](configs/atrust.example.yaml) · [天融信 TopSAP](configs/topsec.example.yaml) · [SSH 隧道](configs/ssh.example.yaml)。
 
 ## 最小配置
 
@@ -29,8 +29,8 @@ network:
 
 | 字段 | 填写方式 |
 |---|---|
-| `vpn.protocol` | 必填。[EasyConnect](#easyconnect) 用 `easyconnect`，[aTrust](#atrust) 用 `atrust`，[天融信 TopSAP](#天融信-topsap) 用 `topsec`。 |
-| `vpn.server` | 必填。填写 VPN 服务器地址（HTTPS），默认端口 443。不要附加账号、登录页路径、查询参数或片段。 |
+| `vpn.protocol` | 必填。[EasyConnect](#easyconnect) 用 `easyconnect`，[aTrust](#atrust) 用 `atrust`，[天融信 TopSAP](#天融信-topsap) 用 `topsec`，[SSH 隧道](#ssh-隧道) 用 `ssh`。 |
+| `vpn.server` | SSH 填主机名、IP 或别名。其他协议填 VPN 服务器地址（HTTPS），默认端口 443。不要附加账号、登录页路径、查询参数或片段。 |
 | `vpn.username` | 密码登录填账号。短信登录按协议填写手机号或用户名。 |
 | `vpn.password` | 密码登录必填。可从[环境变量、文件或密码管理器](#字段来源)读取。 |
 | `vpn.totp_secret` | 已绑定的 Base32 密钥或 [TOTP 链接](#导入-totp-链接)，用于自动生成动态口令。 |
@@ -140,27 +140,77 @@ vpn:
 | `connection.use_proxy` | `false` | 未指定 `transport` 时，`true` 选择 SOCKS5。直连和 SSH 请省略此项及 `proxy_url`。 |
 | `connection.proxy_url` | 空 | 通过 SOCKS5 连接时必填，如 `socks5h://127.0.0.1:1080`。`socks5://` 和 `socks5h://` 均由代理解析 VPN 服务器域名。 |
 | `connection.timeout` | `15s` | 连接和请求超时，填带单位的正数，如 `500ms`、`30s`。 |
-| `connection.reconnect` | `true` | 仅账号密码登录支持自动重连。需要人工验证时停止重试。 |
+| `connection.reconnect` | `true` | SSH 隧道及 VPN 账号密码登录支持自动重连。需要人工验证时停止重试。 |
 
 ### SSH 隧道
 
-`vpn.server` 仍填 VPN 服务器。先用 `ssh vpn-exit` 确认主机公钥，确保可免交互登录且服务端允许 TCP 转发。
+两种用法共用内置 SSH 客户端，均无需安装系统 OpenSSH，也不会额外监听本机代理端口。服务器需允许 TCP 转发。
+
+**独立 SSH 隧道**直接访问目标资源。[完整模板](configs/ssh.example.yaml) 可导入桌面版。下例通过共享 SOCKS5 端口连接，用户名和密钥从 SSH Config 读取。
+
+```yaml
+vpn:
+  protocol: ssh
+  server: office
+network:
+  mode: unified_socks
+  routes:
+    mode: manual
+    include: ["10.20.0.0/16", "*.internal.example:443", "db.example:3306"]
+    exclude: ["10.20.0.9"]
+```
+
+- 可在 `vpn.username` 和 `vpn.password` 填写末跳账号密码。独立 SSH 请省略 `connection.transport`。使用 `debug login` 测试认证，`debug routes` 查看路由。
+- 三种接入模式均仅转发 TCP。选择 `manual` 时必须填写目标，支持 IPv4、CIDR、完整域名和 `*.example.com`（不含根域），均可追加 `:端口`。选择 `global` 接管所有可路由 IPv4，SOCKS5 同时接受域名。仅独立端口 `socks` 可省略路由，默认全局。
+- TUN 按地址安装路由，命中地址后不符合端口规则的流量会被拒绝。SSH 无法转发 UDP 和 Ping。仅需访问少数服务时建议选择自定义分流。
+- 域名规则独立授权。TUN 为匹配域名分配虚拟地址，SOCKS5 请启用代理端解析。域名由 SSH 服务器解析，客户端无法用 IP 排除规则检查远端解析结果。需要限制实际 IP 时，用 `network.hosts` 指定地址，并在分流规则中允许该 IP 和端口。请省略 VPN DNS 配置。
+
+**SSH 作为 VPN 上游**时，保留原有 VPN 协议、HTTPS 服务器和 VPN 凭据，在 `connection` 下配置 SSH。
 
 ```yaml
 connection:
   transport: ssh
   ssh:
     host: vpn-exit
-    config_file: "~/.ssh/config"
+    username: deploy
+    password: {env: SSH_PASSWORD}
 ```
 
-| 字段 | 默认值 | 说明 |
-|---|---|---|
-| `connection.ssh.host` | SSH 必填 | OpenSSH 主机别名或主机名。 |
-| `connection.ssh.config_file` | OpenSSH 默认配置 | 自定义配置路径，支持 `~/`。 |
-| `connection.ssh.executable` | `ssh` | OpenSSH 客户端命令名或绝对路径。 |
+| 字段 | 说明 |
+|---|---|
+| `connection.ssh.host` | 仅上游必填，主机名、IP 或 SSH Config 别名。 |
+| `connection.ssh.username`、`password` | 仅上游使用，与 VPN 账号密码分开。 |
+| `connection.ssh.port` | 末跳端口，例如 `"2222"`。未配置时使用 SSH Config 或 22。 |
+| `connection.ssh.identity_file`、`passphrase` | 末跳私钥文件和可选的私钥口令。支持 `~/`。 |
+| `connection.ssh.config_file` | 默认读取当前用户的 `~/.ssh/config`。可另选只含受支持指令的文件。 |
+| `connection.ssh.known_hosts_file` | 指定每一跳使用的主机公钥文件，默认 `~/.ssh/known_hosts`。 |
+| `connection.ssh.fingerprint` | 可选的末跳指纹，格式为 `SHA256:…`。指定后末跳仅核对此指纹，跳板仍逐跳核对公钥。 |
 
-使用自定义 `ProxyCommand` 时，将实际出口 IPv4 地址加入 `network.routes.exclude`。
+首次连接请通过可信渠道核对指纹。交互确认仅对本次连接及自动重连有效，不写入系统文件。无人值守时请提前准备好已知主机文件或指定末跳指纹。已知公钥变更会中止连接。
+
+**SSH Config 兼容范围**
+
+```sshconfig
+Host office
+    HostName 10.0.0.8
+    User deploy
+    ProxyJump edge,relay
+
+Host edge
+    HostName gateway.example.com
+    Port 2222
+
+Host relay
+    HostName 10.0.0.7
+
+Host *
+    User operator
+    IdentityFile ~/.ssh/id_ed25519
+```
+
+上例依次连接 edge、relay 和 office。也可以给 relay 配置 `ProxyJump edge`，再给 office 配置 `ProxyJump relay`。每跳分别读取匹配的 `Host` 段，支持通配符、`Include`、`UserKnownHostsFile` 和 `IdentitiesOnly`。YAML 中的末跳凭据不会发给跳板。跳板请使用各自的私钥或 SSH Agent。未指定私钥时尝试默认的 Ed25519、ECDSA、RSA 私钥和可用的 SSH Agent。
+
+内置客户端只读取用户配置或显式指定的文件。命中 `ProxyCommand`、遇到 `Match` 等不支持的配置时会报告文件、行号和指令，不执行外部命令，不回退直连。旧 YAML 中的 `connection.ssh.executable` 请删除。
 
 ### VPN 服务器证书
 
@@ -181,7 +231,7 @@ connection:
 | `network.mode` | 适用场景 | 需要的设置 |
 |---|---|---|
 | `tun` | 系统TUN，支持 IPv4 TCP、UDP 和 ICMP 回显 | 需要管理员权限。同一进程的多个 VPN 共用一张虚拟网卡。 |
-| `unified_socks` | [SOCKS5共享端口](#socks5共享端口)，多个 VPN 共用，仅支持 TCP | 仅限 EasyConnect 和 aTrust 账号密码登录。 |
+| `unified_socks` | [SOCKS5共享端口](#socks5共享端口)，多个 VPN 共用，仅支持 TCP | 支持 SSH 隧道、EasyConnect 和 aTrust 账号密码登录。 |
 | `socks` | SOCKS5独立端口，支持 TCP 和 UDP | 必填 `network.socks_listen`，只接受回环 IP 和端口，端口 `0` 表示自动分配。 |
 | `web` | aTrust 仅查看和打开 HTTPS 网页应用 | 维持登录会话，不接管浏览器流量。 |
 
@@ -198,13 +248,15 @@ network:
 
 ### 系统TUN 和 SOCKS5共享端口分流规则
 
+以下为 VPN 协议规则。独立 SSH 的目标格式和域名解析见 [SSH 隧道](#ssh-隧道)。
+
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | `network.routes.mode` | `auto` | `auto` 使用 VPN 服务器下发的网段和旁路规则，`global` 选择全部 IPv4，`manual` 仅使用指定网段。 |
 | `network.routes.include` | `[]` | 仅 `manual` 生效，至少填一个 IPv4 CIDR。 |
 | `network.routes.exclude` | `[]` | 三种模式均可排除 IPv4 地址或 CIDR。要让局域网直连，在所有可能接管它的 TUN 配置中排除。 |
 
-分流规则不能扩大 VPN 服务器授权。SOCKS5独立端口忽略路由和分域后缀。旧键 `network.tun_routes` 会自动迁移，若与 `network.routes` 并存须先手动合并。
+分流规则不能扩大 VPN 服务器授权。除独立 SSH 外，SOCKS5独立端口忽略路由和分域后缀。旧键 `network.tun_routes` 会自动迁移，若与 `network.routes` 并存须先手动合并。
 
 ### DNS
 

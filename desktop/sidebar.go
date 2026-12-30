@@ -438,6 +438,10 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 				f.VPN.Protocol = protocol.Get()
 				f.Network.Mode = mode.Get()
 				f.Network.DNS.Mode = defaultDNSMode(f.Network.Mode)
+				if f.VPN.Protocol == "ssh" {
+					f.Network.DNS.Mode = "disabled"
+					f.Network.Routes.Mode = "manual"
+				}
 				if f.Network.Mode == "socks" {
 					f.Network.SocksListen = "127.0.0.1:1081"
 				}
@@ -453,18 +457,18 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 			OnSubmit: func(s string) { name = s; submit() },
 		})
 		if kind == "新建配置" {
-			panel.Style.Width = core.Pt(488)
+			panel.Style.Width = core.Pt(550)
 			panel.Children = append(panel.Children, section(
 				choiceRow("VPN 类型", protocol.Get, func(p string) {
 					protocol.Set(p)
 					if !config.SupportsUnified(p, "") && mode.Get() == "unified_socks" {
 						mode.Set("socks")
 					}
-				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP"),
+				}, nil, "easyconnect", "EasyConnect", "atrust", "aTrust", "topsec", "TopSAP", "ssh", "SSH 隧道"),
 				core.Dynamic(func(*core.Scope) core.Node {
 					return choiceRow("接入模式", mode.Get, mode.Set, nil, accessModes(config.SupportsUnified(protocol.Get(), ""))...)
 				}),
-				core.Dynamic(func(*core.Scope) core.Node { return accessModeHint(mode.Get()) })))
+				core.Dynamic(func(*core.Scope) core.Node { return protocolAccessHint(protocol.Get(), mode.Get()) })))
 		}
 		panel.Children = append(panel.Children, dialogWarning(cx, warning))
 		panel.Footer = []core.Node{cancel, button("确定", true, nil, submit)}
