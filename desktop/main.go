@@ -81,6 +81,8 @@ type controller struct {
 	manager                        client.Manager
 	dir, pendingDelete, dialogPath string
 	paths                          []string
+	profileOrder                   *core.Persisted[profileOrder]
+	orderedPaths                   *core.Memo[[]string]
 	dialog                         *core.Signal[string]
 	refresh                        *core.Signal[int]
 	overview                       *core.Signal[bool]

@@ -63,6 +63,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 	search := core.NewSignal(cx, "")
 	showSearch := core.NewSignal(cx, false)
 	searchRef := &core.Ref{}
+	sortRef := &core.Ref{}
 	colors := ui.ColorsOf(cx)
 	toggleSearch := func() {
 		next := !showSearch.GetUntracked()
@@ -82,6 +83,17 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 		}
 	})
 	sectionActions := box("flex-row items-center gap-0.5",
+		ui.Tooltip{Text: "配置排序", Trigger: ui.Button{
+			Label: "配置排序", TestID: "配置排序", Icon: lucide.ArrowUpDown, IconSize: 14, Side: 24,
+			Variant: ui.ButtonGhost, Tint: colors.Muted, Ref: sortRef,
+			OnPress: func() {
+				sortRef.Measure(func(_, page core.Bounds, ok bool) {
+					if ok {
+						c.profileSortMenu(cx, core.Point{X: page.Origin.X, Y: page.Origin.Y + page.Size.Height})
+					}
+				})
+			},
+		}},
 		ui.Tooltip{Text: "搜索配置", Trigger: ui.Button{
 			Label: "切换搜索", TestID: "切换搜索", Icon: lucide.Search, IconSize: 14, Side: 24, Variant: ui.ButtonGhost,
 			Tint: func() core.Color {
@@ -207,7 +219,7 @@ func (c *controller) sidebarContent(cx *core.Scope, summaries func() map[string]
 					query = strings.TrimSpace(strings.ToLower(search.Get()))
 				}
 				profiles := ui.SidebarSection{}
-				for _, path := range c.paths {
+				for _, path := range c.orderedPaths.Get() {
 					name := c.name(path)
 					if query != "" && !strings.Contains(strings.ToLower(name), query) {
 						continue

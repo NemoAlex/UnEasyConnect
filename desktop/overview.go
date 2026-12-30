@@ -154,7 +154,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					return core.Style{Background: colors.Surface(), BorderColor: colors.Border(), Shadows: cardShadow(cx)}
 				},
 			}
-			for _, path := range c.paths {
+			for _, path := range c.orderedPaths.Get() {
 				s := c.sessions[path]
 				summary := summaries[path]
 				if s == nil {

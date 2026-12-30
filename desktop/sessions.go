@@ -109,11 +109,7 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 		defer cancel()
 		reportCtx := c.reportContext(ctx, path)
 		err := c.manager.ObserveDomain(reportCtx, path, sessionWriter{c, path}, func(event client.ConnectionEvent) {
-			c.app.Post(func() {
-				if c.applyEvent(s, event, c.app.Now()) {
-					c.updateStatus()
-				}
-			})
+			c.app.Post(func() { c.handleConnectionEvent(s, event) })
 		}, change)
 		c.app.Post(func() {
 			if c.sessions[path] == s {
@@ -121,6 +117,16 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 			}
 		})
 	}()
+}
+
+func (c *controller) handleConnectionEvent(s *connection, event client.ConnectionEvent) {
+	if !c.applyEvent(s, event, c.app.Now()) {
+		return
+	}
+	if event.Ready {
+		c.recordProfileActivity(event.Path)
+	}
+	c.updateStatus()
 }
 
 func (c *controller) finished(path string, err error) {
