@@ -2,6 +2,8 @@ package auth
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,7 +14,9 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -121,24 +125,223 @@ func TestReportEnvStopsOnRejection(t *testing.T) {
 }
 
 func TestStrategyRejectionStopsBeforeReport(t *testing.T) {
-	for _, status := range []int{http.StatusForbidden, http.StatusOK} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			var requests atomic.Int32
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				requests.Add(1)
-				if r.URL.Path != "/controller/v1/public/endpointStrategy" {
-					t.Error("unexpected request after denial")
-				}
-				w.WriteHeader(status)
-				fmt.Fprint(w, `{"code":1}`)
-			}))
-			defer srv.Close()
-			s := newTLSTestSession(srv)
-			s.envTicket = "test"
-			if err := s.reportEnv("test"); err == nil || requests.Load() != 1 {
-				t.Fatal("ignored strategy denial")
+	var requests atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.URL.Path != "/controller/v1/public/endpointStrategy" {
+			t.Error("unexpected request after denial")
+		}
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"code":1}`)
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.envTicket = "test"
+	if err := s.reportEnv("test"); err == nil || requests.Load() != 1 {
+		t.Fatal("ignored strategy HTTP denial")
+	}
+}
+
+func TestStrategyBusinessRejectionReportsMessage(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/controller/v1/public/endpointStrategy" {
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+		fmt.Fprint(w, `{"code":10000000,"message":"ticket is invalid"}`)
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.envTicket = "test"
+	err := s.reportEnv("auth")
+	if err == nil || !strings.Contains(err.Error(), "10000000") || !strings.Contains(err.Error(), "ticket is invalid") {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareClientEnvUsesPreLoginTicketAndReusesStrategy(t *testing.T) {
+	var strategies, reports atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/controller/v1/public/endpointStrategy":
+			if r.URL.Query().Get("timing") != "pre-login" || r.URL.Query().Get("ticket") != "pre-ticket" {
+				t.Errorf("unexpected strategy query %s", r.URL.RawQuery)
 			}
-		})
+			strategies.Add(1)
+			fmt.Fprint(w, `{"code":0,"data":{"env":[{"name":"endpoint.function.av","bindId":"x"}]}}`)
+		case "/controller/v1/public/reportEnv":
+			reports.Add(1)
+			body, _ := io.ReadAll(r.Body)
+			var payload struct {
+				Ticket string         `json:"ticket"`
+				Env    map[string]any `json:"env"`
+			}
+			if err := json.Unmarshal(body, &payload); err != nil {
+				t.Errorf("invalid report body: %v", err)
+				fmt.Fprint(w, `{"code":1}`)
+				return
+			}
+			switch reports.Load() {
+			case 1:
+				if payload.Ticket != "pre-ticket" {
+					t.Errorf("prelogin ticket = %q", payload.Ticket)
+				}
+			case 2:
+				if payload.Ticket != "auth-ticket" {
+					t.Errorf("post-auth ticket = %q", payload.Ticket)
+				}
+				if _, ok := payload.Env["endpoint.function.av.x"]; !ok {
+					t.Error("post-auth report missing cached strategy item")
+				}
+			default:
+				t.Errorf("unexpected report %d", reports.Load())
+			}
+			fmt.Fprint(w, `{"code":0}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.deviceID = "00112233445566778899aabbccddeeff"
+	s.envTicket = "pre-ticket"
+	if !s.prepareClientEnv() {
+		t.Fatal("prepareClientEnv did not fetch the strategy")
+	}
+	if s.envStrategy == nil || !s.envPrepared {
+		t.Fatal("strategy not cached")
+	}
+	if err := s.reportEnv("auth-ticket"); err != nil {
+		t.Fatal(err)
+	}
+	if strategies.Load() != 1 || reports.Load() != 2 {
+		t.Fatal("unexpected request counts", strategies.Load(), reports.Load())
+	}
+}
+
+func TestPrepareClientEnvSkipsWithoutTicket(t *testing.T) {
+	calls := 0
+	s := NewSession("mock.invalid", nil)
+	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		return nil, context.Canceled
+	})
+	if s.prepareClientEnv() || s.envPrepared || calls != 0 {
+		t.Fatal("prepared without a ticket")
+	}
+}
+
+func TestPrepareClientEnvStrategyRejectionStillReports(t *testing.T) {
+	var strategies, reports atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/controller/v1/public/endpointStrategy":
+			strategies.Add(1)
+			fmt.Fprint(w, `{"code":10000000,"message":"ticket is invalid"}`)
+		case "/controller/v1/public/reportEnv":
+			reports.Add(1)
+			var payload struct {
+				Ticket string `json:"ticket"`
+			}
+			if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Ticket != "auth-ticket" {
+				t.Error("wrong post-auth report")
+			}
+			fmt.Fprint(w, `{"code":0}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	s.deviceID = "00112233445566778899aabbccddeeff"
+	s.envTicket = "pre-ticket"
+	if s.prepareClientEnv() {
+		t.Fatal("rejected strategy must not refresh authConfig")
+	}
+	if !s.envPrepared || s.envStrategy != nil || reports.Load() != 0 {
+		t.Fatal("unexpected state after rejection")
+	}
+	if err := s.reportEnv("auth-ticket"); err != nil {
+		t.Fatal(err)
+	}
+	if strategies.Load() != 1 || reports.Load() != 1 {
+		t.Fatal("stale pre-login ticket was retried", strategies.Load(), reports.Load())
+	}
+}
+
+func TestLoginReportsClientEnvBeforePassword(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 1024)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var order []string
+	record := func(step string) {
+		mu.Lock()
+		order = append(order, step)
+		mu.Unlock()
+	}
+	configCalls := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/passport/v1/public/authConfig":
+			configCalls++
+			record(fmt.Sprintf("authConfig%d", configCalls))
+			http.SetCookie(w, &http.Cookie{Name: "sid", Value: "test-sid", Path: "/"})
+			fmt.Fprintf(w, `{"code":0,"data":{"isLogin":0,"security":{"csrfToken":"csrf"},"authServerInfoList":[{"loginDomain":"","authId":"1","authType":"auth/psw"}],"pubKey":%q,"pubKeyExp":%q,"antiReplayRand":"rand","antiMITMAttackData":{"ticket":"pre-ticket"}}}`,
+				key.PublicKey.N.Text(16), strconv.Itoa(key.PublicKey.E))
+		case "/controller/v1/public/endpointStrategy":
+			if r.URL.Query().Get("ticket") != "pre-ticket" {
+				t.Error("wrong strategy ticket", r.URL.Query().Get("ticket"))
+			}
+			record("endpointStrategy")
+			fmt.Fprint(w, `{"code":0,"data":{"env":[{"name":"endpoint.function.av","bindId":"x"}]}}`)
+		case "/controller/v1/public/reportEnv":
+			var payload struct {
+				Ticket string         `json:"ticket"`
+				Env    map[string]any `json:"env"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Error(err)
+			}
+			switch payload.Ticket {
+			case "pre-ticket":
+				record("reportEnv-pre")
+			case "psw-ticket":
+				if _, ok := payload.Env["endpoint.function.av.x"]; !ok {
+					t.Error("post-auth report missing strategy item")
+				}
+				record("reportEnv-post")
+			default:
+				t.Errorf("unexpected report ticket %q", payload.Ticket)
+			}
+			fmt.Fprint(w, `{"code":0}`)
+		case "/passport/v1/auth/psw":
+			record("psw")
+			fmt.Fprint(w, `{"code":0,"data":{"nextService":"auth/authCheck","env":{"need":true},"ticket":"psw-ticket"}}`)
+		case "/passport/v1/auth/authCheck":
+			record("authCheck")
+			fmt.Fprint(w, `{"code":0,"data":{"nextService":"","env":{"need":false}}}`)
+		case "/passport/v1/user/onlineInfo":
+			record("onlineInfo")
+			fmt.Fprint(w, `{"code":0,"data":{"username":"student"}}`)
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	s := newTLSTestSession(srv)
+	result, err := s.Login(PasswordLogin{Username: "student", Password: "password"}, LoginOptions{
+		DeviceID: "00112233445566778899aabbccddeeff",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Username != "student" {
+		t.Fatal(result.Username)
+	}
+	want := []string{"authConfig1", "endpointStrategy", "reportEnv-pre", "authConfig2", "psw", "reportEnv-post", "authCheck", "onlineInfo"}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
 	}
 }
 

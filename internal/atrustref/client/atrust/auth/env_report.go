@@ -28,6 +28,17 @@ type endpointStrategyData struct {
 	Env []endpointStrategyItem `json:"env"`
 }
 
+// strategyRejectedError reports a gateway business-code rejection of the
+// endpointStrategy request, as opposed to a transport or HTTP failure.
+type strategyRejectedError struct {
+	Code    int
+	Message string
+}
+
+func (e *strategyRejectedError) Error() string {
+	return fmt.Sprintf("aTrust 终端策略查询失败（VPN 服务器错误码 %d，message=%q）", e.Code, e.Message)
+}
+
 // Both requests carry a ticket. Never follow a redirect or expose the query
 // in a transport error. Reconnect logic still needs the method and cause.
 func (s *Session) envRequest(req *http.Request) (*http.Response, error) {
@@ -75,14 +86,20 @@ func (s *Session) endpointStrategy(timing, ticket string) (*endpointStrategyData
 	}
 	defer resp.Body.Close()
 	var re struct {
-		Code *int                 `json:"code"`
-		Data endpointStrategyData `json:"data"`
+		Code    *int                 `json:"code"`
+		Message string               `json:"message"`
+		Msg     string               `json:"msg"`
+		Data    endpointStrategyData `json:"data"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&re); err != nil || re.Code == nil {
 		return nil, fmt.Errorf("aTrust 终端策略响应无效")
 	}
 	if *re.Code != 0 {
-		return nil, fmt.Errorf("aTrust 终端策略查询失败（VPN 服务器错误码 %d）", *re.Code)
+		reason := re.Message
+		if reason == "" {
+			reason = re.Msg
+		}
+		return nil, &strategyRejectedError{Code: *re.Code, Message: reason}
 	}
 	return &re.Data, nil
 }
@@ -160,27 +177,54 @@ func (s *Session) reportClientEnv(ticket string, strategy *endpointStrategyData)
 	return nil
 }
 
-// Policy and report errors are terminal. Never retry under a different client identity.
+func (s *Session) logEndpointStrategy(strategy *endpointStrategyData) {
+	// The list describes checks, not permission to switch to web login.
+	state := "present"
+	if strategy.Env == nil {
+		state = "unspecified"
+	} else if len(strategy.Env) == 0 {
+		state = "empty"
+	}
+	diag.Printf(s.ctx, "atrust.env strategy=ok checks=%d env=%s", len(strategy.Env), state)
+}
+
+// prepareClientEnv mirrors the official desktop client: fetch the endpoint
+// strategy and report the client environment with the anti-MITM ticket from
+// authConfig before credentials are submitted. That ticket becomes invalid
+// once password authentication succeeds. It reports whether authConfig should
+// be refreshed before submitting credentials.
+func (s *Session) prepareClientEnv() bool {
+	s.envPrepared = false
+	if s.envTicket == "" {
+		return false
+	}
+	s.envPrepared = true
+	strategy, err := s.endpointStrategy("pre-login", s.envTicket)
+	if err != nil {
+		diag.Printf(s.ctx, "atrust.env strategy=%s", diag.Result(err))
+		return false
+	}
+	s.envStrategy = strategy
+	s.logEndpointStrategy(strategy)
+	err = s.reportClientEnv(s.envTicket, strategy)
+	diag.Printf(s.ctx, "atrust.env prelogin=client result=%s", diag.Result(err))
+	return true
+}
+
 func (s *Session) reportEnv(ticket string) error {
 	if ticket == "" {
 		return fmt.Errorf("ticket is empty")
 	}
-	var strategy *endpointStrategyData
-	if s.envTicket != "" {
+	strategy := s.envStrategy
+	if !s.envPrepared && s.envTicket != "" {
 		var err error
 		strategy, err = s.endpointStrategy("pre-login", s.envTicket)
 		if err != nil {
 			diag.Printf(s.ctx, "atrust.env strategy=%s", diag.Result(err))
 			return err
 		}
-		// The list describes checks, not permission to switch to web login.
-		state := "present"
-		if strategy.Env == nil {
-			state = "unspecified"
-		} else if len(strategy.Env) == 0 {
-			state = "empty"
-		}
-		diag.Printf(s.ctx, "atrust.env strategy=ok checks=%d env=%s", len(strategy.Env), state)
+		s.envStrategy = strategy
+		s.logEndpointStrategy(strategy)
 	}
 	err := s.reportClientEnv(ticket, strategy)
 	diag.Printf(s.ctx, "atrust.env format=client result=%s", diag.Result(err))

@@ -133,6 +133,8 @@ type Session struct {
 	pubKeyExp      string
 	antiReplayRand string
 	envTicket      string
+	envStrategy    *endpointStrategyData
+	envPrepared    bool
 
 	captchaType    string
 	nextStep       authStep
@@ -571,6 +573,17 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 		}
 
 		return LoginResult{}, fmt.Errorf("auth type/login domain combination not found: auth type: %s, login domain: %s", method.AuthType(), method.LoginDomain())
+	}
+
+	// The desktop client reports the endpoint environment with the anti-MITM
+	// ticket before submitting credentials; the ticket is invalidated once
+	// password authentication succeeds.
+	if s.prepareClientEnv() {
+		// Refresh authConfig after the pre-login report, like the desktop
+		// client, so credentials use a newly issued antiReplayRand and CSRF token.
+		if _, _, err := s.authConfig(false, true); err != nil {
+			diag.Printf(s.ctx, "atrust.config_prelogin_refresh result=%s", diag.Result(err))
+		}
 	}
 
 	diag.Printf(s.ctx, "atrust.login method=%s", diag.Endpoint(method.AuthType()))
