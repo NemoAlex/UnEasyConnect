@@ -56,6 +56,12 @@ func (c *Client) SetTunnelFingerprints(pins map[string]protocol.Fingerprints) {
 	c.d.tunnelPins = pins
 }
 
+// CookieStore loads and persists non-session-auth gateway cookies across logins.
+type CookieStore interface {
+	Load(ctx context.Context) []auth.StoredCookie
+	Save(ctx context.Context, cookies []auth.StoredCookie)
+}
+
 type Client struct {
 	ConfirmTunnelCertificates func(context.Context, error) error
 	AllowRememberDomain       bool
@@ -69,6 +75,9 @@ type Client struct {
 	sessionMu       sync.Mutex
 	activationCode  string
 	installSeed     func(string) error
+	openCookieStore func(user, domain, method string) CookieStore
+	cookieStore     CookieStore
+	diagCtx         context.Context
 	spaWeb          *spaWebAccess
 	spaPlan         spaKnockPlan // Session-local, protected by sessionMu.
 	closed          bool
@@ -341,6 +350,38 @@ func AuthType(method string) string {
 
 func (c *Client) SetCaptchaType(mode string)   { c.captchaType = mode }
 func (c *Client) SetLoginMethod(method string) { c.method = method }
+func (c *Client) SetCookieStoreFactory(open func(user, domain, method string) CookieStore) {
+	c.openCookieStore = open
+}
+
+// Do not attach previous state to discovery or to flows where the account is
+// determined by the server, a browser, a QR code or a certificate.
+func (c *Client) loadCookies(ctx context.Context, user, domain string) []auth.StoredCookie {
+	if c.openCookieStore == nil || !c.d.verifiedGateway() || strings.TrimSpace(user) == "" {
+		return nil
+	}
+	kind := AuthType(c.method)
+	if kind != "auth/psw" && kind != "auth/smsCheckCode" {
+		return nil
+	}
+	c.cookieStore = c.openCookieStore(user, domain, kind)
+	if c.cookieStore == nil {
+		return nil
+	}
+	original := c.cookieStore.Load(ctx)
+	c.session.SetStoredCookies(original)
+	return original
+}
+
+func (c *Client) saveCookies(ctx context.Context) {
+	if c.cookieStore == nil || c.session == nil || !c.d.verifiedGateway() {
+		return
+	}
+	if ctx == nil {
+		ctx = c.diagCtx
+	}
+	c.cookieStore.Save(ctx, c.session.StoredCookies(false))
+}
 
 func (c *Client) Login(ctx context.Context, user, password string) error {
 	if c.session != nil {
@@ -356,6 +397,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	if err != nil || len(b) != 16 {
 		return errors.New("invalid aTrust device ID")
 	}
+	c.diagCtx = ctx
 	c.session = c.newSession(ctx)
 	c.session.SetDeviceID(c.device)
 	if c.d.SPAEnabled() {
@@ -383,6 +425,7 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 	if err != nil {
 		return err
 	}
+	original := c.loadCookies(ctx, user, target.domain)
 	result, err := c.session.Login(method, auth.LoginOptions{
 		SelectedAuthID:  selectedID,
 		OnAuthInfo:      c.collectDomains,
@@ -396,11 +439,21 @@ func (c *Client) Login(ctx context.Context, user, password string) error {
 		NonInteractive:   c.opts.NonInteractive || c.opts.ChallengeHandler == nil,
 		ChallengeHandler: c.challenges(ctx),
 	})
+	if err == nil && result.Reused && c.cookieStore != nil && result.Username != user {
+		// Do not accept, save or log out another account's server-side session.
+		err = errors.New("aTrust 已有会话的账号与本次登录账号不一致")
+	}
 	if err != nil {
+		// A rejected response can revoke existing cookies, but must not
+		// publish new values or rotations from the failed attempt.
+		if kept := c.session.UnrevokedCookies(original); len(kept) < len(original) {
+			c.cookieStore.Save(ctx, kept)
+		}
 		return err
 	}
 	c.domain = target.domain
 	c.login = result
+	c.saveCookies(ctx)
 	return nil
 }
 
@@ -465,6 +518,7 @@ func (c *Client) prepareTunnel(ctx context.Context) (ref.SetupOptions, error) {
 	if err != nil {
 		return ref.SetupOptions{}, err
 	}
+	c.saveCookies(ctx)
 	data, err := json.Marshal(auth.ClientAuthData{DeviceID: c.device, Cookies: snapshot.Cookies})
 	if err != nil {
 		return ref.SetupOptions{}, err
@@ -625,6 +679,7 @@ func (c *Client) KeepAlive(ctx context.Context) error {
 	defer cancel()
 	r, err := c.session.Refresh(httpCtx)
 	if err == nil {
+		c.saveCookies(ctx)
 		if c.core != nil {
 			c.core.UpdateSession(r.SID, c.session.TunnelKey())
 		}
@@ -661,6 +716,7 @@ func (c *Client) Close() {
 			if err := c.session.Logout(ctx); err != nil && !errors.Is(err, auth.ErrSessionInvalid) {
 				log.Print("aTrust 未能确认 VPN 服务器注销")
 			}
+			c.saveCookies(c.diagCtx)
 		}
 		c.session.Close()
 	}

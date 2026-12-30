@@ -171,6 +171,15 @@ func newATrustClient(ctx context.Context, cfg *Config, configPath string, opts p
 	if err != nil {
 		return nil, err
 	}
+	if cfg.Mode != "probe" && !opts.Insecure {
+		var mgr *Manager
+		if cfg.session != nil {
+			mgr = cfg.session.manager
+		}
+		ac.SetCookieStoreFactory(func(user, domain, method string) atrust.CookieStore {
+			return openATrustCookieStore(mgr, configPath, opts.Server, id, user, domain, method)
+		})
+	}
 	if cfg.spaAddress != "" {
 		if err := cfg.enableSPA(ac, configPath, id, cfg.Mode == "probe"); err != nil {
 			ac.Close()

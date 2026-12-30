@@ -12,7 +12,6 @@ import (
 	mathrand "math/rand"
 	"net"
 	"net/http"
-	"net/http/cookiejar"
 	"net/http/httptrace"
 	"net/url"
 	"runtime"
@@ -107,6 +106,7 @@ type Session struct {
 	gatewayPins     protocol.Fingerprints
 	ctx             context.Context
 	client          *http.Client
+	jar             *gatewayCookieJar
 	cookieTrace     cookieTrace
 	gatewayLocal    atomic.Pointer[net.TCPAddr]
 	deviceID        string
@@ -159,12 +159,13 @@ func NewSessionContext(ctx context.Context, server string, tlsKeyLogWriter io.Wr
 	if len(dialContext) > 0 && dialContext[0] != nil {
 		tr.DialContext = dialContext[0]
 	}
-	jar, _ := cookiejar.New(nil)
+	jar := newGatewayCookieJar(server)
 	httpClient := &http.Client{Transport: tr, Jar: jar, Timeout: 20 * time.Second}
 
 	return &Session{
 		ctx:      ctx,
 		client:   httpClient,
+		jar:      jar,
 		baseHost: server,
 		baseURL:  "https://" + server,
 		rid:      base64.StdEncoding.EncodeToString([]byte(server)),
@@ -176,6 +177,30 @@ func NewSessionContext(ctx context.Context, server string, tlsKeyLogWriter io.Wr
 // requests such as GetAuthInfoList so antiMITMRequest can include mobileId.
 func (s *Session) SetDeviceID(deviceID string) {
 	s.deviceID = deviceID
+}
+
+// SetStoredCookies installs scoped cookies once the login domain is known.
+func (s *Session) SetStoredCookies(cookies []StoredCookie) {
+	if s.jar != nil {
+		s.jar.Load(cookies)
+	}
+}
+
+// UnrevokedCookies preserves only original values on authentication failure.
+func (s *Session) UnrevokedCookies(original []StoredCookie) []StoredCookie {
+	if s.jar == nil || len(original) == 0 {
+		return original
+	}
+	return s.jar.unrevoked(original)
+}
+
+// StoredCookies returns non-session-auth gateway cookies tracked for this
+// session. When persistentOnly is true, session-only cookies are omitted.
+func (s *Session) StoredCookies(persistentOnly bool) []StoredCookie {
+	if s.jar == nil {
+		return nil
+	}
+	return s.jar.Export(persistentOnly)
 }
 
 func (s *Session) request(req *http.Request) (*http.Response, error) {

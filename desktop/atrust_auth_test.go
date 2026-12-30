@@ -126,3 +126,28 @@ func TestATrustQRAndPasswordWindows(t *testing.T) {
 		})
 	}
 }
+
+func TestRemoveProfileDeletesATrustCookies(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("simulated desktop platform")
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "office.yaml")
+	if err := os.WriteFile(path, []byte("vpn: {protocol: atrust, server: 'https://vpn.example.com', username: demo, password: secret}\nnetwork: {mode: socks}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cookiePath := path + client.ATrustCookieStoreSuffix
+	if err := os.WriteFile(cookiePath, []byte(`{"version":1}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var c *controller
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		c = start(cx, dir)
+	}, nsgotest.Storage(map[string]string{}), nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
+	removed := false
+	app.Post(func() { removed = c.remove(path) })
+	app.WaitUntil(2*time.Second, func() bool { return removed })
+	if _, err := os.Stat(cookiePath); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted on profile remove, err=%v", cookiePath, err)
+	}
+}

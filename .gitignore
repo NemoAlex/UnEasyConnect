@@ -9,6 +9,9 @@
 *.topsec-device-id
 *.atrust-device-id
 *.atrust-spa
+*.atrust-cookies
+.uneasyconnect-cookies-*
+atrust-cookies.key
 
 # Local profiles, vendor packages and build outputs
 /*.yaml

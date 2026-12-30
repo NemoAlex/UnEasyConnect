@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/resourceinfo"
 	"uneasyconnect/internal/systemtun"
@@ -52,16 +53,17 @@ type Manager struct {
 	OnDomainSaveError func(path, message string)
 	// OnTunnel receives the initial network and subsequent successful route changes.
 	// It must enqueue the update without blocking or calling back into Manager.
-	OnTunnel   func(path string, info TunnelInfo)
-	mu         sync.Mutex
-	unified    *unifiedHub
-	tunMu      sync.Mutex // serializes changes to the shared device, never packet I/O
-	tun        *sharedTUN
-	tunBackend systemtun.Backend
-	tunRelease func()
-	tunUsers   int
-	tunRoutes  []netip.Prefix // active and pending shared routes under mu
-	sessions   map[string]*session
+	OnTunnel      func(path string, info TunnelInfo)
+	mu            sync.Mutex
+	unified       *unifiedHub
+	tunMu         sync.Mutex // serializes changes to the shared device, never packet I/O
+	tun           *sharedTUN
+	tunBackend    systemtun.Backend
+	tunRelease    func()
+	tunUsers      int
+	tunRoutes     []netip.Prefix // active and pending shared routes under mu
+	sessions      map[string]*session
+	aTrustCookies map[aTrustCookieScope][]auth.StoredCookie
 }
 
 type session struct {
