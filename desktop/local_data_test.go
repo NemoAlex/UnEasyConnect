@@ -41,6 +41,11 @@ func TestLocalDataDialog(t *testing.T) {
 	w.Press("配置")
 	w.Press("id:本地存储数据")
 	w.Find("text:" + id)
+	showFile := w.Find("显示文件").Bounds().Origin
+	closeButton := w.Find("关闭").Bounds().Origin
+	if showFile.Y != closeButton.Y || showFile.X >= closeButton.X || w.Exists("刷新") {
+		t.Fatal("expected Show File beside Close and no refresh action")
+	}
 	w.Press("id:复制aTrust设备ID")
 	if app.Clipboard != id {
 		t.Fatal("device ID not copied")
@@ -71,8 +76,8 @@ func TestLocalDataDialog(t *testing.T) {
 	app.WaitUntil(time.Second, func() bool { return c.sessions[path] == nil })
 	w.Press("清除全部")
 	w.Press("确认清除")
-	if w.Exists("text:"+id) || w.Enabled("清除全部") {
-		t.Fatal("stale device")
+	if w.Exists("text:"+id) || w.Enabled("清除全部") || w.Exists("显示文件") {
+		t.Fatal("stale device or file action")
 	}
 	if _, err := os.Stat(info.Path); !os.IsNotExist(err) {
 		t.Fatal("data still present", err)

@@ -15,7 +15,7 @@ import (
 const localDataDialog = "本地存储数据"
 
 func (c *controller) localDataRow() ui.FormRow {
-	return ui.FormRow{Title: localDataDialog, Detail: "查看或清除自动生成的设备 ID、Cookie 和 SPA 换发凭据。", Control: ui.Button{
+	return ui.FormRow{Title: localDataDialog, Control: ui.Button{
 		Text: "查看与清除…", TestID: localDataDialog, Variant: ui.ButtonSecondary,
 		Disabled: func() bool { c.changes.Get(); return c.file.Path == "" },
 		OnPress:  func() { c.profileDialog(c.path, localDataDialog) },
@@ -64,17 +64,11 @@ func (c *controller) localDataPanel(cx *core.Scope, panel ui.Dialog) core.Node {
 	if path != c.path {
 		file, _ = client.OpenProfile(path)
 	}
-	panel.Description = "仅管理「" + c.name(path) + "」自动保存的数据。清除不会修改 YAML 配置。"
 	panel.Style.Width = core.Pt(570)
 	pending := core.NewSignal(cx, client.LocalDataKind(0))
 	expanded := core.NewSignal(cx, false)
 	status := core.NewSignal(cx, "")
-	revision := core.NewSignal(cx, 0)
 	info, err := c.manager.LocalData(path)
-	reload := func() {
-		info, err = c.manager.LocalData(path)
-		revision.Set(revision.GetUntracked() + 1)
-	}
 	busy := func() bool { c.changes.Get(); return c.sessions[path] != nil }
 	clearButton := func(kind client.LocalDataKind, label string) ui.Button {
 		return ui.Button{Text: "清除", Label: label, TestID: label, Variant: ui.ButtonOutline, Disabled: busy, OnPress: func() { status.Set(""); pending.Set(kind) }}
@@ -101,7 +95,6 @@ func (c *controller) localDataPanel(cx *core.Scope, panel ui.Dialog) core.Node {
 		return row(title, id, ui.Button{Text: "复制", Label: copyID, TestID: copyID, Variant: ui.ButtonGhost, OnPress: func() { cx.SetClipboard(id); status.Set("已复制 " + protocol + " 设备 ID") }}, clearButton(kind, "清除"+protocol+"设备ID"))
 	}
 	panel.Children = []core.Node{core.Dynamic(func(*core.Scope) core.Node {
-		revision.Get()
 		if k := pending.Get(); k != 0 {
 			return text(localDataWarning(k), "text-sm")
 		}
@@ -151,15 +144,6 @@ func (c *controller) localDataPanel(cx *core.Scope, panel ui.Dialog) core.Node {
 		if len(list.Children) == 0 {
 			add(text("此配置暂无自动保存的数据。", "text-sm text-text-muted"))
 		}
-		if _, statErr := os.Stat(info.Path); statErr == nil {
-			add(row("本地文件", "设备 ID 和持久 Cookie 为明文，请勿分享此文件。", button("显示文件", false, nil, func() {
-				desktop.RevealFile(cx, info.Path, func(err error) {
-					if err != nil {
-						status.Set(err.Error())
-					}
-				})
-			})))
-		}
 		return list
 	}), core.Dynamic(func(*core.Scope) core.Node {
 		if msg := status.Get(); msg != "" {
@@ -168,7 +152,6 @@ func (c *controller) localDataPanel(cx *core.Scope, panel ui.Dialog) core.Node {
 		return nil
 	})}
 	panel.Footer = []core.Node{core.Dynamic(func(*core.Scope) core.Node {
-		revision.Get()
 		if kind := pending.Get(); kind != 0 {
 			return box("flex-row gap-2", button("取消", false, nil, func() { pending.Set(0) }), ui.Button{Text: "确认清除", Variant: ui.ButtonDanger, Disabled: busy, OnPress: func() {
 				if busy() {
@@ -178,14 +161,25 @@ func (c *controller) localDataPanel(cx *core.Scope, panel ui.Dialog) core.Node {
 					status.Set("清除失败，" + e.Error())
 					return
 				}
-				reload()
+				info, err = c.manager.LocalData(path)
 				pending.Set(0)
 				status.Set("已清除所选数据")
 			}})
 		}
 		empty := err == nil && info.ATrustDeviceID == "" && info.TopsecDeviceID == "" && !info.HasSPA && len(info.Cookies) == 0
-		return box("flex-row flex-1 gap-2", ui.Button{Text: "清除全部", Variant: ui.ButtonDanger, Disabled: func() bool { return empty || busy() }, OnPress: func() { status.Set(""); pending.Set(client.LocalAll) }},
-			box("flex-1"), button("刷新", false, nil, func() { status.Set(""); reload() }), button("关闭", true, nil, func() { c.dialog.Set("") }))
+		footer := box("flex-row flex-1 gap-2", ui.Button{Text: "清除全部", Variant: ui.ButtonDanger, Disabled: func() bool { return empty || busy() }, OnPress: func() { status.Set(""); pending.Set(client.LocalAll) }},
+			box("flex-1"))
+		if st, statErr := os.Lstat(info.Path); err == nil && statErr == nil && st.Mode().IsRegular() {
+			footer.Children = append(footer.Children, button("显示文件", false, nil, func() {
+				desktop.RevealFile(cx, info.Path, func(err error) {
+					if err != nil {
+						status.Set(err.Error())
+					}
+				})
+			}))
+		}
+		footer.Children = append(footer.Children, button("关闭", true, nil, func() { c.dialog.Set("") }))
+		return footer
 	})}
 	return panel
 }
