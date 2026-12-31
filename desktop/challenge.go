@@ -100,39 +100,7 @@ func promptInput(label string, input base.Input) core.Node {
 	if input.Placeholder == "" {
 		input.Placeholder = "请输入" + label
 	}
-	var field core.Node = ui.Input(input)
-	if input.Masked && input.AutoFocus {
-		field = securePrompt(input)
-	}
-	return box("gap-2", text(label, "text-sm font-semibold"), field)
-}
-
-type securePrompt base.Input
-
-func (p securePrompt) Render(cx *core.Scope) core.Node {
-	env := cx.Env()
-	if env.OS() != core.OSMacOS {
-		return ui.Input(p)
-	}
-
-	// NSGo #7217: focusing before AppKit activates the window can enable
-	// Secure Event Input twice. Keep the ref and one-shot effect per mount.
-	p.AutoFocus = false
-	if p.Ref == nil {
-		p.Ref = &core.Ref{}
-	}
-	pending := p.Ref
-	cx.Effect(func() {
-		if pending == nil || !env.WindowFocused() || env.Lifecycle() != core.LifecycleActive {
-			return
-		}
-		ref := pending
-		pending = nil
-		if core.FocusedRef(cx) == nil {
-			ref.Focus()
-		}
-	})
-	return ui.Input(p)
+	return box("gap-2", text(label, "text-sm font-semibold"), ui.Input(input))
 }
 
 func challengeInput(kind string, onChange, onSubmit func(string)) base.Input {

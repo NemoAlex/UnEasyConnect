@@ -2,8 +2,6 @@ gitee.com/Trisia/gotlcp v1.3.24 h1:fyM/ZqUSXIARwiQjxLKJSdo9zXIbhQvRljS5cdfO3IM=
 gitee.com/Trisia/gotlcp v1.3.24/go.mod h1:xWBQFqYDXO5RgJHabpFofnJlZ17CV7LYPnuc6MO00ws=
 github.com/Microsoft/go-winio v0.6.4 h1:kJF2pamtYCWXf0xAT8sAkwKC0pMl2HYBrRPHAqyUc+g=
 github.com/Microsoft/go-winio v0.6.4/go.mod h1:1xl5JXG4ze/m74GH6Dc4Mwxfc3VL5siRVQjIAlHH07U=
-github.com/NemoAlex/nsgo v0.0.0-20261228015204-c37dad53ba50 h1:o6/xZwIa4mFAUxbqzKyDZXOloGERtI5qEU4ZxcpDt7E=
-github.com/NemoAlex/nsgo v0.0.0-20261228015204-c37dad53ba50/go.mod h1:fO9Hctbnex4V7bXeKrV0r/VJHnMIovZFUjVlINpok6c=
 github.com/alecthomas/chroma/v2 v2.27.0 h1:FodwmyOBgJULFYmDqibcp9pvfDLWdtPRh9v/r5BXYZs=
 github.com/alecthomas/chroma/v2 v2.27.0/go.mod h1:NjJ3ciIgrqBNeIkWZ4e46nseoLDslxU1LmfCoL+wcY8=
 github.com/andybalholm/brotli v1.3.0 h1:IdkhjSe/+34U+fP7FSR2Q6Poj1hnHUa2GoWmzXJd6qY=
@@ -34,6 +32,8 @@ github.com/lucasb-eyer/go-colorful v1.4.1 h1:1EO+WB73+EH8EVbzlrG3KLAfEypQWVHIBql
 github.com/lucasb-eyer/go-colorful v1.4.1/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/makiuchi-d/gozxing v0.1.1 h1:xxqijhoedi+/lZlhINteGbywIrewVdVv2wl9r5O9S1I=
 github.com/makiuchi-d/gozxing v0.1.1/go.mod h1:eRIHbOjX7QWxLIDJoQuMLhuXg9LAuw6znsUtRkNw9DU=
+github.com/nsgo-dev/nsgo v0.8.1-nightly.20261230.0.20261230120244-eeb39112da1f h1:+JF5aNxcjg6ctwNAoOlnl4/LCEWdXbMYMdZootWnzBk=
+github.com/nsgo-dev/nsgo v0.8.1-nightly.20261230.0.20261230120244-eeb39112da1f/go.mod h1:fO9Hctbnex4V7bXeKrV0r/VJHnMIovZFUjVlINpok6c=
 github.com/pion/transport/v5 v5.1.6 h1:UX28ez9Hn1kwiDEfUd4dB5RC7Ufjv/zhZ6PB0EkxEU4=
 github.com/pion/transport/v5 v5.1.6/go.mod h1:Qxw6fCEjFWQkRDZOhS4Vf+neJBcihauvA3uyEa1J1F0=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=

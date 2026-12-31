@@ -22,44 +22,43 @@ func TestSecurePromptFocus(t *testing.T) {
 	if nsgotest.Target() != "" {
 		t.Skip("in-process window focus")
 	}
-	for _, want := range []string{"code", "other"} {
-		t.Run(want, func(t *testing.T) {
+	for _, kind := range []string{"radius", "sms"} {
+		t.Run(kind, func(t *testing.T) {
 			var app *core.Scope
 			var field, other core.Ref
+			focused := 0
 			a := nsgotest.StartApp(t, func(cx *core.Scope) { app = cx }, nsgotest.Environment(core.Environment{OS: core.OSMacOS, Idiom: core.IdiomDesktop}))
 			a.BlurWindow()
 			a.Post(func() {
 				desktop.OpenWindow(app, desktop.WindowOptions{Title: "prompt", Width: 400, Height: 300}, func(cx *core.Scope) core.Node {
-					entry := challengeInput("sms", nil, nil)
+					entry := challengeInput(kind, nil, nil)
 					entry.Ref = &field
+					entry.OnFocus = func() { focused++ }
 					return box("gap-2", promptInput("code", entry), promptInput("other", base.Input{Ref: &other, Masked: true}))
-				})
-				desktop.OpenWindow(app, desktop.WindowOptions{Title: "front", Width: 300, Height: 200}, func(*core.Scope) core.Node {
-					return core.View{}
 				})
 			})
 			a.Settle()
 			w := a.Surface("title:prompt")
-			if w.Find("id:code").Focused {
-				t.Fatal("focused while inactive")
-			}
-			a.Surface("title:front").FocusWindow()
-			if w.Find("id:code").Focused {
-				t.Fatal("focused while another window has the keyboard")
-			}
-			if want == "other" {
-				a.Post(other.Focus)
-				a.Settle()
+			// NSGo owns the initial focus. Activating the window must not schedule a second focus.
+			if !w.Find("id:code").Focused || focused != 1 {
+				t.Fatalf("expected one mount-time focus, got %d", focused)
 			}
 			w.FocusWindow()
-			if !w.Find("id:" + want).Focused {
-				t.Fatalf("expected focus on %s", want)
+			if !w.Find("id:code").Focused || focused != 1 {
+				t.Fatalf("unexpected focus count on activation: %d", focused)
 			}
-			a.Post(func() { field.Blur(); other.Blur() })
+			a.Post(other.Focus)
 			a.Settle()
 			w.BlurWindow()
 			w.FocusWindow()
-			if w.Find("id:code").Focused {
+			if !w.Find("id:other").Focused || focused != 1 {
+				t.Fatal("reactivation stole focus from the selected field")
+			}
+			a.Post(other.Blur)
+			a.Settle()
+			w.BlurWindow()
+			w.FocusWindow()
+			if w.Find("id:code").Focused || focused != 1 {
 				t.Fatal("autofocus retried after blur")
 			}
 		})

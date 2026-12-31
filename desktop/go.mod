@@ -5,7 +5,7 @@ go 1.27.5
 require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/ebitengine/purego v0.11.3
-	github.com/nsgo-dev/nsgo v0.7.1-nightly.20261227.0.20261228014228-e9eaa8061b95
+	github.com/nsgo-dev/nsgo v0.8.1-nightly.20261230.0.20261230120244-eeb39112da1f
 	github.com/xtaci/smux v1.5.63
 	golang.org/x/mod v0.44.0
 	golang.org/x/sys v0.51.0
@@ -33,6 +33,7 @@ require (
 	github.com/puzpuzpuz/xsync/v4 v4.5.1 // indirect
 	github.com/refraction-networking/utls v1.8.2 // indirect
 	github.com/xtaci/xlib-go v1.0.0 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	go4.org/intern v0.0.0-20211027215823-ae77deb06f29 // indirect
 	go4.org/unsafe/assume-no-moving-gc v0.0.0-20230525183740-e7c30c78aeb2 // indirect
 	golang.org/x/crypto v0.61.0 // indirect
@@ -48,5 +49,3 @@ require (
 )
 
 replace uneasyconnect => ..
-
-replace github.com/nsgo-dev/nsgo v0.7.1-nightly.20261227.0.20261228014228-e9eaa8061b95 => github.com/NemoAlex/nsgo v0.0.0-20261228015204-c37dad53ba50

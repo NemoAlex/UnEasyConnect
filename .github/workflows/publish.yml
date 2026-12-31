@@ -88,7 +88,7 @@ jobs:
           - 桌面托盘版请选择 `uneasyconnect-desktop_` 开头的文件。
           - 命令行版请选择 `uneasyconnect-cli_` 开头的文件。
           - macOS 桌面版请打开 DMG，将 UnEasyConnect 拖入「应用程序」文件夹。其他版本解压后运行。
-          - [配置模板](https://github.com/NemoAlex/UnEasyConnect/tree/main/configs) · [项目许可](https://github.com/NemoAlex/UnEasyConnect/blob/main/LICENSE) · [NSGo 许可与声明](https://github.com/NemoAlex/nsgo/tree/c37dad53ba5053a8cf88d49e3782a21d86ebb412)
+          - [配置模板](https://github.com/NemoAlex/UnEasyConnect/tree/main/configs) · [项目许可](https://github.com/NemoAlex/UnEasyConnect/blob/main/LICENSE) · [NSGo 许可与声明](https://github.com/nsgo-dev/nsgo/tree/eeb39112da1f830ef510b69c1876c229512acb8f)
           - macOS 对应 `darwin`，Apple 芯片选 `arm64`，Intel 芯片选 `amd64`。
           - 可使用 `SHA256SUMS` 核对下载文件。
           NOTES
