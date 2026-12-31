@@ -381,6 +381,9 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 		}
 	}}
 	cancel := button("取消", false, nil, closeDialog)
+	if kind == localDataDialog {
+		return c.localDataPanel(cx, panel)
+	}
 	if kind == gatewayDialog {
 		return c.gatewaySettingsDialog(cx, panel, cancel)
 	}
@@ -390,10 +393,10 @@ func (c *controller) modal(cx *core.Scope) core.Node {
 	path := c.dialogPath
 	if kind == "删除配置" {
 		label := "删除"
-		message := "确定删除「" + c.name(path) + "」？"
+		message := "确定删除「" + c.name(path) + "」及其本地存储数据？"
 		if c.sessions[path] != nil {
 			label = "断开并删除"
-			message = "「" + c.name(path) + "」正在使用。将先断开连接，再删除配置。"
+			message = "「" + c.name(path) + "」正在使用。将先断开连接，再删除配置及其本地存储数据。"
 		}
 		panel.Description = message
 		panel.Footer = []core.Node{cancel, ui.Button{Text: label, Variant: ui.ButtonDanger, OnPress: func() {

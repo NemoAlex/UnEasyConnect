@@ -6,8 +6,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"golang.org/x/crypto/scrypt"
@@ -15,7 +13,6 @@ import (
 	"uneasyconnect/internal/atrustspa"
 )
 
-const SPAStoreSuffix = ".atrust-spa"
 const spaStoreVersion = "UEC-SPA1"
 
 // Discovery must not create a new device. Reuse the original device for
@@ -27,35 +24,29 @@ func (c *Config) spaProbeDevice(profile string) (string, error) {
 	if c.ATrustDeviceID != "" {
 		return c.ATrustDeviceID, nil
 	}
-	b, err := os.ReadFile(profile + ".atrust-device-id")
-	if errors.Is(err, os.ErrNotExist) {
-		return "", nil
-	}
+	d, err := loadLocalData(profile, true)
 	if err != nil {
-		return "", errors.New("无法读取 SPA 设备 ID")
+		return "", err
 	}
-	return validateDeviceID(strings.TrimSpace(string(b)))
+	return d.ATrustDeviceID, nil
 }
 
 func (c *Config) enableSPA(ac *atrust.Client, profile, device string, probe bool) error {
 	if atrustspa.ActivationID(c.spaCode) == "" || profile == "" || device == "" || c.Insecure && len(c.fingerprints) == 0 {
 		return ac.EnableSPA(c.spaAddress, c.spaCode)
 	}
-	seed, save, err := openSPAStore(profile, device, c.spaAddress, c.spaCode)
+	seed, save, err := openSPAStore(profile, device, c.spaAddress, c.spaCode, probe)
 	if err != nil {
 		return &stopReconnectError{err}
-	}
-	if probe {
-		save = nil
 	}
 	return ac.EnableSPAWithStore(c.spaAddress, c.spaCode, seed, save)
 }
 
-// One sidecar per profile. The activation itself is never persisted here.
+// The activation itself is never persisted here.
 // A new code, gateway or device selects a new credential only after issuance.
-func openSPAStore(profile, device, gateway, code string) (string, func(string) error, error) {
-	path := profile + SPAStoreSuffix
-	old, err := readSPAStore(path)
+func openSPAStore(profile, device, gateway, code string, probe bool) (string, func(string) error, error) {
+	d, err := loadLocalData(profile, probe)
+	old := d.SPA
 	if err != nil {
 		return "", nil, err
 	}
@@ -69,11 +60,14 @@ func openSPAStore(profile, device, gateway, code string) (string, func(string) e
 		if bytes.Equal(old[offset:offset+16], tag) {
 			plain, err := aead.Open(nil, nil, old[offset+16:], old[:offset+16])
 			if err != nil {
-				return "", nil, errors.New("SPA 换发凭据校验失败，请检查配置旁的 .atrust-spa 文件")
+				return "", nil, errors.New("SPA 换发凭据校验失败，请检查此配置的本地存储数据")
 			}
 			defer clear(plain)
 			return string(plain), nil, nil
 		}
+	}
+	if probe {
+		return "", nil, nil
 	}
 	return "", func(seed string) error {
 		var salt [16]byte
@@ -87,7 +81,18 @@ func openSPAStore(profile, device, gateway, code string) (string, func(string) e
 		header := append([]byte(spaStoreVersion), salt[:]...)
 		header = append(header, tag...)
 		sealed := aead.Seal(nil, nil, []byte(seed), header)
-		return writeSPAStore(profile, old, append(header, sealed...))
+		data := append(header, sealed...)
+		if !validSPAStore(data) {
+			return errors.New("SPA 换发凭据格式无效")
+		}
+		_, err = updateLocalData(profile, func(d *localData) error {
+			if !bytes.Equal(d.SPA, old) {
+				return errors.New("SPA 换发凭据已变更")
+			}
+			d.setSPA(data)
+			return nil
+		})
+		return err
 	}, nil
 }
 
@@ -105,51 +110,6 @@ func spaStoreCipher(code, scope string, salt []byte) (cipher.AEAD, []byte, error
 	return aead, key[32:], err
 }
 
-func readSPAStore(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil || !info.Mode().IsRegular() || info.Size() > 512 {
-		return nil, errors.New("无法读取 SPA 换发凭据，请检查配置旁的 .atrust-spa 文件")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) < len(spaStoreVersion)+32+28 || !bytes.HasPrefix(data, []byte(spaStoreVersion)) {
-		return nil, errors.New("SPA 换发凭据文件格式无效")
-	}
-	return data, nil
-}
-
-func writeSPAStore(profile string, old, data []byte) error {
-	profileWriteMu.Lock()
-	defer profileWriteMu.Unlock()
-
-	path := profile + SPAStoreSuffix
-	current, err := readSPAStore(path)
-	if err != nil || !bytes.Equal(current, old) {
-		return errors.New("SPA 换发凭据已变更")
-	}
-	info, err := os.Stat(profile)
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(profile), ".uneasyconnect-spa-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(data); err == nil {
-		err = preserveProfileOwner(tmp, info)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp.Name(), path)
+func validSPAStore(data []byte) bool {
+	return len(data) >= len(spaStoreVersion)+32+28 && len(data) <= 512 && bytes.HasPrefix(data, []byte(spaStoreVersion))
 }

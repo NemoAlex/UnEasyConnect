@@ -78,11 +78,9 @@ network:
 | `vpn.atrust.spa_enabled` | `false` | VPN 服务器启用服务隐身时设为 `true`。仅支持直连，需允许 UDP 访问 VPN 服务器和隧道节点。 |
 | `vpn.atrust.spa_code` | 空 | 区分大小写的 SPA 安全码或 10 位一次性激活码。启用 SPA 后留空会提示输入，无交互终端须预填。 |
 
-**使用一次性激活码时请保留原码**，并开启 VPN 服务器证书验证。登录换发的凭据保存在配置旁的 `.atrust-spa` 文件中，后续仍需原码和设备 ID。移动或重命名配置时，同步处理 `.atrust-spa` 和 `.atrust-device-id` 文件。桌面版导入 YAML 不会复制设备 ID，要沿用原 ID 请预填 `device_id`。
+**使用一次性激活码时请保留原码**，并开启 VPN 服务器证书验证。后续使用 SPA 换发凭据仍需原码和相同的设备 ID。清除凭据或更换设备 ID 后，可能需要重新激活。
 
-**登录 Cookie 缓存**仅用于开启服务器证书验证的账号密码和手机号短信登录。客户端在账号和认证域确定后才读取缓存，检测服务器、其他登录方式和关闭证书验证时均不读写。每个配置旁的 `.atrust-cookies` 文件只保存一组加密缓存，配置路径、网关、设备 ID、账号、认证域或登录方式变化后不会加载原缓存。
-
-移动或重命名配置时无需复制 Cookie 文件。旧版明文缓存会在下次读取时清除，升级后首次登录可能需要重新验证。若要手动清理，请先退出客户端，再删除对应的 `.atrust-cookies` 文件。详见[隐私说明](PRIVACY.md#atrust)。
+**登录 Cookie 缓存**仅用于开启服务器证书验证的账号密码和手机号短信登录。客户端在账号和认证域确定后才使用缓存。检测服务器、其他登录方式和关闭证书验证时均不使用缓存。每份配置只保存一组持久 Cookie，配置路径、网关、设备 ID、账号、认证域或登录方式变化后不会加载原缓存。详见[本地存储数据](#本地存储数据)和[隐私说明](PRIVACY.md#atrust)。
 
 ### 天融信 TopSAP
 
@@ -104,7 +102,7 @@ network:
 |---|---|---|
 | `vpn.topsec.client_certificate.cert` | 空 | RSA 证书支持 PEM、P12、PFX，SM2 证书使用 PEM。 |
 | `vpn.topsec.client_certificate.key` | 空 | PEM 证书需配套私钥路径，P12/PFX 留空。证书解锁密码在连接时输入。 |
-| `vpn.topsec.device_id` | 自动生成并复用 | 可指定 32 位十六进制设备 ID。移动或重命名配置时，同步处理旁边的 `.topsec-device-id` 文件。 |
+| `vpn.topsec.device_id` | 自动生成并复用 | 可指定 32 位十六进制设备 ID。自动生成的 ID 保存在[本地存储数据](#本地存储数据)中。 |
 
 ### 导入 TOTP 链接
 
@@ -360,6 +358,22 @@ routes:
 | `routes[].target` | IPv4 或 CIDR 按最长前缀匹配。完整域名优先于通配符，其次按最长后缀匹配。`*.corp.example` 不含根域本身。 |
 | `routes[].port` | 可选 TCP 端口，范围 1–65535。目标相同时指定端口优先。UDP 和 ICMP 只用未指定端口的规则。 |
 | `routes[].profile` | 对应 VPN 配置文件名去掉扩展名，如 `office.yaml` 填 `office`。同名文件在各自的 VPN 配置中设置不同的 `network.unified_id`，这里填对应标识。 |
+
+## 本地存储数据
+
+同一系统用户的桌面版和命令行版按 YAML 的绝对路径共享数据。每份配置对应一个 JSON 文件，文件名为路径的 SHA-256 摘要。移动或改名 YAML、导入配置和创建副本都会使用新路径。只修改桌面版的显示名称不影响数据。
+
+| 系统 | 数据目录 |
+|---|---|
+| macOS | `~/Library/Application Support/UnEasyConnect/data/` |
+| Windows | `%LOCALAPPDATA%\UnEasyConnect\data\` |
+| Linux | `$XDG_DATA_HOME/UnEasyConnect/data/`，默认 `~/.local/share/UnEasyConnect/data/` |
+
+桌面版启动、命令行版连接时会自动迁移配置旁的 `.atrust-device-id`、`.topsec-device-id` 和 `.atrust-spa` 文件，写入并校验成功后删除对应旧文件。仅检测服务器不会触发迁移。
+
+**设备 ID 和持久 Cookie 以明文保存，请勿分享数据文件。** SPA 换发凭据沿用原有的激活码加密保护。
+
+在桌面版的配置菜单中选择「本地存储数据…」，可查看设备 ID、Cookie 详情和 SPA 凭据状态，也可以定位文件。断开连接后可分项或全部清除。清除自动生成的 aTrust 设备 ID 会一并清除 Cookie 和 SPA 换发凭据。清除不会修改 YAML 或外部来源。删除配置时会一并清除其本地数据。
 
 ## 常用检查
 

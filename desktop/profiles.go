@@ -45,6 +45,11 @@ func (c *controller) initProfiles(dir string) {
 		}
 		c.load(last)
 	}
+	for _, path := range c.paths {
+		if err := client.MigrateLocalData(path); err != nil {
+			c.setNotice(noticeWarn, "「"+c.name(path)+"」本地数据迁移失败，"+err.Error())
+		}
+	}
 }
 
 func (c *controller) name(path string) string {
@@ -168,17 +173,15 @@ func (c *controller) remove(path string) bool {
 		return false
 	}
 	if path != c.path || c.file.Path != "" {
+		if err := c.manager.ClearLocalData(path, client.LocalAll); err != nil {
+			c.setNotice(noticeError, "清除本地数据失败，"+err.Error())
+			return false
+		}
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			c.setNotice(noticeError, err.Error())
 			return false
 		}
 	}
-	for _, suffix := range []string{".topsec-device-id", ".atrust-device-id", client.SPAStoreSuffix, client.ATrustCookieStoreSuffix} {
-		if err := os.Remove(path + suffix); err != nil && !os.IsNotExist(err) {
-			c.log(path, err.Error())
-		}
-	}
-	c.manager.ClearATrustCookies(path)
 	c.closeSessionError(path)
 	delete(c.history, path)
 	delete(c.reports, path)
@@ -262,6 +265,7 @@ func (c *controller) profileMenu(cx *core.Scope, path string, at core.Point) {
 	desktop.PopupMenu(cx, []desktop.MenuItem{
 		c.renameItem(path),
 		c.duplicateItem(cx, path),
+		{Label: localDataDialog + "…", Disabled: unsaved, OnSelect: func() { c.profileDialog(path, localDataDialog) }},
 		{Label: "在文件管理器中显示", Disabled: unsaved, OnSelect: func() {
 			desktop.RevealFile(cx, path, func(err error) {
 				if err != nil {

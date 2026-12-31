@@ -4,9 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"os"
-	"path/filepath"
-	"strings"
 )
 
 func validateDeviceID(s string) (string, error) {
@@ -17,46 +14,25 @@ func validateDeviceID(s string) (string, error) {
 	return s, nil
 }
 
-func persistentDeviceID(explicit, profile, suffix string) (string, error) {
-	path := profile + suffix
+func persistentDeviceID(explicit, profile string, kind LocalDataKind) (string, error) {
 	if explicit != "" {
 		return validateDeviceID(explicit)
 	}
-	if b, err := os.ReadFile(path); err == nil {
-		return validateDeviceID(strings.TrimSpace(string(b)))
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", err
-	}
-	s := hex.EncodeToString(id[:])
-	f, err := os.CreateTemp(filepath.Dir(path), ".device-id-*")
-	if err != nil {
-		return "", err
-	}
-	defer os.Remove(f.Name())
-	_, err = f.WriteString(s + "\n")
-	if err == nil {
-		if info, e := os.Stat(profile); e == nil {
-			err = preserveProfileOwner(f, info)
+	var id string
+	_, err := updateLocalData(profile, func(d *localData) error {
+		dst := &d.ATrustDeviceID
+		if kind == LocalTopsecID {
+			dst = &d.TopsecDeviceID
 		}
-	}
-	closeErr := f.Close()
-	if err != nil {
-		return "", err
-	}
-	if closeErr != nil {
-		return "", closeErr
-	}
-	// Publish only complete IDs, even if two clients start simultaneously.
-	if err = os.Link(f.Name(), path); errors.Is(err, os.ErrExist) {
-		b, e := os.ReadFile(path)
-		if e != nil {
-			return "", e
+		if *dst == "" {
+			var raw [16]byte
+			if _, err := rand.Read(raw[:]); err != nil {
+				return err
+			}
+			*dst = hex.EncodeToString(raw[:])
 		}
-		return validateDeviceID(strings.TrimSpace(string(b)))
-	}
-	return s, err
+		id = *dst
+		return nil
+	})
+	return id, err
 }

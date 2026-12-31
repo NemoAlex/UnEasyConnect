@@ -79,8 +79,8 @@ func TestGatewaySummary(t *testing.T) {
 			if err := Run(t.Context(), []string{"debug", "probe", "-config", path}, &out); err != nil || strings.Contains(out.String(), "private-") {
 				t.Fatal(out.String(), err)
 			}
-			for _, suffix := range []string{".atrust-device-id", ".topsec-device-id"} {
-				if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
+			for _, file := range []string{path + legacyATrustID, path + legacyTopsecID, testDataPath(t, path)} {
+				if _, err := os.Stat(file); !os.IsNotExist(err) {
 					t.Fatal("probe created device ID")
 				}
 			}

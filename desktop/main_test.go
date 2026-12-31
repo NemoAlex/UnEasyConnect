@@ -16,9 +16,10 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 	"uneasyconnect/internal/client"
+	"uneasyconnect/internal/testenv"
 )
 
-func TestMain(m *testing.M) { nsgotest.Main(m) }
+func TestMain(m *testing.M) { nsgotest.MainFunc(func() int { return testenv.WithDataDir(m.Run) }) }
 
 func TestAbout(t *testing.T) {
 	opts := []nsgotest.Option{nsgotest.Storage(map[string]string{})}

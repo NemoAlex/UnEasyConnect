@@ -68,6 +68,11 @@ func (route outboundPath) run(ctx context.Context, cfg *Config, configPath strin
 		}
 	}
 	if cfg.Mode != "probe" {
+		if !reconnecting {
+			if err := MigrateLocalData(configPath); err != nil {
+				return &stopReconnectError{fmt.Errorf("迁移本地数据失败: %w", err)}
+			}
+		}
 		if err := cfg.loginValues(ctx); err != nil {
 			return &stopReconnectError{err}
 		}
@@ -124,7 +129,7 @@ func newProtocolClient(ctx context.Context, cfg *Config, configPath string, opts
 		if err != nil {
 			return nil, err
 		}
-		id, err := persistentDeviceID(cfg.TopsecDeviceID, configPath, ".topsec-device-id")
+		id, err := persistentDeviceID(cfg.TopsecDeviceID, configPath, LocalTopsecID)
 		if err == nil {
 			err = tc.SetDeviceID(id)
 		}
@@ -156,7 +161,7 @@ func newATrustClient(ctx context.Context, cfg *Config, configPath string, opts p
 	}
 	var id string
 	if cfg.Mode != "probe" {
-		id, err = persistentDeviceID(cfg.ATrustDeviceID, configPath, ".atrust-device-id")
+		id, err = persistentDeviceID(cfg.ATrustDeviceID, configPath, LocalATrustID)
 		if err != nil {
 			return nil, fmt.Errorf("读取或保存 aTrust 设备 ID 失败: %w", err)
 		}

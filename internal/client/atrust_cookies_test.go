@@ -26,15 +26,7 @@ import (
 	"uneasyconnect/internal/protocol"
 )
 
-func isolateCookieKeys(t *testing.T) {
-	t.Helper()
-	dir := t.TempDir()
-	t.Setenv("HOME", dir)
-	t.Setenv("XDG_CACHE_HOME", dir)
-}
-
 func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
-	isolateCookieKeys(t)
 	dir := t.TempDir()
 	profile := filepath.Join(dir, "office.yaml")
 	if err := os.WriteFile(profile, []byte("vpn:\n  protocol: atrust\n"), 0600); err != nil {
@@ -56,7 +48,7 @@ func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
 		{Name: "sid", Value: "secret-sid", Domain: "vpn-a.example.com", HostOnly: true, Path: "/", Persistent: true, Expires: now.Add(time.Hour)},
 		{Name: "mem_only", Value: "v1", Domain: "vpn-a.example.com", HostOnly: true, Path: "/", Persistent: false},
 	})
-	cookiePath := profile + ATrustCookieStoreSuffix
+	cookiePath := testDataPath(t, profile)
 	if _, err := os.Stat(cookiePath); !os.IsNotExist(err) {
 		t.Fatalf("expected no disk file for session-only cookies, err=%v", err)
 	}
@@ -70,7 +62,7 @@ func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
 		t.Fatalf("fresh-manager load = %+v, want empty", loadedFresh)
 	}
 
-	// Only encrypted persistent data should be written.
+	// Only persistent data should be written.
 	var logs strings.Builder
 	ctx := diag.Start(diag.WithSink(t.Context(), func(line string) { logs.WriteString(line + "\n") }), "atrust")
 	store.Save(ctx, []auth.StoredCookie{
@@ -80,7 +72,7 @@ func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
 	})
 	info, err := os.Lstat(cookiePath)
 	if err != nil {
-		t.Fatalf("expected cookie sidecar: %v", err)
+		t.Fatalf("expected cookie store: %v", err)
 	}
 	if runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatalf("cookie file mode = %o, want 0600", info.Mode().Perm())
@@ -90,11 +82,14 @@ func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "never-save") || strings.Contains(string(raw), "private-mem-value") {
-		t.Fatalf("sidecar leaked sid or session cookie: %s", raw)
+		t.Fatalf("store leaked sid or session cookie: %s", raw)
 	}
-	for _, secret := range []string{"private-trace-value", "straceid", "vpn-a.example.com", devA, "alice"} {
+	if !strings.Contains(string(raw), "private-trace-value") {
+		t.Fatal("persistent cookie missing from JSON")
+	}
+	for _, secret := range []string{devA, "alice"} {
 		if strings.Contains(string(raw), secret) {
-			t.Fatal("sidecar contains plaintext")
+			t.Fatal("store exposes raw scope")
 		}
 	}
 	for _, changed := range [][3]string{{"bob", "local", "auth/psw"}, {"alice", "other", "auth/psw"}, {"alice", "", "auth/psw"}, {"alice", "local", "auth/smsCheckCode"}} {
@@ -119,24 +114,25 @@ func TestATrustCookieStoreDiskScopeAndMemory(t *testing.T) {
 		t.Fatalf("wrong device loaded cookies: %+v", got)
 	}
 
-	// Deleting all persistent cookies removes the sidecar cleanly.
+	// Deleting all persistent cookies removes the store cleanly.
 	store.Save(t.Context(), nil)
 	if _, err := os.Stat(cookiePath); !os.IsNotExist(err) {
-		t.Fatalf("expected empty cookie sidecar removal, err=%v", err)
+		t.Fatalf("expected empty cookie store removal, err=%v", err)
 	}
 
-	// ClearATrustCookies purges in-memory cookies for a deleted profile.
+	// ClearLocalData purges in-memory cookies for a deleted profile.
 	store.Save(t.Context(), []auth.StoredCookie{
 		{Name: "mem_only", Value: "v2", Domain: "vpn-a.example.com", HostOnly: true, Path: "/"},
 	})
-	m.ClearATrustCookies(profile)
+	if err := m.ClearLocalData(profile, LocalCookies); err != nil {
+		t.Fatal(err)
+	}
 	if got := openATrustCookieStore(&m, profile, serverA, devA, "alice", "local", "auth/psw").Load(t.Context()); len(got) != 0 {
-		t.Fatalf("ClearATrustCookies left memory cookies: %+v", got)
+		t.Fatalf("ClearLocalData left memory cookies: %+v", got)
 	}
 }
 
 func TestATrustCookieStoreAcrossManagers(t *testing.T) {
-	isolateCookieKeys(t)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
@@ -211,8 +207,8 @@ func TestATrustCookieStoreAcrossManagers(t *testing.T) {
 	if prompts.Load() != 1 {
 		t.Fatalf("first login prompts = %d, want 1", prompts.Load())
 	}
-	if _, err := os.Stat(path + ATrustCookieStoreSuffix); err != nil {
-		t.Fatalf("missing persisted cookie sidecar: %v", err)
+	if _, err := os.Stat(testDataPath(t, path)); err != nil {
+		t.Fatalf("missing persisted cookie store: %v", err)
 	}
 
 	// The local fixture checks persistence in a fresh Manager, not real gateway policy.
@@ -225,24 +221,10 @@ func TestATrustCookieStoreAcrossManagers(t *testing.T) {
 }
 
 func TestATrustCookieStoreBudgetAndCleanup(t *testing.T) {
-	isolateCookieKeys(t)
 	path := writeConfig(t, "vpn: {}\n")
-	file := path + ATrustCookieStoreSuffix
+	file := testDataPath(t, path)
 	open := func() *aTrustCookieStore {
 		return openATrustCookieStore(nil, path, "https://example.test", "device", "alice", "local", "auth/psw").(*aTrustCookieStore)
-	}
-	for _, old := range []string{`{"version":1,"cookies":[]}`, strings.Repeat("a", maxATrustCookieFileSize+1)} {
-		if err := os.WriteFile(file, []byte(old), 0600); err != nil {
-			t.Fatal(err)
-		}
-		s := open()
-		if len(s.Load(t.Context())) != 0 {
-			t.Fatal("loaded an unsafe file")
-		}
-		s.Save(t.Context(), nil)
-		if _, err := os.Lstat(file); !os.IsNotExist(err) {
-			t.Fatalf("stale file not removed: %v", err)
-		}
 	}
 	var batch []auth.StoredCookie
 	for i := range 17 {
@@ -272,32 +254,25 @@ func TestATrustCookieStoreBudgetAndCleanup(t *testing.T) {
 	}
 }
 
-func TestATrustCookieStoreNoPlaintextFallback(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows uses DPAPI")
-	}
-	isolateCookieKeys(t)
+func TestATrustCookieStoreIgnoresUnreleasedCache(t *testing.T) {
 	path := writeConfig(t, "vpn: {}\n")
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(cache, "UnEasyConnect", "keys")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(dir, 0755); err != nil {
+	old := path + ".atrust-cookies"
+	if err := os.WriteFile(old, []byte("old cache"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	s := openATrustCookieStore(nil, path, "https://example.test", "device", "alice", "local", "auth/psw")
-	s.Save(t.Context(), []auth.StoredCookie{{Name: "theme", Value: "private", Domain: "example.test", Path: "/", HostOnly: true, Persistent: true, Expires: time.Now().Add(time.Hour)}})
-	if _, err := os.Stat(path + ATrustCookieStoreSuffix); !os.IsNotExist(err) {
-		t.Fatal("cache written despite unsafe key directory")
+	if len(s.Load(t.Context())) != 0 {
+		t.Fatal("imported old cookies")
+	}
+	if _, err := os.Stat(testDataPath(t, path)); !os.IsNotExist(err) {
+		t.Fatal("created JSON for ignored cookies")
+	}
+	if b, err := os.ReadFile(old); err != nil || string(b) != "old cache" {
+		t.Fatal("touched unreleased cache")
 	}
 }
 
 func TestATrustCookieStoreRejectedLoginScope(t *testing.T) {
-	isolateCookieKeys(t)
 	var sent atomic.Int32
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/passport/v1/public/authConfig" {

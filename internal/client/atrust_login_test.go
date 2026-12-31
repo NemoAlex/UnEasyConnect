@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -238,8 +237,8 @@ func TestATrustInteractiveLogin(t *testing.T) {
 					}
 				})
 			}
-			if _, err := os.Stat(path + ".atrust-device-id"); !os.IsNotExist(err) {
-				t.Fatal("explicit ID should not create sidecar")
+			if d, err := readLocalJSON(testDataPath(t, path)); err != nil || d.ATrustDeviceID != "" {
+				t.Fatal("explicit ID should not be persisted", err)
 			}
 		})
 	}

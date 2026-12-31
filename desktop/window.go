@@ -582,6 +582,9 @@ func (c *controller) gateway(cx *core.Scope) []ui.FormSection {
 		core.Show{When: c.advanced.Get, Then: func(cx *core.Scope) core.Node {
 			return core.Group(c.gatewayAdvanced(cx))
 		}})
+	if v.Protocol == "atrust" || v.Protocol == "topsec" {
+		policyGroup.Children = append(policyGroup.Children, c.localDataRow())
+	}
 	return []ui.FormSection{gatewayGroup, authGroup, policyGroup}
 }
 

@@ -26,7 +26,7 @@ func TestSPAStoreScopeAndReplacement(t *testing.T) {
 	if err := os.WriteFile(path, []byte("untouched"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	seed, save, err := openSPAStore(path, device, addr, code)
+	seed, save, err := openSPAStore(path, device, addr, code, false)
 	if err != nil || seed != "" || save == nil {
 		t.Fatal("store not ready", err)
 	}
@@ -39,10 +39,10 @@ func TestSPAStoreScopeAndReplacement(t *testing.T) {
 	if data, err := os.ReadFile(path); err != nil || string(data) != "untouched" {
 		t.Fatal("changed YAML")
 	}
-	store := path + SPAStoreSuffix
+	store := testDataPath(t, path)
 	data, err := os.ReadFile(store)
 	if err != nil || bytes.Contains(data, []byte(issued)) || bytes.Contains(data, []byte(code)) || bytes.Contains(data, []byte(addr)) {
-		t.Fatal("unencrypted sidecar", err)
+		t.Fatal("unencrypted credential", err)
 	}
 	if info, err := os.Stat(store); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0600 {
 		t.Fatal("store permissions", err)
@@ -50,16 +50,19 @@ func TestSPAStoreScopeAndReplacement(t *testing.T) {
 	for _, tc := range []struct{ device, addr, code, want string }{
 		{device, addr, code, issued}, {"other", addr, code, ""}, {device, "vpn.example:8443", code, ""}, {device, addr, "222222222d", ""},
 	} {
-		got, _, err := openSPAStore(path, tc.device, tc.addr, tc.code)
+		got, _, err := openSPAStore(path, tc.device, tc.addr, tc.code, false)
 		if err != nil || got != tc.want {
 			t.Error("credential scope mismatch", err)
 		}
 	}
-	data[len(data)-1] ^= 1
-	if err := os.WriteFile(store, data, 0600); err != nil {
+	if _, err := updateLocalData(path, func(d *localData) error {
+		d.SPA = bytes.Clone(d.SPA)
+		d.SPA[len(d.SPA)-1] ^= 1
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := openSPAStore(path, device, addr, code); err == nil {
+	if _, _, err := openSPAStore(path, device, addr, code, false); err == nil {
 		t.Error("accepted corrupted store")
 	}
 }

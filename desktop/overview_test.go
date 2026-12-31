@@ -75,7 +75,7 @@ func TestOverviewProfileStates(t *testing.T) {
 		w.Screenshot("overview-mixed")
 	} else {
 		w.Press("id:总部办公的更多操作")
-		if items := app.PopupMenu; len(items) != 5 || !items[0].Disabled || items[1].Disabled || items[2].Disabled {
+		if items := app.PopupMenu; len(items) != 6 || !items[0].Disabled || items[1].Disabled || items[2].Disabled {
 			t.Fatalf("unexpected actions for active profile: %+v", items)
 		}
 		app.ChoosePopup("删除…")
@@ -234,7 +234,7 @@ func TestOverviewProfileActions(t *testing.T) {
 		}
 	}
 	w.Press("id:配置更多操作")
-	wantProfile := []string{"重命名…", "创建副本…", "在文件管理器中显示", "", "删除…"}
+	wantProfile := []string{"重命名…", "创建副本…", "本地存储数据…", "在文件管理器中显示", "", "删除…"}
 	if len(app.PopupMenu) != len(wantProfile) {
 		t.Fatalf("unexpected profile menu: %+v", app.PopupMenu)
 	}

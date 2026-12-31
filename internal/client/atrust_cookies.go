@@ -1,15 +1,13 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -22,11 +20,17 @@ import (
 	diag "uneasyconnect/internal/diagnostic"
 )
 
-// ATrustCookieStoreSuffix names the encrypted, per-profile cookie cache.
-const ATrustCookieStoreSuffix = ".atrust-cookies"
+type cookieData struct {
+	Binding string              `json:"binding"`
+	Entries []auth.StoredCookie `json:"entries"`
+}
+
+func (d *cookieData) equal(other *cookieData) bool {
+	return d == other || d != nil && other != nil && d.Binding == other.Binding && slices.Equal(d.Entries, other.Entries)
+}
 
 const (
-	aTrustCookieMagic       = "UEC-COOKIE2"
+	aTrustCookieVersion     = "UEC-COOKIE3"
 	maxATrustCookieFileSize = 64 << 10
 )
 
@@ -42,9 +46,7 @@ type aTrustCookieStore struct {
 
 	mu       sync.Mutex
 	checked  bool
-	owned    bool
-	original []byte // encrypted snapshot, also used to detect concurrent edits
-	lastHash [sha256.Size]byte
+	original *cookieData // A concurrent device or SPA update must not invalidate this snapshot.
 }
 
 func canonicalATrustGateway(server string) string {
@@ -72,9 +74,9 @@ func openATrustCookieStore(manager *Manager, profile, server, device, user, doma
 	if err != nil {
 		return nil
 	}
-	// Bind the encrypted file and process cache to exactly the same identity.
+	// Bind the saved cookies and process cache to exactly the same identity.
 	// An empty domain here means a selected default domain, never a wildcard.
-	data, _ := json.Marshal([]string{aTrustCookieMagic, abs, gateway, device, user, domain, method})
+	data, _ := json.Marshal([]string{aTrustCookieVersion, abs, gateway, device, user, domain, method})
 	return &aTrustCookieStore{
 		manager: manager,
 		scope:   aTrustCookieScope{profile: abs, binding: sha256.Sum256(data)},
@@ -161,33 +163,18 @@ func (s *aTrustCookieStore) Save(ctx context.Context, cookies []auth.StoredCooki
 	}
 }
 
-// A different account, domain or missing local key is a cache miss. Never
-// delete another identity's encrypted file when this scope has nothing to save.
 func (s *aTrustCookieStore) loadDisk(now time.Time) ([]auth.StoredCookie, error) {
-	profileWriteMu.Lock()
-	data, err := readATrustCookieFile(s.scope.profile + ATrustCookieStoreSuffix)
-	profileWriteMu.Unlock()
-	s.checked, s.owned, s.original = err == nil, false, data
-	if err != nil || len(data) == 0 {
+	d, err := loadLocalData(s.scope.profile, false)
+	s.checked, s.original = err == nil, d.Cookies
+	if err != nil || d.Cookies == nil || d.Cookies.Binding != hex.EncodeToString(s.scope.binding[:]) {
 		return nil, err
 	}
-	plain, err := unprotectATrustCookies(data[len(aTrustCookieMagic):], s.scope.binding[:])
-	if err != nil {
-		return nil, nil
-	}
-	defer clear(plain)
-	var cookies []auth.StoredCookie
-	if err := json.Unmarshal(plain, &cookies); err != nil {
-		return nil, err
-	}
-	s.owned, s.lastHash = true, sha256.Sum256(plain)
-	out := cookies[:0]
-	for _, c := range cookies {
-		if auth.IsSessionAuthCookie(c.Name) || !c.Persistent || !c.Expires.After(now) {
-			continue
+	var out []auth.StoredCookie
+	for _, c := range d.Cookies.Entries {
+		if !auth.IsSessionAuthCookie(c.Name) && c.Persistent && c.Expires.After(now) {
+			c.Expires = c.Expires.UTC()
+			out = append(out, c)
 		}
-		c.Expires = c.Expires.UTC()
-		out = append(out, c)
 	}
 	return out, nil
 }
@@ -198,126 +185,37 @@ func (s *aTrustCookieStore) saveDisk(cookies []auth.StoredCookie, now time.Time)
 			return false, 0, err
 		}
 	}
-	// Bound the final file, including authentication metadata. Retain a
-	// deterministic prefix of the already sorted cookies when space is tight.
-	var data []byte
-	var hash [sha256.Size]byte
+	binding := hex.EncodeToString(s.scope.binding[:])
+	// Keep a deterministic prefix of the sorted cookies within the budget.
+	var next *cookieData
 	for len(cookies) > 0 {
-		plain, err := json.Marshal(cookies)
+		candidate := &cookieData{Binding: binding, Entries: cookies}
+		buf, err := json.Marshal(candidate)
 		if err != nil {
 			return false, 0, err
 		}
-		if len(plain) <= maxATrustCookieFileSize {
-			hash = sha256.Sum256(plain)
-			if s.owned && hash == s.lastHash {
-				clear(plain)
-				return false, len(cookies), nil
-			}
-			sealed, err := protectATrustCookies(plain, s.scope.binding[:])
-			clear(plain)
-			if err != nil {
-				return false, 0, err
-			}
-			if len(aTrustCookieMagic)+len(sealed) <= maxATrustCookieFileSize {
-				data = append([]byte(aTrustCookieMagic), sealed...)
-				break
-			}
-		} else {
-			clear(plain)
+		if len(buf) <= maxATrustCookieFileSize {
+			next = candidate
+			break
 		}
 		cookies = cookies[:len(cookies)-1]
 	}
-	if len(data) == 0 && !s.owned {
-		return false, 0, nil
+	// An empty update must not clear another account's cache.
+	if next.equal(s.original) || next == nil && s.original != nil && s.original.Binding != binding {
+		return false, len(cookies), nil
 	}
-	profileWriteMu.Lock()
-	defer profileWriteMu.Unlock()
-	path := s.scope.profile + ATrustCookieStoreSuffix
-	current, err := readATrustCookieFile(path)
-	if err != nil {
-		return false, 0, err
-	}
-	if !bytes.Equal(current, s.original) {
-		return false, 0, errors.New("aTrust Cookie 文件已变更")
-	}
-	if len(data) == 0 {
-		err = os.Remove(path)
-	} else {
-		err = writeATrustCookieFile(s.scope.profile, path, data)
-	}
-	if err != nil {
-		return false, 0, err
-	}
-	s.owned, s.original, s.lastHash = len(data) > 0, data, hash
-	return true, len(cookies), nil
-}
-
-// Called under profileWriteMu. Discard oversized files and the old plaintext
-// format, which cannot establish which account and domain issued the cookies.
-func readATrustCookieFile(path string) ([]byte, error) {
-	info, err := os.Lstat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("aTrust Cookie 文件必须是普通文件")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	if opened, err := f.Stat(); err != nil || !os.SameFile(info, opened) {
-		f.Close()
-		return nil, errors.New("aTrust Cookie 文件已变更")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxATrustCookieFileSize+1))
-	f.Close()
-	if err != nil {
-		return nil, err
-	}
-	if len(data) > maxATrustCookieFileSize {
-		return nil, os.Remove(path)
-	}
-	if !bytes.HasPrefix(data, []byte(aTrustCookieMagic)) {
-		var legacy struct{ Version int }
-		if json.Unmarshal(data, &legacy) == nil && legacy.Version == 1 {
-			return nil, os.Remove(path)
+	_, err := updateLocalData(s.scope.profile, func(d *localData) error {
+		if !d.Cookies.equal(s.original) {
+			return errors.New("aTrust Cookie 已变更")
 		}
-		return nil, errors.New("无法识别 aTrust Cookie 文件格式")
-	}
-	return data, nil
-}
-
-func writeATrustCookieFile(profile, path string, data []byte) error {
-	if len(data) > maxATrustCookieFileSize {
-		return errors.New("aTrust Cookie 文件超出大小限制")
-	}
-	info, err := os.Stat(profile)
+		d.Cookies = next
+		return nil
+	})
 	if err != nil {
-		return err
+		return false, 0, err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".uneasyconnect-cookies-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err = tmp.Write(data); err == nil {
-		err = preserveProfileOwner(tmp, info)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	return os.Rename(tmp.Name(), path)
+	s.original = next
+	return true, len(cookies), nil
 }
 
 func (m *Manager) loadATrustSessionCookies(scope aTrustCookieScope) []auth.StoredCookie {
@@ -346,23 +244,4 @@ func (m *Manager) saveATrustSessionCookies(scope aTrustCookieScope, cookies []au
 	}
 	m.aTrustCookies[scope] = slices.Clone(cookies)
 	return true
-}
-
-// ClearATrustCookies drops in-memory non-session-auth cookies associated with a
-// deleted profile path.
-func (m *Manager) ClearATrustCookies(profile string) {
-	if profile == "" {
-		return
-	}
-	profile, err := filepath.Abs(profile)
-	if err != nil {
-		return
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for scope := range m.aTrustCookies {
-		if scope.profile == profile {
-			delete(m.aTrustCookies, scope)
-		}
-	}
 }
