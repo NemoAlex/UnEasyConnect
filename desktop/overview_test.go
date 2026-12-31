@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -87,7 +88,86 @@ func TestOverviewProfileStates(t *testing.T) {
 	w.WaitFor("id:content >> text:正在断开", time.Second)
 	app.Post(func() { c.finished(path, nil) })
 	w.WaitForGone("text:全部断开", time.Second)
+	w.Find("id:content >> text:已断开")
+	w.WaitForGone("id:content >> text:已断开", 2*time.Second)
 	checkIdle()
+}
+
+func TestDisconnectKeepsIdleProfileFocus(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses simulated keyboard focus")
+	}
+	app, c := startOverview(t)
+	w := app.Surface("title:UnEasyConnect")
+	path := filepath.Join(c.dir, "总部办公.yaml")
+	app.Post(func() {
+		c.sessions[path] = &connection{state: "已连接", cancel: func() {}}
+		c.recordProfileActivity(path)
+		c.updateStatus()
+	})
+	w.Find("text:全部断开")
+	// The most recent session will return ahead of the first idle profile.
+	firstIdle := c.orderedPaths.GetUntracked()[1]
+	w.Focus("id:" + c.name(firstIdle) + "的更多操作")
+	w.Key("tab")
+	const buttons = "id:idle-profiles >> label:连接"
+	if rows := w.Query(buttons); len(rows) != 2 || !rows[0].Focused {
+		t.Fatal("expected focus on the first idle profile's connect button")
+	}
+	app.Post(func() { c.stop(path); c.finished(path, nil) })
+	w.Find("id:content >> text:已断开")
+	app.Advance(disconnectFadeDuration + disconnectCollapseDuration)
+	if rows := w.Query(buttons); len(rows) != 3 || !rows[1].Focused {
+		t.Fatal("focus did not follow the idle profile when the disconnected profile returned")
+	}
+}
+
+func TestDisconnectAnimationsAcrossRefresh(t *testing.T) {
+	if nsgotest.Target() != "" {
+		t.Skip("uses simulated animation clock")
+	}
+	app, c := startOverview(t)
+	w := app.Surface("title:UnEasyConnect")
+	path := filepath.Join(c.dir, "总部办公.yaml")
+	other := filepath.Join(c.dir, "远程接入.yaml")
+	card := "id:session-card:" + path
+	button := card + " >> label:断开连接"
+	app.Post(func() {
+		c.sessions[path] = &connection{state: "已连接", startedAt: c.app.Now(), cancel: func() {}}
+		c.sessions[other] = &connection{state: "已连接", cancel: func() {}}
+		c.updateStatus()
+	})
+	checkRefresh := func(selector string) {
+		t.Helper()
+		before := w.Animated(selector).Opacity
+		c.manager.OnTunnel(other, client.TunnelInfo{Interface: "utun8"})
+		after := w.Animated(selector).Opacity
+		if before <= 0 || before >= 1 || math.Abs(float64(after-before)) > 0.001 {
+			t.Errorf("%s opacity across refresh: %v → %v", selector, before, after)
+		}
+	}
+	w.Find(button)
+	app.Advance(disconnectGuardHold)
+	if w.Enabled(button) || w.Animated(button).Opacity != 0 {
+		t.Fatal("disconnect button visible or enabled during hold")
+	}
+	app.Advance(disconnectGuardFade / 2)
+	checkRefresh(button)
+	if w.Enabled(button) {
+		t.Fatal("disconnect button enabled during fade-in")
+	}
+	app.Advance(disconnectGuardFade / 2)
+	if !w.Enabled(button) || w.Animated(button).Opacity != 1 {
+		t.Fatal("disconnect guard did not end on time")
+	}
+	app.Post(func() { c.stop(path); c.finished(path, nil) })
+	w.Find("id:content >> text:已断开")
+	app.Advance(disconnectFadeDuration / 2)
+	checkRefresh(card)
+	app.Advance(disconnectFadeDuration / 2)
+	if w.Exists(card) {
+		t.Fatal("refresh extended the card's fade-out")
+	}
 }
 
 func TestProfileSummariesAcrossEdits(t *testing.T) {
@@ -300,5 +380,5 @@ func TestConnectedRouteWarning(t *testing.T) {
 		t.Fatal("coexistence triggered a blocking error")
 	}
 	app.Post(func() { c.finished(path, nil) })
-	w.WaitForGone("text:"+notice, time.Second)
+	w.WaitForGone("text:"+notice, 2*time.Second)
 }

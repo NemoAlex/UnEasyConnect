@@ -26,9 +26,10 @@ func TestConnectedResourceInfo(t *testing.T) {
 		items = append(items, resourceinfo.Entry{Name: fmt.Sprintf("办公系统 %d", i), Group: "办公", Type: "L3", Address: "app.example", Port: "443"})
 	}
 	const target = "https://office.example:8443/index.html?lang=zh#/home"
+	web := resourceinfo.Entry{Name: "网页办公", Group: "信息部", Type: "TCP", Address: "office.example", Port: "8443", BrowserURL: target}
 	items = append(items,
 		resourceinfo.Entry{Name: "内部主页", Group: "信息部", Type: "WebVPN", Address: "portal.example", Reason: "需要 WebVPN 门户"},
-		resourceinfo.Entry{Name: "网页办公", Group: "信息部", Type: "TCP", Address: "office.example", Port: "8443", BrowserURL: target},
+		web,
 		resourceinfo.Entry{Name: "示例网页", Group: "信息部", Type: "TCP", Address: "example.com:443", Port: "443", BrowserURL: "https://example.com:443/"},
 		resourceinfo.Entry{Name: "内网网站", Group: "信息部", Type: "TCP", Address: "web.example:80", Port: "80", BrowserURL: "http://web.example:80/home"},
 	)
@@ -86,12 +87,23 @@ func TestConnectedResourceInfo(t *testing.T) {
 	main = app.Surface("title:UnEasyConnect")
 	main.Press("显示更多")
 	app.Surface("title:资源信息 · 总部办公").Find("id:搜索资源")
-	main.Press("断开连接")
-	app.WaitUntil(time.Second, func() bool { return s.resourceWindow == nil && s.resources == nil })
-	if main.Exists("text:资源信息") {
-		t.Fatal("stale resource button")
+	// Keep a browser link in the preview as the session ends.
+	c.manager.OnResources(path, []resourceinfo.Entry{web})
+	main.WaitFor("label:网页办公", time.Second)
+	if !main.Enabled("label:网页办公") {
+		t.Fatal("connected resource link disabled")
 	}
-	app.Post(func() { delete(c.sessions, path); c.updateStatus() })
+	main.Press("断开连接")
+	app.WaitUntil(time.Second, func() bool { return s.resourceWindow == nil })
+	if main.Enabled("label:网页办公") || main.Enabled("显示更多") {
+		t.Error("resource actions still reachable by keyboard while disconnecting")
+	}
+	app.Post(func() { c.finished(path, nil) })
+	main.Find("id:content >> text:已断开")
+	if main.Enabled("label:网页办公") || main.Enabled("id:总部办公的更多操作") {
+		t.Error("fading card still accepts keyboard actions")
+	}
+	main.WaitForGone("text:资源信息", 2*time.Second)
 }
 
 func TestResourcePanelBelowTelemetry(t *testing.T) {
@@ -145,8 +157,10 @@ func TestResourcePanelBelowTelemetry(t *testing.T) {
 	c.manager.OnResources(path, []resourceinfo.Entry{})
 	w.WaitFor("text:VPN 服务器未下发可显示的资源", time.Second)
 	w.Press("断开连接")
-	w.WaitForGone("text:资源信息", time.Second)
-	app.Post(func() { delete(c.sessions, path); c.updateStatus() })
+	app.WaitUntil(time.Second, func() bool { return c.sessions[path].resourceWindow == nil })
+	w.Find("text:资源信息")
+	app.Post(func() { c.finished(path, nil) })
+	w.WaitForGone("text:资源信息", 2*time.Second)
 }
 
 func TestResourceTileCopy(t *testing.T) {

@@ -112,9 +112,73 @@ func (c *controller) profileSummaries(cx *core.Scope) func() map[string]profileS
 }
 
 const (
-	connectedHighlightHold = 1800 * time.Millisecond
-	connectedHighlightFade = 900 * time.Millisecond
+	connectedHighlightHold     = 1800 * time.Millisecond
+	connectedHighlightFade     = 900 * time.Millisecond
+	disconnectGuardHold        = 300 * time.Millisecond
+	disconnectGuardFade        = 700 * time.Millisecond
+	disconnectGuardDuration    = disconnectGuardHold + disconnectGuardFade
+	disconnectFadeDuration     = 550 * time.Millisecond
+	disconnectCollapseDuration = 180 * time.Millisecond
 )
+
+// The overview rebuilds on updates from any session. Resume linear time and
+// apply easing over the whole fade so a rebuild preserves both opacity and speed.
+func fadeOpacity(cx *core.Scope, elapsed, duration time.Duration, from, to float64, curve core.Curve) *core.AnimatedStyle {
+	if elapsed >= duration {
+		return nil
+	}
+	delay := max(-elapsed, 0)
+	elapsed = max(elapsed, 0)
+	progress := core.NewAnimatedValue(cx, float64(elapsed)/float64(duration))
+	opacity := core.Interpolate(progress, core.Interpolation{
+		Input:  []float64{0, 1},
+		Output: []float64{from, to},
+		Easing: core.BezierEasing(curve),
+	})
+	cx.StartAnimation(core.Timing(progress, 1, core.TimingConfig{
+		Delay: delay, Duration: duration - elapsed,
+	}), nil)
+	return &core.AnimatedStyle{Opacity: opacity}
+}
+
+func disconnectGuard(cx *core.Scope, s *connection) (*core.Signal[bool], *core.AnimatedStyle) {
+	if s == nil || s.startedAt.IsZero() || s.state == "正在断开" || s.state == "已断开" {
+		return nil, nil
+	}
+	age := max(cx.Now().Sub(s.startedAt), 0)
+	remaining := disconnectGuardDuration - age
+	if remaining <= 0 {
+		return nil, nil
+	}
+	guarded := core.NewSignal(cx, true)
+	cx.AfterFunc(remaining, func() { guarded.Set(false) })
+	if cx.Env().ReduceMotion() {
+		return guarded, nil
+	}
+	curve := core.Curve{X1: 0.4, Y1: 0, X2: 1, Y2: 1}
+	return guarded, fadeOpacity(cx, age-disconnectGuardHold, disconnectGuardFade, 0, 1, curve)
+}
+
+func (c *controller) disconnectButton(cx *core.Scope, path string, s *connection, action string, minWidth core.Points) ui.Button {
+	guarded, guardAnim := disconnectGuard(cx, s)
+	btnStyle := core.Style{}
+	if minWidth > 0 {
+		btnStyle.MinWidth = core.Pt(minWidth)
+	}
+	if guardAnim != nil {
+		btnStyle.Animated = guardAnim
+		btnStyle.Disabled = &core.Style{Opacity: core.Alpha(1)}
+	}
+	return ui.Button{
+		Text: action, Variant: ui.ButtonDanger,
+		Style: btnStyle,
+		Disabled: func() bool {
+			c.changes.Get()
+			return s.state == "正在断开" || s.state == "已断开" || (guarded != nil && guarded.Get())
+		},
+		OnPress: func() { c.stop(path) },
+	}
+}
 
 func activeCardHighlight(cx *core.Scope, s *connection) *core.Signal[bool] {
 	if s.state != "已连接" || s.connectedAt.IsZero() {
@@ -132,9 +196,28 @@ func activeCardHighlight(cx *core.Scope, s *connection) *core.Signal[bool] {
 
 func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSummary) core.Node {
 	colors := ui.ColorsOf(cx)
+	var prevLeaving map[string]struct{}
 	return box("flex-1",
 		core.Scroll{Class: "flex-1", Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
 			c.changes.Get()
+			if !cx.Env().ReduceMotion() {
+				for path := range prevLeaving {
+					if c.leaving[path] == nil && c.sessions[path] == nil {
+						cx.AnimateLayout(core.LayoutAnimation{
+							Update: &core.LayoutTransition{Curve: core.LayoutEaseOut, Duration: disconnectCollapseDuration},
+						})
+						break
+					}
+				}
+			}
+			if len(c.leaving) == 0 {
+				prevLeaving = nil
+			} else {
+				prevLeaving = make(map[string]struct{}, len(c.leaving))
+				for path := range c.leaving {
+					prevLeaving[path] = struct{}{}
+				}
+			}
 			if len(c.paths) == 0 {
 				return box("py-20 px-4 items-center justify-center gap-3",
 					core.Image{Class: "size-16", Source: core.ImageSource{Data: appIcon}, ResizeMode: core.Contain},
@@ -147,6 +230,7 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 			idleCount := 0
 			list := box("px-4 py-3 gap-2.5")
 			idle := core.View{
+				TestID: "idle-profiles",
 				Style: core.Style{
 					CornerRadius: 12, BorderCurve: core.BorderCurveContinuous, BorderWidth: 1, Overflow: core.Hidden,
 				},
@@ -156,6 +240,11 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 			}
 			for _, path := range c.orderedPaths.Get() {
 				s := c.sessions[path]
+				leaving := c.leaving[path]
+				isLeaving := s == nil && leaving != nil
+				if isLeaving {
+					s = leaving.session
+				}
 				summary := summaries[path]
 				if s == nil {
 					idleCount++
@@ -173,7 +262,18 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					CornerRadius: 12, BorderCurve: core.BorderCurveContinuous,
 					BorderWidth: 1, Overflow: core.Hidden,
 				}
-				if highlight != nil {
+				var leavingOpacity core.Opacity
+				if isLeaving {
+					age := cx.Now().Sub(leaving.endedAt)
+					cardStyle.PointerEvents = core.PointerEventsNone
+					if cx.Env().ReduceMotion() {
+						leavingOpacity = core.Alpha(0.55)
+					} else if anim := fadeOpacity(cx, age, disconnectFadeDuration, 1, 0, core.Ease); anim != nil {
+						cardStyle.Animated = anim
+					} else {
+						leavingOpacity = core.Alpha(0)
+					}
+				} else if highlight != nil {
 					cardStyle.Transition = core.Transition{
 						Duration:   connectedHighlightFade,
 						Easing:     core.EaseOut,
@@ -181,8 +281,18 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					}
 				}
 				card := core.View{
-					Style: cardStyle,
+					TestID:   "session-card:" + path,
+					Style:    cardStyle,
+					Disabled: func() bool { return isLeaving },
 					StyleFunc: func() core.Style {
+						if isLeaving {
+							return core.Style{
+								Background:  colors.Surface(),
+								BorderColor: colors.Border(),
+								Shadows:     cardShadow(cx),
+								Opacity:     leavingOpacity,
+							}
+						}
 						if s.state != "已连接" {
 							warn := colors.Warn()
 							if cx.Dark() {
@@ -217,10 +327,11 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 				if change != nil && s.state != "正在断开" {
 					card.Children = append(card.Children, core.Text{Content: change.Previous().Label() + " → " + change.Label(), MaxLines: 1, Class: "px-3 pb-2 text-xs text-text-muted"})
 				}
-				if s.state == "已连接" {
+				if s.state == "已连接" || s.keepDetails {
+					var body []core.Node
 					if s.routeNotice != "" {
 						tints := ui.TintsOf(cx)
-						card.Children = append(card.Children, core.View{
+						body = append(body, core.View{
 							Style: core.Style{
 								Direction: core.Row, AlignItems: core.AlignStart, Gap: 8,
 								Margin:  core.Edges{Left: 12, Right: 12, Bottom: 8},
@@ -244,14 +355,25 @@ func (c *controller) overviewPane(cx *core.Scope, summaries map[string]profileSu
 					if s.domains != nil && len(s.tunnel.DNS) > 0 {
 						wide := core.NewSignal(cx, true)
 						card.OnLayout = func(b core.Bounds) { wide.Set(b.Size.Width >= 680) }
-						card.Children = append(card.Children, core.Dynamic(func(cx *core.Scope) core.Node {
+						body = append(body, core.Dynamic(func(cx *core.Scope) core.Node {
 							return c.sessionInfo(cx, path, s, wide.Get())
 						}))
 					} else if info := c.sessionInfo(cx, path, s, true); info != nil {
-						card.Children = append(card.Children, info)
+						body = append(body, info)
 					}
 					if s.tunnel.IP.IsValid() {
-						card.Children = append(card.Children, tunnelDetails(cx, s))
+						body = append(body, tunnelDetails(cx, s))
+					}
+					if len(body) > 0 {
+						if s.state == "已连接" {
+							card.Children = append(card.Children, body...)
+						} else {
+							card.Children = append(card.Children, core.View{
+								Style:    core.Style{PointerEvents: core.PointerEventsNone},
+								Disabled: func() bool { return true },
+								Children: body,
+							})
+						}
 					}
 				}
 				list.Children = append(list.Children, card)
@@ -302,8 +424,11 @@ func isTransitionalState(state string) bool {
 func stateBadge(cx *core.Scope, state string) core.Node {
 	colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
 	fg, bg := colors.Warn, tints.Warn
-	if state == "已连接" {
+	switch state {
+	case "已连接":
 		fg, bg = colors.Up, tints.Up
+	case "已断开":
+		fg, bg = colors.Muted, colors.Inset
 	}
 	var indicator core.Node
 	if isTransitionalState(state) {
@@ -404,7 +529,7 @@ func (p profileSummary) label(s *connection) string {
 
 func (p profileSummary) listLabel(s *connection) string {
 	if s != nil {
-		connected := s.state == "已连接"
+		connected := s.state == "已连接" || s.keepDetails
 		switch {
 		case connected && s.listen != "":
 			return socksLabel(p.label(s), s.listen)
@@ -459,10 +584,15 @@ const primaryActionWidth core.Points = 78
 func activeIconTile(cx *core.Scope, state string) core.View {
 	colors, tints := ui.ColorsOf(cx), ui.TintsOf(cx)
 	fg, bg := colors.Warn, tints.Warn
+	border := func() core.Color { return ui.Alpha(fg(), 0.24) }
 	icon := lucide.Shield
-	if state == "已连接" {
+	switch state {
+	case "已连接":
 		fg, bg = colors.Up, tints.Up
 		icon = lucide.ShieldCheck
+	case "已断开":
+		fg, bg = colors.Muted, colors.Inset
+		border = colors.Line
 	}
 	return core.View{
 		Style: core.Style{
@@ -472,7 +602,7 @@ func activeIconTile(cx *core.Scope, state string) core.View {
 		StyleFunc: func() core.Style {
 			return core.Style{
 				Background:  bg(),
-				BorderColor: ui.Alpha(fg(), 0.24),
+				BorderColor: border(),
 			}
 		},
 		Children: []core.Node{tintedIcon(icon, 15, fg)},
@@ -509,12 +639,7 @@ func (c *controller) activeProfileRow(cx *core.Scope, path string, summary profi
 		box(secondary, iconAction("配置", lucide.Settings, func() { c.editProfile(cx, path) })),
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
-		ui.Button{
-			Text: action, Variant: ui.ButtonDanger,
-			Style:    core.Style{MinWidth: core.Pt(primaryActionWidth)},
-			Disabled: func() bool { return s.state == "正在断开" },
-			OnPress:  func() { c.stop(path) },
-		})
+		c.disconnectButton(cx, path, s, action, primaryActionWidth))
 	return row
 }
 
@@ -568,7 +693,9 @@ func (c *controller) idleProfileRow(cx *core.Scope, path string, summary profile
 		box(secondary, iconAction("日志", lucide.FileText, func() { c.showLogs(path) })),
 		box(secondary, c.profileActions(cx, path)),
 		connectAction)
-	return box("flex-row items-center px-3 py-2.5 gap-2.5", iconTile, identity, actions)
+	row := box("flex-row items-center px-3 py-2.5 gap-2.5", iconTile, identity, actions)
+	row.TestID = "idle-profile:" + path
+	return row
 }
 
 func telemetryCell(cx *core.Scope, title string, value core.Node) core.View {
@@ -672,16 +799,22 @@ func (c *controller) sessionInfo(cx *core.Scope, path string, s *connection, inl
 		}
 	}
 	if !s.connectedAt.IsZero() {
-		start := s.connectedAt
-		elapsed := core.NewSignal(cx, "")
-		var tick func()
-		tick = func() {
-			sec := int(cx.Now().Sub(start) / time.Second)
-			elapsed.Set(fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60))
-			cx.AfterFunc(time.Second, tick)
+		var clockText core.Text
+		if !s.disconnectedAt.IsZero() {
+			sec := int(max(s.disconnectedAt.Sub(s.connectedAt), 0) / time.Second)
+			clockText = core.Text{Content: fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60), Style: monoVal}
+		} else {
+			start := s.connectedAt
+			elapsed := core.NewSignal(cx, "")
+			var tick func()
+			tick = func() {
+				sec := int(cx.Now().Sub(start) / time.Second)
+				elapsed.Set(fmt.Sprintf("%02d:%02d:%02d", sec/3600, sec/60%60, sec%60))
+				cx.AfterFunc(time.Second, tick)
+			}
+			tick()
+			clockText = core.Text{ContentFunc: elapsed.Get, Style: monoVal}
 		}
-		tick()
-		clockText := core.Text{ContentFunc: elapsed.Get, Style: monoVal}
 		clockText.Style.FontVariant = core.FontTabularNums
 		clock := telemetryCell(cx, "在线时长", clockText)
 		if len(cells) >= 2 {

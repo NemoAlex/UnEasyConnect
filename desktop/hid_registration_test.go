@@ -113,6 +113,7 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 		if passwords.Load() != 1 || submissions.Load() != 1 || c.openWindows != 1 || len(c.errorWindows) != 0 || strings.Contains(c.history[path], "设备登记") {
 			t.Fatalf("passwords=%d submissions=%d windows=%d log=%s", passwords.Load(), submissions.Load(), c.openWindows, c.history[path])
 		}
+		app.WaitUntil(2*time.Second, func() bool { return w.Enabled("断开连接") })
 		w.Press("断开连接")
 		app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] == nil })
 		if logouts.Load() != 1 {
@@ -133,8 +134,10 @@ func testDesktopHID(t *testing.T, autoEnroll bool) {
 			t.Fatal(log)
 		}
 	}
+	w.WaitFor(`label:"连接"`, 2*time.Second)
 	w.Press("连接")
 	app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] != nil && c.sessions[path].state == "等待验证" })
+	app.WaitUntil(2*time.Second, func() bool { return w.Enabled("断开连接") })
 	w.Press("断开连接")
 	app.WaitUntil(3*time.Second, func() bool { return c.sessions[path] == nil && c.openWindows == 1 })
 	for _, log := range []string{c.history[path], c.logs.GetUntracked()} {

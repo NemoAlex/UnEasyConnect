@@ -187,6 +187,7 @@ func testATrustTunnelCertificate(t *testing.T, prefix, choice string) {
 	if choice == "" {
 		prompt().Press("取消连接")
 		main.WaitForGone("text:全部断开", 5*time.Second)
+		main.WaitFor(`label:"连接"`, 2*time.Second)
 		if after, err := os.ReadFile(path); err != nil || string(after) != data {
 			t.Fatal("cancel changed profile", err)
 		}
@@ -232,12 +233,14 @@ func testATrustTunnelCertificate(t *testing.T, prefix, choice string) {
 		if requests != connections {
 			t.Fatal("expected a single authenticated tunnel request per connection")
 		}
+		app.WaitUntil(2*time.Second, func() bool { return main.Enabled("断开连接") })
 		main.Press("断开连接")
 		main.WaitForGone("text:全部断开", 5*time.Second)
 	}
 	checkConnection(1)
 	if choice != "" {
 		// An untrusted backup must not trigger a prompt when a saved node works.
+		main.WaitFor(`label:"连接"`, 2*time.Second)
 		main.Press("连接")
 		checkConnection(2)
 	}

@@ -31,14 +31,38 @@ func newEditorState(app *core.Scope) editorState {
 	}
 }
 
+type leavingSession struct {
+	session *connection
+	endedAt time.Time
+	stop    func() bool
+}
+
 type sessionState struct {
 	sessions map[string]*connection
+	leaving  map[string]*leavingSession
 	status   *core.Signal[string]
 	changes  *core.Signal[int]
 }
 
 func newSessionState(app *core.Scope) sessionState {
-	return sessionState{sessions: make(map[string]*connection), status: core.NewSignal(app, "未连接"), changes: core.NewSignal(app, 0)}
+	return sessionState{
+		sessions: make(map[string]*connection),
+		leaving:  make(map[string]*leavingSession),
+		status:   core.NewSignal(app, "未连接"),
+		changes:  core.NewSignal(app, 0),
+	}
+}
+
+func (m *sessionState) clearLeaving(path string) bool {
+	l := m.leaving[path]
+	if l == nil {
+		return false
+	}
+	if l.stop != nil {
+		l.stop()
+	}
+	delete(m.leaving, path)
+	return true
 }
 
 // A queued event for an old attempt must not revive a stopped or replaced
@@ -54,10 +78,14 @@ func (m *sessionState) applyEvent(s *connection, event client.ConnectionEvent, n
 	if event.Ready {
 		s.switching = nil
 		s.wasReady = true
+		s.keepDetails = false
+		s.disconnectedAt = time.Time{}
 		s.connectedAt = now
 		s.state, s.listen = "已连接", event.Listen
 	} else {
 		s.state, s.listen = "重连中", ""
+		s.keepDetails = false
+		s.disconnectedAt = time.Time{}
 		s.clearResources()
 		s.tunnel = client.TunnelInfo{}
 		s.routeNotice = ""

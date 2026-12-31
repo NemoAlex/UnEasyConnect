@@ -15,12 +15,16 @@ import (
 	"uneasyconnect/internal/resourceinfo"
 )
 
-func (s *connection) clearResources() {
-	s.resources = nil
+func (s *connection) closeResourceWindow() {
 	if w := s.resourceWindow; w != nil {
 		s.resourceWindow = nil
 		w.Close()
 	}
+}
+
+func (s *connection) clearResources() {
+	s.resources = nil
+	s.closeResourceWindow()
 }
 
 func (c *controller) resourcePanel(cx *core.Scope, path string, s *connection) core.Node {

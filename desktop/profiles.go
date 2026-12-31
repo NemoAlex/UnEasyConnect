@@ -183,6 +183,7 @@ func (c *controller) remove(path string) bool {
 		}
 	}
 	c.closeSessionError(path)
+	c.clearLeaving(path)
 	delete(c.history, path)
 	delete(c.reports, path)
 	c.app.Storage().RemoveItem("name:" + path)

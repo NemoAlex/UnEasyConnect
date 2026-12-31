@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +30,10 @@ type connection struct {
 	webApps             []client.WebApplication
 	state, listen, mode string
 	protocol, gateway   string
+	startedAt           time.Time
 	connectedAt         time.Time
+	disconnectedAt      time.Time
+	keepDetails         bool
 	expanded            bool
 	tunnel              client.TunnelInfo
 	routeNotice         string
@@ -56,16 +60,24 @@ func (c *sessionState) updateStatus() {
 	c.changes.Set(c.changes.GetUntracked() + 1)
 }
 
-func (c *sessionState) stop(path string) {
+func (c *controller) stop(path string) {
 	if s := c.sessions[path]; s != nil {
 		s.pendingSwitch = nil
-		s.clearResources()
+		if s.state == "已连接" {
+			s.keepDetails = true
+			s.disconnectedAt = c.app.Now()
+		}
+		if s.keepDetails {
+			s.closeResourceWindow()
+		} else {
+			s.clearResources()
+		}
 		s.state = "正在断开"
 		s.cancel()
 		c.updateStatus()
 	}
 }
-func (c *sessionState) stopAll() []chan struct{} {
+func (c *controller) stopAll() []chan struct{} {
 	var done []chan struct{}
 	for path, s := range c.sessions {
 		c.stop(path)
@@ -85,11 +97,14 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 		c.editorRevision++
 	}
 	c.closeSessionError(path)
+	c.clearLeaving(path)
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &connection{state: "连接中", cancel: cancel, done: make(chan struct{})}
 	if change != nil {
 		s.switching = change
 		s.state = "切换认证域中"
+	} else {
+		s.startedAt = c.app.Now()
 	}
 	ctx = client.WithProfileName(ctx, c.name(path))
 	ctx = client.WithRouteNotice(ctx, func(message string) {
@@ -119,6 +134,50 @@ func (c *controller) connectDomain(path string, change *client.DomainSwitch) {
 	}()
 }
 
+func (c *controller) startLeaving(path string, s *connection) {
+	c.clearLeaving(path)
+	if c.quitting || s == nil {
+		return
+	}
+	now := c.app.Now()
+	snapshot := &connection{
+		state:    "已断开",
+		protocol: s.protocol,
+		mode:     s.mode,
+		gateway:  s.gateway,
+		listen:   s.listen,
+		tunnel:   client.TunnelInfo{Interface: s.tunnel.Interface},
+	}
+	if s.state == "已连接" || s.keepDetails {
+		snapshot.keepDetails = true
+		snapshot.connectedAt = s.connectedAt
+		snapshot.disconnectedAt = s.disconnectedAt
+		if snapshot.disconnectedAt.IsZero() {
+			snapshot.disconnectedAt = now
+		}
+		snapshot.tunnel = s.tunnel
+		snapshot.tunnel.DNS = slices.Clone(s.tunnel.DNS)
+		snapshot.tunnel.Routes = slices.Clone(s.tunnel.Routes)
+		snapshot.expanded = s.expanded
+		snapshot.domains = s.domains
+		snapshot.resources = slices.Clone(s.resources)
+		snapshot.webApps = slices.Clone(s.webApps)
+		snapshot.routeNotice = s.routeNotice
+	}
+	l := &leavingSession{
+		session: snapshot,
+		endedAt: now,
+	}
+	l.stop = c.app.AfterFunc(disconnectFadeDuration, func() {
+		if c.leaving[path] != l {
+			return
+		}
+		delete(c.leaving, path)
+		c.changes.Set(c.changes.GetUntracked() + 1)
+	})
+	c.leaving[path] = l
+}
+
 func (c *controller) handleConnectionEvent(s *connection, event client.ConnectionEvent) {
 	if !c.applyEvent(s, event, c.app.Now()) {
 		return
@@ -136,13 +195,16 @@ func (c *controller) finished(path string, err error) {
 		s.state = "正在断开"
 		err = nil
 	}
-	s.clearResources()
 	delete(c.sessions, path)
 	removing := c.pendingDelete == path
 	if removing {
 		c.pendingDelete = ""
 		defer c.restartAfterUpdate()
 	}
+	if !c.quitting && !(removing && err == nil) && !(s.pendingSwitch != nil && err == nil) {
+		c.startLeaving(path, s)
+	}
+	s.clearResources()
 	c.updateStatus()
 	// One pair of markers spans all automatic retries of this session.
 	_, registration := errors.AsType[easyconnect.HIDRegistrationStatus](err)
@@ -449,11 +511,7 @@ func (c *controller) editorActions(cx *core.Scope) core.Node {
 	row.Children = append(row.Children,
 		ui.Button{Text: "日志", Icon: lucide.FileText, IconSize: 14, Variant: ui.ButtonOutline, OnPress: func() { c.showLogs(path) }})
 	if s != nil {
-		row.Children = append(row.Children, ui.Button{
-			Text: "断开连接", Variant: ui.ButtonDanger,
-			Disabled: func() bool { c.changes.Get(); return s.state == "正在断开" },
-			OnPress:  func() { c.stop(path) },
-		})
+		row.Children = append(row.Children, c.disconnectButton(cx, path, s, "断开连接", 0))
 	} else {
 		row.Children = append(row.Children, button("连接", true, func() bool { c.notice.Get(); return c.dirty || c.file.Path == "" }, func() { c.connect(path) }))
 	}

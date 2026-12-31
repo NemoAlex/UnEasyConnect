@@ -502,9 +502,15 @@ func TestOverviewTunnel(t *testing.T) {
 		t.Fatal("route preview did not collapse again")
 	}
 	w.Press("断开连接")
-	if w.Exists("text:utun8") {
-		t.Fatal("stale tunnel")
-	}
+	w.Find("id:content >> text:正在断开")
+	w.Find(`text:"utun8"`)
+	// Uptime freezes while disconnecting and during the fade-out.
+	app.Advance(2 * time.Second)
+	w.Find("text:01:00:01")
+	app.Post(func() { c.finished(path, nil) })
+	w.Find("id:content >> text:已断开")
+	w.Find(`text:"utun8"`)
+	w.WaitForGone("text:utun8", 2*time.Second)
 }
 
 func TestCompactOverviewFitsThreeTunnels(t *testing.T) {
