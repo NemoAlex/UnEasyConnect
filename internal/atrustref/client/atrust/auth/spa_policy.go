@@ -14,11 +14,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strings"
 
-	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/protocol"
 )

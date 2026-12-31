@@ -57,9 +57,6 @@ func (c *Client) lineTLSConfig(line nodeLine) *tls.Config {
 	config := nodeTLSConfig(c.underlayDialer, line.address, c.TLSConfig)
 	config.ServerName, _, _ = net.SplitHostPort(line.address)
 	config.SessionTicketsDisabled = true
-	if c.tlsKeyLogWriter != nil {
-		config.KeyLogWriter = c.tlsKeyLogWriter
-	}
 	return config
 }
 

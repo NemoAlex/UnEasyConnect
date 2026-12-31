@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	mathrand "math/rand"
 	"net"
@@ -20,7 +21,6 @@ import (
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/authchallenge"
-	"uneasyconnect/internal/atrustref/log"
 	"uneasyconnect/internal/atrustspa"
 	"uneasyconnect/internal/browserlogin"
 	diag "uneasyconnect/internal/diagnostic"
@@ -60,12 +60,6 @@ type Cookie struct {
 	Scheme string `json:"scheme"`
 	Name   string `json:"name"`
 	Value  string `json:"value"`
-}
-
-type ClientAuthData struct {
-	Cookies           []Cookie        `json:"cookies"`
-	DeviceID          string          `json:"device_id"`
-	ServerVersionInfo json.RawMessage `json:"server_version_info,omitempty"`
 }
 
 type ServerVersionInfo struct {
@@ -145,19 +139,10 @@ type Session struct {
 	challengeHandler authchallenge.Handler
 }
 
-func NewSession(server string, tlsKeyLogWriter io.Writer, dialContext ...client.DialContextFunc) *Session {
-	return NewSessionContext(context.Background(), server, tlsKeyLogWriter, dialContext...)
-}
-
-func NewSessionContext(ctx context.Context, server string, tlsKeyLogWriter io.Writer, dialContext ...client.DialContextFunc) *Session {
+func NewSessionContext(ctx context.Context, server string, dialContext client.DialContextFunc) *Session {
 	tr := &http.Transport{
-		TLSClientConfig: &tls.Config{
-			InsecureSkipVerify: true,
-			KeyLogWriter:       tlsKeyLogWriter,
-		},
-	}
-	if len(dialContext) > 0 && dialContext[0] != nil {
-		tr.DialContext = dialContext[0]
+		DialContext:     dialContext,
+		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}
 	jar := newGatewayCookieJar(server)
 	httpClient := &http.Client{Transport: tr, Jar: jar, Timeout: 20 * time.Second}
@@ -309,7 +294,7 @@ func (s *Session) randSdpId(n ...int) string {
 	return string(hexes)
 }
 
-func (s *Session) withGraphCheckCode(process func(string) (int, error), graphCodeFile string) error {
+func (s *Session) withGraphCheckCode(process func(string) (int, error)) error {
 	graphCheckCodeEnable, err := process("")
 	if err != nil {
 		return err
@@ -333,7 +318,7 @@ func (s *Session) withGraphCheckCode(process func(string) (int, error), graphCod
 			return err
 		}
 
-		graphCheckCode, err := s.promptGraphCode(imgData, graphCodeFile)
+		graphCheckCode, err := s.promptGraphCode(imgData)
 		if errors.Is(err, protocol.ErrRefreshCaptcha) {
 			continue
 		}
@@ -372,7 +357,6 @@ func (s *Session) continueAuth(step authStep) error {
 	var taskID, actionType string
 	for attempt := 0; ; attempt++ {
 		diag.Printf(s.ctx, "atrust.step n=%d service=%s options=%d report_env=%t", attempt+1, diag.Endpoint(step.Service), len(step.Options), step.ReportEnv)
-		log.DebugPrintf("Continue authentication: service=%s smsMode=%d", step.Service, step.SMSMode)
 
 		if step.ReportEnv {
 			if err := s.reportEnv(step.Ticket); err != nil {
@@ -525,7 +509,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	s.certificate = opts.Certificate
 	s.challengeHandler = opts.ChallengeHandler
 	if s.challengeHandler == nil {
-		s.challengeHandler = authchallenge.NewCLIHandler(authchallenge.CLIOptions{})
+		s.challengeHandler = authchallenge.UnsupportedHandler{}
 	}
 
 	s.reusedLogin = false
@@ -562,16 +546,7 @@ func (s *Session) Login(method LoginMethod, opts LoginOptions) (LoginResult, err
 	}
 	var foundAuthInfo *AuthInfo
 	var entryErr error
-	// Explicit callbacks from library callers do not require an entry URL.
-	needsURL := false
-	switch m := method.(type) {
-	case CASLogin:
-		needsURL = m.Ticket == ""
-	case OAuthLogin, ProviderLogin:
-		needsURL = true
-	case HTTPSOauth2Login:
-		needsURL = m.Code == "" && m.Callback == ""
-	}
+	needsURL := BrowserLogin(method.AuthType())
 	for _, authInfo := range authInfoList {
 		if authInfo.AuthType == method.AuthType() && authInfo.LoginDomain == method.LoginDomain() {
 			if opts.SelectedAuthID != nil && authInfo.AuthID != *opts.SelectedAuthID {

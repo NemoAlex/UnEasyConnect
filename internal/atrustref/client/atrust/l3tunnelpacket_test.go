@@ -29,14 +29,14 @@ func TestL3TCPAliasReplyAndExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	meta.key = connTrackKey(meta)
-	direct := m.getOrCreate(meta, "direct", "g")
+	direct := m.getOrCreate(meta, "direct")
 	meta.alias = netip.MustParseAddr("198.18.1.5")
 	meta.domain = "app.test"
-	domain := m.getOrCreate(meta, "domain", "g")
+	domain := m.getOrCreate(meta, "domain")
 	if domain == nil || direct == nil || direct.key == domain.key {
 		t.Fatal("flow collision")
 	}
-	if m.getOrCreate(meta, "other", "g") != nil {
+	if m.getOrCreate(meta, "other") != nil {
 		t.Fatal("reused another app's authorization")
 	}
 	reply := tunSYN(8443)
@@ -56,7 +56,7 @@ func TestL3TCPAliasReplyAndExpiry(t *testing.T) {
 	if len(m.byKey) != 0 || len(m.byOrigin) != 0 || len(m.byID) != 0 {
 		t.Fatal("stale alias mapping after expiry")
 	}
-	if ct := m.getOrCreate(meta, "domain", "g"); ct == nil || ct.authMeta.srcPort != meta.srcPort {
+	if ct := m.getOrCreate(meta, "domain"); ct == nil || ct.authMeta.srcPort != meta.srcPort {
 		t.Fatal("original source port not reusable")
 	}
 }

@@ -4,13 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"net"
 	"slices"
 	"sync"
 	"time"
-
-	"uneasyconnect/internal/atrustref/log"
 )
 
 // One controller per advertised region. Probes and failovers are serialized,

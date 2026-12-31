@@ -61,7 +61,6 @@ type conntrack struct {
 	authID       uint64
 	connectToken string
 	appID        string
-	nodeGroupID  string
 	authCh       chan struct{}
 	authErr      error
 	authStarted  uint32
@@ -116,12 +115,6 @@ func newConntrackMgr() *conntrackMgr {
 	}
 }
 
-func (m *conntrackMgr) getByKey(key string) *conntrack {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.byKey[key]
-}
-
 func (m *conntrackMgr) getByID(authID uint64) *conntrack {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -147,7 +140,7 @@ func (m *conntrackMgr) getByAuthResponseIP(ip authIP) *conntrack {
 	return matched
 }
 
-func (m *conntrackMgr) getOrCreate(meta packetMeta, appID, nodeGroupID string) *conntrack {
+func (m *conntrackMgr) getOrCreate(meta packetMeta, appID string) *conntrack {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.wireIP.IsValid() && !meta.srcIP.Equal(m.localIP.AsSlice()) {
@@ -190,16 +183,15 @@ func (m *conntrackMgr) getOrCreate(meta packetMeta, appID, nodeGroupID string) *
 		}
 	}
 	ct := &conntrack{
-		authMeta:    meta,
-		key:         meta.key,
-		origin:      origin,
-		originalID:  originalID,
-		authID:      m.nextAuthID,
-		appID:       appID,
-		nodeGroupID: nodeGroupID,
-		authCh:      make(chan struct{}),
-		lastSeen:    now,
-		expiresAt:   now.Add(defaultConntrackTTL),
+		authMeta:   meta,
+		key:        meta.key,
+		origin:     origin,
+		originalID: originalID,
+		authID:     m.nextAuthID,
+		appID:      appID,
+		authCh:     make(chan struct{}),
+		lastSeen:   now,
+		expiresAt:  now.Add(defaultConntrackTTL),
 	}
 	if m.closed {
 		ct.authErr = net.ErrClosed
@@ -437,10 +429,9 @@ func (m *conntrackMgr) markAuthSent(authID uint64, deadline time.Time) {
 	m.mu.Unlock()
 }
 
-func (m *conntrackMgr) expireAuth(now time.Time, err error) int {
+func (m *conntrackMgr) expireAuth(now time.Time, err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	expired := 0
 	for element := m.lru.Front(); element != nil; {
 		next := element.Next()
 		ct := element.Value.(*conntrack)
@@ -452,12 +443,10 @@ func (m *conntrackMgr) expireAuth(now time.Time, err error) int {
 				ct.authRetryAt = now
 			} else {
 				m.removeLocked(ct, err)
-				expired++
 			}
 		}
 		element = next
 	}
-	return expired
 }
 
 func (m *conntrackMgr) retryAuth(authID uint64, delay time.Duration) bool {
@@ -476,14 +465,6 @@ func (m *conntrackMgr) retryAuth(authID uint64, delay time.Duration) bool {
 	ct.authDeadline = time.Time{}
 	ct.authRetryAt = m.now().Add(delay)
 	return true
-}
-
-func (m *conntrackMgr) remove(key string) {
-	m.mu.Lock()
-	if ct := m.byKey[key]; ct != nil {
-		m.removeLocked(ct, errConntrackEvicted)
-	}
-	m.mu.Unlock()
 }
 
 func (m *conntrackMgr) removeExpired() {

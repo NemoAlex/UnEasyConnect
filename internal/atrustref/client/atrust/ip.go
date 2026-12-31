@@ -2,15 +2,13 @@ package atrust
 
 import (
 	"context"
-
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"time"
-
-	"uneasyconnect/internal/atrustref/log"
 )
 
 func parseIPAuthResponse(data []byte) error {
@@ -22,16 +20,6 @@ func parseIPAuthResponse(data []byte) error {
 		return fmt.Errorf("IP tunnel authentication failed (code %d): %s", response.Code, response.Message)
 	}
 	return nil
-}
-
-func parseIPv4VIPResponse(data []byte) (net.IP, error) {
-	if len(data) != 6 {
-		return nil, fmt.Errorf("unexpected IPv4 VIP response length: %d", len(data))
-	}
-	if data[1] != 0x01 {
-		return nil, fmt.Errorf("unexpected IPv4 VIP response: %x", data)
-	}
-	return net.IPv4(data[2], data[3], data[4], data[5]), nil
 }
 
 func readIPTunnelResponses(reader io.Reader) (net.IP, error) {

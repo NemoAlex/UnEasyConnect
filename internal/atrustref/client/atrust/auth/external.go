@@ -30,10 +30,7 @@ func sameGateway(u *url.URL, host string) bool {
 
 // Validate the complete callback before attaching gateway cookies and CSRF headers.
 // Never log or return URLs carrying tickets or authorization codes.
-func (s *Session) externalLogin(kind authchallenge.ExternalLoginKind, loginURL, domain, callback string) error {
-	return s.externalCallback(kind, AuthInfo{LoginURL: loginURL}, domain, callback, "")
-}
-func (s *Session) externalCallback(kind authchallenge.ExternalLoginKind, info AuthInfo, domain, callback, override string) error {
+func (s *Session) externalCallback(kind authchallenge.ExternalLoginKind, info AuthInfo, domain, override string) error {
 	loginURL := info.LoginURL
 	path, field := "/passport/v1/auth/cas", "ticket"
 	if kind == authchallenge.ExternalLoginOAuth2 {
@@ -45,26 +42,22 @@ func (s *Session) externalCallback(kind authchallenge.ExternalLoginKind, info Au
 	trace := func(result string) {
 		diag.Printf(s.ctx, "atrust.callback method=%s result=%s", diag.Endpoint(path), result)
 	}
-	var state string
+	if s.nonInteractive || s.challengeHandler == nil {
+		return errors.New("请在桌面版或交互式终端完成浏览器登录")
+	}
+	state, err := browserState(kind, loginURL)
+	if err != nil {
+		return err
+	}
+	answer, err := s.challengeHandler.HandleExternalLogin(authchallenge.ExternalLoginChallenge{Kind: kind, LoginURL: loginURL, Scan: info.scan})
+	if err != nil {
+		trace(diag.Result(err))
+		return err
+	}
+	callback := strings.TrimSpace(answer.CallbackURL)
 	if callback == "" {
-		if s.nonInteractive || s.challengeHandler == nil {
-			return errors.New("请在桌面版或交互式终端完成浏览器登录")
-		}
-		var err error
-		state, err = browserState(kind, loginURL)
-		if err != nil {
-			return err
-		}
-		answer, err := s.challengeHandler.HandleExternalLogin(authchallenge.ExternalLoginChallenge{Kind: kind, LoginURL: loginURL, Scan: info.scan, Message: "请输入本次登录的完整回调地址"})
-		if err != nil {
-			trace(diag.Result(err))
-			return err
-		}
-		callback = strings.TrimSpace(answer.CallbackURL)
-		if callback == "" {
-			trace("canceled")
-			return context.Canceled
-		}
+		trace("canceled")
+		return context.Canceled
 	}
 	u, err := url.Parse(callback)
 	if err != nil || !sameGateway(u, s.baseHost) || strings.Contains(callback, "#") {

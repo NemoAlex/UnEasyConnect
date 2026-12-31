@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 
 	"uneasyconnect/internal/atrustref/client/authchallenge"
-	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
 )
 
@@ -19,15 +19,14 @@ func (s *Session) completeCustomSMS(step authStep) (authStep, error) {
 	}
 
 	challenge := authchallenge.CodeChallenge{
-		Kind:                 authchallenge.CodeSMS,
-		Message:              "Please enter the SMS verification code:",
-		CanSkipSecondaryAuth: true,
+		Kind:    authchallenge.CodeSMS,
+		Message: "Please enter the SMS verification code:",
 	}
 	response, err := s.challengeHandler.HandleCodeChallenge(challenge)
 	if err != nil {
 		return authStep{}, fmt.Errorf("complete custom SMS challenge: %w", err)
 	}
-	return s.customSMSCheckCode(step, response.Code, response.SkipSecondaryAuth)
+	return s.customSMSCheckCode(step, response.Code)
 }
 
 func (s *Session) sendCustomSMS(step authStep) error {
@@ -68,7 +67,6 @@ func (s *Session) sendCustomSMS(step authStep) error {
 	if err != nil {
 		return err
 	}
-	log.DebugPrintf("Received custom SMS send response: %s", string(body))
 
 	var result struct {
 		Code    int    `json:"code"`
@@ -89,13 +87,8 @@ func (s *Session) sendCustomSMS(step authStep) error {
 	return nil
 }
 
-func (s *Session) customSMSCheckCode(step authStep, code string, skipSecondaryAuth bool) (authStep, error) {
+func (s *Session) customSMSCheckCode(step authStep, code string) (authStep, error) {
 	log.Println("Perform POST /passport/v1/auth/customSms")
-
-	skipSecondaryAuthStr := "0"
-	if skipSecondaryAuth {
-		skipSecondaryAuthStr = "1"
-	}
 
 	payload := struct {
 		IsPrevEffect      bool   `json:"isPrevEffect"`
@@ -105,7 +98,7 @@ func (s *Session) customSMSCheckCode(step authStep, code string, skipSecondaryAu
 	}{
 		IsPrevEffect:      step.ActionType == "prevEffect",
 		CustomCode:        code,
-		SkipSecondaryAuth: skipSecondaryAuthStr,
+		SkipSecondaryAuth: "0",
 		TaskID:            step.TaskID,
 	}
 	body, err := json.Marshal(payload)
@@ -133,7 +126,6 @@ func (s *Session) customSMSCheckCode(step authStep, code string, skipSecondaryAu
 	if err != nil {
 		return authStep{}, err
 	}
-	log.DebugPrintf("Received custom SMS check response: %s", string(body))
 
 	var result struct {
 		Code    int          `json:"code"`

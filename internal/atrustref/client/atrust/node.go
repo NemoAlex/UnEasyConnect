@@ -198,9 +198,8 @@ func (c *Client) measureLine(ctx context.Context, l nodeLine, samples int) (time
 	n, _ := strconv.Atoi(port)
 	probe := ping.NewTCPing()
 	probe.SetDialContext(c.nodeDialer(l))
-	probe.SetKeyLogWriter(c.tlsKeyLogWriter)
 	probe.TLSConfig = c.lineTLSConfig(l)
-	probe.SetTarget(&ping.Target{Protocol: ping.TCP, Host: host, Port: n, Counter: samples, Interval: 250 * time.Millisecond, Timeout: 2 * time.Second})
+	probe.SetTarget(&ping.Target{Host: host, Port: n, Counter: samples, Interval: 250 * time.Millisecond, Timeout: 2 * time.Second})
 	<-probe.StartWithContext(ctx)
 	if ctx.Err() != nil {
 		return 0, ctx.Err()

@@ -6,10 +6,10 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -20,9 +20,7 @@ import (
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
-	"uneasyconnect/internal/atrustref/client/authchallenge"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
-	"uneasyconnect/internal/atrustref/log"
 	"uneasyconnect/internal/protocol"
 )
 
@@ -34,11 +32,10 @@ type SessionOptions struct {
 }
 
 type ClientOptions struct {
-	LookupNodeIPs   func(context.Context, string) ([]netip.Addr, error)
-	TLSConfig       *tls.Config
-	Session         SessionOptions
-	UnderlayDialer  client.UnderlayDialer
-	TLSKeyLogWriter io.Writer
+	LookupNodeIPs  func(context.Context, string) ([]netip.Addr, error)
+	TLSConfig      *tls.Config
+	Session        SessionOptions
+	UnderlayDialer client.UnderlayDialer
 }
 
 type SetupOptions struct {
@@ -47,14 +44,8 @@ type SetupOptions struct {
 	ServerAddress            string
 	ServerPort               int
 	GatewayPins              protocol.Fingerprints
-	LoginMethod              auth.LoginMethod
-	TOTPSecret               string
-	ClientData               []byte
 	ResourceData             []byte
 	BestNodesRefreshInterval time.Duration
-	ChallengeHandler         authchallenge.Handler
-	SessionRefreshInterval   time.Duration
-	SaveClientData           func([]byte) error
 }
 
 type Client struct {
@@ -64,10 +55,9 @@ type Client struct {
 	ConnectionID string
 	SignKey      string
 
-	TLSConfig   *tls.Config
-	sessionMu   sync.RWMutex
-	sessionErr  error
-	refreshDone chan struct{}
+	TLSConfig  *tls.Config
+	sessionMu  sync.RWMutex
+	sessionErr error
 
 	serverAddress   string
 	ipResources     []client.IPResource
@@ -76,7 +66,6 @@ type Client struct {
 	exclusions      map[string][]resourceAddress
 	ipSet           *netaddr.IPSet
 	dnsResource     map[string][]net.IP
-	dnsServer       string
 	dnsServers      []string
 
 	MajorNodeGroup string
@@ -100,7 +89,6 @@ type Client struct {
 	lifecycleCancel  context.CancelFunc
 	closeOnce        sync.Once
 	underlayDialer   client.UnderlayDialer
-	tlsKeyLogWriter  io.Writer
 	tcpTunnelZeroRTT bool
 }
 
@@ -114,7 +102,6 @@ func NewClient(options ClientOptions) *Client {
 		DeviceID:        options.Session.DeviceID,
 		SignKey:         options.Session.SignKey,
 		underlayDialer:  options.UnderlayDialer,
-		tlsKeyLogWriter: options.TLSKeyLogWriter,
 		lifecycleCtx:    lifecycleCtx,
 		lifecycleCancel: lifecycleCancel,
 	}
@@ -122,19 +109,12 @@ func NewClient(options ClientOptions) *Client {
 
 func (c *Client) SessionError() error { _, err := c.sessionSID(); return err }
 
-func (c *Client) canResume(resourceData []byte) bool {
-	return c.SID != "" && c.DeviceID != "" && resourceData != nil
-}
-
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		c.lifecycleCancel()
 		c.monitorMu.Lock()
 		defer c.monitorMu.Unlock()
 		c.monitors.Wait()
-		if c.refreshDone != nil {
-			<-c.refreshDone
-		}
 		c.l3TunnelMu.Lock()
 		tunnel := c.l3Tunnel
 		c.l3TunnelMu.Unlock()
@@ -210,14 +190,6 @@ func (c *Client) DNSResource() (map[string][]net.IP, error) {
 	return c.dnsResource, nil
 }
 
-func (c *Client) DNSServer() (string, error) {
-	if c.dnsServer == "" {
-		return "", errors.New("DNS server not available")
-	}
-
-	return c.dnsServer, nil
-}
-
 func (c *Client) DNSServers() ([]string, error) {
 	if len(c.dnsServers) == 0 {
 		return nil, errors.New("DNS servers not available")
@@ -234,10 +206,6 @@ func randHex(n int) string {
 	return strings.ToUpper(hex.EncodeToString(b)[:n])
 }
 
-func (c *Client) CanUseTCPTunnel() bool {
-	return true
-}
-
 func (c *Client) NewL3Conn() (io.ReadWriteCloser, error) {
 	c.l3TunnelMu.Lock()
 	tunnel := c.l3Tunnel
@@ -248,33 +216,24 @@ func (c *Client) NewL3Conn() (io.ReadWriteCloser, error) {
 	return tunnel.NewL3Conn()
 }
 
-func (c *Client) Setup(options SetupOptions) ([]byte, error) {
-	return c.SetupContext(context.Background(), options)
-}
-
-func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte, error) {
+func (c *Client) SetupContext(ctx context.Context, options SetupOptions) error {
 	setupCtx, cancelSetup := context.WithCancel(ctx)
 	defer cancelSetup()
 	stopLifecycleCancellation := context.AfterFunc(c.lifecycleCtx, cancelSetup)
 	defer stopLifecycleCancellation()
 	if err := setupCtx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	if c.underlayDialer == nil {
-		return nil, errors.New("underlay dialer is required")
+		return errors.New("underlay dialer is required")
 	}
 	c.serverAddress = options.ServerAddress
 
-	var clientAuthData auth.ClientAuthData
-	if options.ClientData != nil {
-		if err := json.Unmarshal(options.ClientData, &clientAuthData); err != nil {
-			log.Println("Error parsing client data:", err)
-			return nil, err
-		}
+	if len(options.ResourceData) == 0 {
+		return errors.New("aTrust tunnel requires resource data")
 	}
-	log.DebugPrintf("Given auth data: %+v", clientAuthData)
-	if clientAuthData.DeviceID == "" && c.DeviceID != "" {
-		clientAuthData.DeviceID = c.DeviceID
+	if err := c.prepareTunnelSession(); err != nil {
+		return err
 	}
 
 	var authServerHost string
@@ -283,83 +242,26 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	} else {
 		authServerHost = net.JoinHostPort(options.ServerAddress, fmt.Sprint(options.ServerPort))
 	}
-	sess := auth.NewSessionContext(setupCtx, authServerHost, c.tlsKeyLogWriter, c.underlayDialer.DialContext)
+	sess := auth.NewSessionContext(setupCtx, authServerHost, c.underlayDialer.DialContext)
 	defer sess.Close()
 	sess.ConfigureTLS(c.TLSConfig, options.GatewayPins)
 	if d, ok := c.underlayDialer.(interface{ SPAEnabled() bool }); ok && d.SPAEnabled() {
 		sess.EnableSPA(options.ServerAddress)
 	}
-	serverVersionInfo, manifestErr := sess.ServerVersionInfo()
-	serverVersionInfo, err := resolveServerVersionInfo(clientAuthData.ServerVersionInfo, serverVersionInfo, manifestErr)
+	serverVersionInfo, err := sess.ServerVersionInfo()
 	if err != nil {
-		return nil, err
+		return fmt.Errorf("failed to acquire aTrust server manifest: %w", err)
 	}
-	if manifestErr != nil {
-		log.Printf("Failed to refresh aTrust server manifest, using cached version: %v", manifestErr)
-	}
-	clientAuthData.ServerVersionInfo = serverVersionInfo
 	parsedServerVersion, err := auth.ParseServerVersionInfo(serverVersionInfo)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c.tcpTunnelZeroRTT = parsedServerVersion.TCPTunnelZeroRTT()
 	log.Printf("aTrust TCP tunnel zero-RTT: %t", c.tcpTunnelZeroRTT)
 
-	resourceData := options.ResourceData
-	if c.canResume(resourceData) {
-		log.Println("Skipping login")
-
-		c.ConnectionID = buildConnectionID(c.DeviceID)
-		if c.SignKey == "" {
-			c.SignKey = randHex(64)
-		}
-		sess.Restore(c.DeviceID, c.SID, clientAuthData.Cookies)
-	} else {
-		if clientAuthData.DeviceID == "" {
-			clientAuthData.DeviceID = strings.ToLower(randHex(32))
-		}
-		c.DeviceID = clientAuthData.DeviceID
-		c.ConnectionID = buildConnectionID(c.DeviceID)
-		c.SignKey = randHex(64)
-
-		if options.LoginMethod == nil {
-			log.Println("No auth type specified, trying to skip auth")
-		}
-
-		loginResult, err := sess.Login(options.LoginMethod, auth.LoginOptions{
-			DeviceID:         c.DeviceID,
-			Cookies:          clientAuthData.Cookies,
-			TOTPSecret:       options.TOTPSecret,
-			ChallengeHandler: options.ChallengeHandler,
-		})
-		if err != nil {
-			log.Println("Login error:", err)
-			return nil, err
-		}
-		c.Username = loginResult.Username
-
-		resourceData, err = sess.ClientResource()
-		if err != nil {
-			log.Println("Error fetching client resource:", err)
-			return nil, err
-		}
-
-	}
-	snapshot, err := sess.Snapshot()
-	if err != nil {
-		return nil, err
-	}
-	c.UpdateSession(snapshot.SID, sess.TunnelKey())
-	clientAuthData.DeviceID = c.DeviceID
-	clientAuthData.Cookies = snapshot.Cookies
-	authData, err := json.Marshal(clientAuthData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal client data: %w", err)
-	}
-
-	err = c.parseResource(resourceData)
-	if err != nil {
-		return nil, err
+	c.ConnectionID = buildConnectionID(c.DeviceID)
+	if err := c.parseResource(options.ResourceData); err != nil {
+		return err
 	}
 
 	// A backup can first be needed during the IP request. Both steps finish
@@ -374,21 +276,21 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	var nodeErr *NodeTLSError
 	if options.ConfirmNodeCertificates != nil && errors.As(err, &nodeErr) {
 		if err = options.ConfirmNodeCertificates(setupCtx, err); err != nil {
-			return nil, err
+			return err
 		}
 		err = connectNodes()
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	c.underlayDialer.ExcludeIP(c.ip)
 
 	if err := setupCtx.Err(); err != nil {
-		return nil, err
+		return err
 	}
 	l3Tunnel, err := NewL3Tunnel(c)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create L3 tunnel: %v", err)
+		return fmt.Errorf("failed to create L3 tunnel: %v", err)
 	}
 	c.l3TunnelMu.Lock()
 	if options.OnL3ResourceMiss != nil {
@@ -396,34 +298,15 @@ func (c *Client) SetupContext(ctx context.Context, options SetupOptions) ([]byte
 	}
 	c.l3Tunnel = l3Tunnel
 	c.l3TunnelMu.Unlock()
-	if options.SaveClientData != nil {
-		if err := options.SaveClientData(authData); err != nil {
-			return nil, fmt.Errorf("failed to save client data: %w", err)
-		}
-	}
 	c.monitorMu.Lock()
 	defer c.monitorMu.Unlock()
 	if err := c.lifecycleCtx.Err(); err != nil {
 		l3Tunnel.Close()
-		return nil, err
+		return err
 	}
-	if options.SessionRefreshInterval > 0 {
-		c.startSessionRefresh(sess, clientAuthData, options.SaveClientData, options.SessionRefreshInterval)
-	}
-
 	c.monitorRoutes(options.BestNodesRefreshInterval)
 
-	return authData, nil
-}
-
-func resolveServerVersionInfo(cached, fetched []byte, fetchErr error) ([]byte, error) {
-	if fetchErr == nil {
-		return fetched, nil
-	}
-	if len(cached) == 0 {
-		return nil, fmt.Errorf("failed to acquire aTrust server manifest: %w", fetchErr)
-	}
-	return cached, nil
+	return nil
 }
 
 func buildConnectionID(deviceID string) string {

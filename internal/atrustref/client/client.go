@@ -4,13 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/netip"
 	"strings"
 	"sync/atomic"
-
-	"inet.af/netaddr"
 )
 
 var ErrResourceNotFound = errors.New("resource not found")
@@ -88,10 +85,6 @@ func (rules DomainResources) Select(name, protocol string, port int) (rule Domai
 	return DomainResource{}, known
 }
 
-func MatchDomainResource(resources []DomainResource, network string, port int) (DomainResource, bool) {
-	return MatchDomainResourceWhere(resources, network, port, nil)
-}
-
 func MatchDomainResourceWhere(resources []DomainResource, network string, port int, accept func(DomainResource) bool) (DomainResource, bool) {
 	for _, resource := range resources {
 		protocolMatches := resource.Protocol == network || resource.Protocol == "all"
@@ -101,30 +94,4 @@ func MatchDomainResourceWhere(resources []DomainResource, network string, port i
 		}
 	}
 	return DomainResource{}, false
-}
-
-type Client interface {
-	IP() (net.IP, error)
-	IPSet() (*netaddr.IPSet, error)
-	IPResources() ([]IPResource, error)
-	DomainResources() (DomainResources, error)
-	DNSResource() (map[string][]net.IP, error)
-	DNSServer() (string, error)
-	DNSServers() ([]string, error)
-
-	CanUseTCPTunnel() bool
-	DialTCP(ctx context.Context, addr *net.TCPAddr) (net.Conn, error)
-	NewL3Conn() (io.ReadWriteCloser, error)
-}
-
-type IPUpdateHandlerSetter interface {
-	SetIPUpdateHandler(func(net.IP) error)
-}
-
-func RegisterIPUpdateHandler(c Client, handler func(net.IP) error) bool {
-	setter, ok := c.(IPUpdateHandlerSetter)
-	if ok {
-		setter.SetIPUpdateHandler(handler)
-	}
-	return ok
 }

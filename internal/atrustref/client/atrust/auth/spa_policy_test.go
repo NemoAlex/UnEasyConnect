@@ -160,7 +160,7 @@ func TestSPAPolicyResponseTrust(t *testing.T) {
 		t.Run(tc.origin, func(t *testing.T) {
 			var events strings.Builder
 			ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
-			s := NewSessionContext(ctx, srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
+			s := NewSessionContext(ctx, srv.Listener.Addr().String(), (&net.Dialer{}).DialContext)
 			defer s.Close()
 			s.ConfigureTLS(tc.tls, tc.pins)
 			s.EnableSPA("127.0.0.1")
@@ -191,7 +191,7 @@ func TestSPAPolicyResponseTrust(t *testing.T) {
 		})
 	}
 	t.Run("gateway only", func(t *testing.T) {
-		s := NewSessionContext(t.Context(), srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
+		s := NewSessionContext(t.Context(), srv.Listener.Addr().String(), (&net.Dialer{}).DialContext)
 		defer s.Close()
 		s.ConfigureTLS(&tls.Config{InsecureSkipVerify: true}, nil)
 		s.EnableSPA("127.0.0.1")
@@ -301,7 +301,7 @@ func TestSPAConfigVerification(t *testing.T) {
 		t.Helper()
 		var events strings.Builder
 		ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
-		s := NewSessionContext(ctx, srv.Listener.Addr().String(), nil, (&net.Dialer{}).DialContext)
+		s := NewSessionContext(ctx, srv.Listener.Addr().String(), (&net.Dialer{}).DialContext)
 		t.Cleanup(s.Close)
 		s.ConfigureTLS(tlsCfg, pinSet)
 		if spaOn {

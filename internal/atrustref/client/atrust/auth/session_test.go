@@ -6,6 +6,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"uneasyconnect/internal/atrustref/client/authchallenge"
 )
 
 func TestLoginReturnsRefreshedCookiesForExistingSession(t *testing.T) {
@@ -27,7 +29,7 @@ func TestLoginReturnsRefreshedCookiesForExistingSession(t *testing.T) {
 	defer server.Close()
 
 	host := strings.TrimPrefix(server.URL, "https://")
-	session := NewSession(host, nil)
+	session := newTestSession(host)
 	result, err := session.Login(nil, LoginOptions{
 		DeviceID: "0123456789abcdef0123456789abcdef",
 		Cookies: []Cookie{{
@@ -39,6 +41,9 @@ func TestLoginReturnsRefreshedCookiesForExistingSession(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("Login() error = %v", err)
+	}
+	if _, ok := session.challengeHandler.(authchallenge.UnsupportedHandler); !ok {
+		t.Fatal("login without an explicit challenge handler must remain non-interactive")
 	}
 	if result.Username != "student" {
 		t.Fatalf("Username = %q, want student", result.Username)
@@ -70,7 +75,7 @@ func TestAuthInfoPreservesAuthIDAndSubType(t *testing.T) {
 	defer server.Close()
 
 	host := strings.TrimPrefix(server.URL, "https://")
-	list, err := NewSession(host, nil).GetAuthInfoList()
+	list, err := newTestSession(host).GetAuthInfoList()
 	if err != nil {
 		t.Fatalf("GetAuthInfoList() error = %v", err)
 	}

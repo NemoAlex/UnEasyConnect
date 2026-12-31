@@ -9,10 +9,19 @@ import (
 )
 
 func TestReadIPTunnelResponses(t *testing.T) {
+	checkIPv4VIP(t, 0x7F)
+}
+
+func TestIPVIPResponseIgnoresThirdHeaderByte(t *testing.T) {
+	checkIPv4VIP(t, 0x01)
+}
+
+func checkIPv4VIP(t *testing.T, reserved byte) {
+	t.Helper()
 	auth := []byte(`{"code":0,"message":"OK"}`)
 	response := []byte{0x05, 0xD0, 0x53, 0x00, byte(len(auth) >> 8), byte(len(auth))}
 	response = append(response, auth...)
-	response = append(response, 0x05, 0x00, 0x7F, 0x01, 10, 249, 8, 102, 0x00, 0x00)
+	response = append(response, 0x05, 0x00, reserved, 0x01, 10, 249, 8, 102, 0x00, 0x00)
 
 	ip, err := readIPTunnelResponses(bytes.NewReader(response))
 	if err != nil {
@@ -35,16 +44,6 @@ func TestReadIPTunnelResponsesRejectsAuthStatusWithoutLosingFraming(t *testing.T
 	}
 	if reader.Len() != 0 {
 		t.Fatalf("unread auth response bytes = %d", reader.Len())
-	}
-}
-
-func TestIPVIPResponseIgnoresThirdHeaderByte(t *testing.T) {
-	ip, err := parseIPv4VIPResponse([]byte{0x01, 0x01, 10, 249, 8, 102})
-	if err != nil {
-		t.Fatalf("parseIPv4VIPResponse() error = %v", err)
-	}
-	if got := ip.String(); got != "10.249.8.102" {
-		t.Fatalf("VIP = %s, want 10.249.8.102", got)
 	}
 }
 

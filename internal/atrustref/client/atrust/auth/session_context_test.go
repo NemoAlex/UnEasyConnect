@@ -61,7 +61,7 @@ func TestRequestKeepsBodyReadableAfterReturn(t *testing.T) {
 	}))
 	defer server.Close()
 
-	session := NewSession(strings.TrimPrefix(server.URL, "https://"), nil)
+	session := newTestSession(strings.TrimPrefix(server.URL, "https://"))
 	req, err := http.NewRequestWithContext(
 		context.Background(), http.MethodGet, session.baseURL+"/passport/v1/public/authConfig", nil)
 	if err != nil {

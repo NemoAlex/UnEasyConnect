@@ -34,10 +34,10 @@ func TestParseResourcePreservesMultipleRulesForDomain(t *testing.T) {
 	if len(rules) != 2 {
 		t.Fatalf("domain rules = %#v, want 2 rules", rules)
 	}
-	if got, ok := client.MatchDomainResource(rules, "tcp", 443); !ok || got.AppID != "https-app" || got.NodeGroupID != "https-group" {
+	if got, ok := c.domainResources.Select("www.cnki.net", "tcp", 443); !ok || got.AppID != "https-app" || got.NodeGroupID != "https-group" {
 		t.Fatalf("443 rule = (%#v, %v), want https app metadata", got, ok)
 	}
-	if got, ok := client.MatchDomainResource(rules, "tcp", 80); !ok || got.AppID != "http-app" || got.NodeGroupID != "http-group" {
+	if got, ok := c.domainResources.Select("www.cnki.net", "tcp", 80); !ok || got.AppID != "http-app" || got.NodeGroupID != "http-group" {
 		t.Fatalf("80 rule = (%#v, %v), want http app metadata", got, ok)
 	}
 }
@@ -49,7 +49,7 @@ func TestParseResourcePreservesAddrPretendForDomain(t *testing.T) {
 		t.Fatalf("parseResource() error = %v", err)
 	}
 
-	resource, ok := client.MatchDomainResource(c.domainResources["speedtest.zju.edu.cn"], "tcp", 80)
+	resource, ok := c.domainResources.Select("speedtest.zju.edu.cn", "tcp", 80)
 	if !ok || !resource.AddrPretend {
 		t.Fatalf("domain resource = (%#v, %t), want AddrPretend", resource, ok)
 	}
@@ -76,8 +76,8 @@ func TestParseResourceAddrPretendDefaultsTrueAndOnlyAcceptsBool(t *testing.T) {
 			if err := c.parseResource(policy); err != nil {
 				t.Fatalf("parseResource() error = %v", err)
 			}
-			resource, ok := client.MatchDomainResource(c.domainResources["example.com"], "tcp", 80)
-			if !ok || resource.AddrPretend != test.want {
+			resource, ok := c.domainResources.Select("example.com", "tcp", 80)
+			if !ok || resource.AppID != "app" || resource.AddrPretend != test.want {
 				t.Fatalf("AddrPretend = (%t, %t), want %t", resource.AddrPretend, ok, test.want)
 			}
 		})
@@ -111,7 +111,7 @@ func TestParseResourcePreservesTCPPrefL3ForDomainAndResolvedIP(t *testing.T) {
 	if err := c.parseResource(resource); err != nil {
 		t.Fatalf("parseResource() error = %v", err)
 	}
-	domainResource, ok := client.MatchDomainResource(c.domainResources["internal.example"], "tcp", 443)
+	domainResource, ok := c.domainResources.Select("internal.example", "tcp", 443)
 	if !ok || !domainResource.EnableTCPPrefL3 {
 		t.Fatalf("domain resource = (%#v, %t), want TCP-prefers-L3", domainResource, ok)
 	}

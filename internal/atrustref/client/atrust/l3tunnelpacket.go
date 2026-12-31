@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"strings"
@@ -12,7 +13,6 @@ import (
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
 	"uneasyconnect/internal/atrustref/internal/zctcpip"
-	"uneasyconnect/internal/atrustref/log"
 )
 
 func (c *L3Conn) processIPV4(packet zctcpip.IPv4Packet) error {
@@ -39,7 +39,6 @@ func (c *L3Conn) processIPV4(packet zctcpip.IPv4Packet) error {
 		protocol = "icmp"
 	default:
 		// An unsupported protocol is not a dead tunnel. Drop it.
-		log.DebugPrintf("Drop packet with unsupported L3 protocol %d", packet.Protocol())
 		return nil
 	}
 
@@ -86,9 +85,7 @@ func (c *L3Conn) writeDomainPacket(packet zctcpip.IPv4Packet, appID, nodeGroupID
 	if err != nil {
 		return err
 	}
-	log.DebugPrintf("l3-tunnel send packet appID=%s group=%s len=%d", appID, nodeGroupID, len(packet))
-	logPacket("send", packet)
-	err = conn.WritePacket(meta, appID, nodeGroupID, packet)
+	err = conn.WritePacket(meta, appID, packet)
 	for retry := 0; retry < 1 && isClosedConnErr(err); retry++ {
 		// If the cached tunnel conn was closed by network flaps, evict it and retry.
 		log.Printf("Write packet failed with closed connection, evicting conn and retrying: %v", err)
@@ -101,7 +98,7 @@ func (c *L3Conn) writeDomainPacket(packet zctcpip.IPv4Packet, appID, nodeGroupID
 			return retryErr
 		}
 		conn = retryConn
-		err = conn.WritePacket(meta, appID, nodeGroupID, packet)
+		err = conn.WritePacket(meta, appID, packet)
 	}
 	if isAuthTimeoutErr(err) {
 		log.Printf("Drop packet after conntrack authentication timed out: %v", err)
@@ -173,67 +170,6 @@ func buildPacketMeta(packet zctcpip.IPv4Packet) (packetMeta, error) {
 	}, nil
 }
 
-func logPacket(direction string, packet []byte) {
-	if !log.DebugEnabled() {
-		return
-	}
-	if len(packet) == 0 {
-		log.DebugPrintf("l3-tunnel %s packet len=0", direction)
-		return
-	}
-
-	version := packet[0] >> 4
-	switch version {
-	case zctcpip.IPv4Version:
-		ipHeader := zctcpip.IPv4Packet(packet)
-		if !ipHeader.Valid() {
-			log.DebugPrintf("l3-tunnel %s ipv4 invalid len=%d", direction, len(packet))
-			log.DebugDumpHex(packet)
-			return
-		}
-		switch ipHeader.Protocol() {
-		case zctcpip.TCP:
-			payload := ipHeader.Payload()
-			if len(payload) < zctcpip.TCPHeaderSize {
-				log.DebugPrintf("l3-tunnel %s tcp %s -> %s len=%d invalid", direction, ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-				log.DebugDumpHex(packet)
-				return
-			}
-			tcpHeader := zctcpip.TCPPacket(payload)
-			if !tcpHeader.Valid() {
-				log.DebugPrintf("l3-tunnel %s tcp %s -> %s len=%d invalid", direction, ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-				log.DebugDumpHex(packet)
-				return
-			}
-			log.DebugPrintf("l3-tunnel %s tcp %s:%d -> %s:%d len=%d", direction, ipHeader.SourceIP(), tcpHeader.SourcePort(), ipHeader.DestinationIP(), tcpHeader.DestinationPort(), len(packet))
-		case zctcpip.UDP:
-			payload := ipHeader.Payload()
-			if len(payload) < zctcpip.UDPHeaderSize {
-				log.DebugPrintf("l3-tunnel %s udp %s -> %s len=%d invalid", direction, ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-				log.DebugDumpHex(packet)
-				return
-			}
-			udpHeader := zctcpip.UDPPacket(payload)
-			if !udpHeader.Valid() {
-				log.DebugPrintf("l3-tunnel %s udp %s -> %s len=%d invalid", direction, ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-				log.DebugDumpHex(packet)
-				return
-			}
-			log.DebugPrintf("l3-tunnel %s udp %s:%d -> %s:%d len=%d", direction, ipHeader.SourceIP(), udpHeader.SourcePort(), ipHeader.DestinationIP(), udpHeader.DestinationPort(), len(packet))
-		case zctcpip.ICMP:
-			log.DebugPrintf("l3-tunnel %s icmp %s -> %s len=%d", direction, ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-		default:
-			log.DebugPrintf("l3-tunnel %s proto %d %s -> %s len=%d", direction, ipHeader.Protocol(), ipHeader.SourceIP(), ipHeader.DestinationIP(), len(packet))
-		}
-	case 6:
-		log.DebugPrintf("l3-tunnel %s ipv6 len=%d", direction, len(packet))
-	default:
-		log.DebugPrintf("l3-tunnel %s ipver %d len=%d", direction, version, len(packet))
-	}
-	log.DebugDumpHex(packet)
-}
-
-// Never interpret a fragment offset or truncated header as an authorized port.
 func validTransportPacket(p zctcpip.IPv4Packet) bool {
 	if !p.Valid() || p[0]>>4 != 4 || p.HeaderLen() < 20 || int(p.TotalLen()) != len(p) || binary.BigEndian.Uint16(p[6:])&0x3fff != 0 {
 		return false
@@ -247,7 +183,7 @@ func validTransportPacket(p zctcpip.IPv4Packet) bool {
 		size := int(data[12]>>4) * 4
 		return size >= 20 && size <= len(data)
 	case zctcpip.UDP:
-		return len(data) >= 8 && int(binary.BigEndian.Uint16(data[4:])) == len(data)
+		return len(data) >= zctcpip.UDPHeaderSize && int(zctcpip.UDPPacket(data).Length()) == len(data)
 	case zctcpip.ICMP:
 		return len(data) >= 8
 	}

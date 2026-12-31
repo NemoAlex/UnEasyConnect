@@ -81,7 +81,7 @@ func TestAuthCookieDiagnostics(t *testing.T) {
 
 func TestCookieTraceScope(t *testing.T) {
 	var logs strings.Builder
-	s := NewSession("gateway.invalid", nil)
+	s := newTestSession("gateway.invalid")
 	defer s.Close()
 	req, _ := http.NewRequest("GET", "https://gateway.invalid"+authConfigPath+"?ticket=private", nil)
 	resp := &http.Response{Request: req, Header: make(http.Header)}

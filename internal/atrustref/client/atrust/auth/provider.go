@@ -322,5 +322,5 @@ func (m ProviderLogin) login(s *Session, info AuthInfo) error {
 	if err := info.ExternalLoginError(); err != nil {
 		return err
 	}
-	return s.externalCallback(authchallenge.ExternalLoginOAuth2, info, m.Domain, "", "/passport/v1/"+m.Kind)
+	return s.externalCallback(authchallenge.ExternalLoginOAuth2, info, m.Domain, "/passport/v1/"+m.Kind)
 }

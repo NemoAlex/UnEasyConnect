@@ -57,7 +57,7 @@ func TestStreamDomainSelection(t *testing.T) {
 				called = true
 				rule, _ := ctx.Value(resolve.ContextKeyDomainResource).(refclient.DomainResource)
 				name, _ := ctx.Value(resolve.ContextKeyResolveHost).(string)
-				if name != tc.domain || rule.AppID != tc.app || resolve.IgnoreTCPPrefL3(ctx) || addr.IP.String() != tc.dst || addr.Port != tc.port {
+				if name != tc.domain || rule.AppID != tc.app || addr.IP.String() != tc.dst || addr.Port != tc.port {
 					t.Fatalf("unexpected dial %s %s %v", name, rule.AppID, addr)
 				}
 				left, right := net.Pipe()

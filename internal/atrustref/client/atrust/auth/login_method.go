@@ -3,14 +3,11 @@ package auth
 import "fmt"
 
 type LoginMethodOptions struct {
-	AuthType      string
-	Username      string
-	Password      string
-	Phone         string
-	Domain        string
-	GraphCodeFile string
-	CASTicket     string
-	OAuth2Code    string
+	AuthType string
+	Username string
+	Password string
+	Phone    string
+	Domain   string
 }
 
 func NewLoginMethod(options LoginMethodOptions) (LoginMethod, error) {
@@ -36,28 +33,13 @@ func NewLoginMethod(options LoginMethodOptions) (LoginMethod, error) {
 	case "auth/oauth2":
 		return OAuthLogin{options.Domain}, nil
 	case "auth/psw":
-		return PasswordLogin{
-			Username:      options.Username,
-			Password:      options.Password,
-			Domain:        options.Domain,
-			GraphCodeFile: options.GraphCodeFile,
-		}, nil
+		return PasswordLogin{Username: options.Username, Password: options.Password, Domain: options.Domain}, nil
 	case "auth/cas":
-		return CASLogin{
-			Domain: options.Domain,
-			Ticket: options.CASTicket,
-		}, nil
+		return CASLogin{Domain: options.Domain}, nil
 	case "auth/httpsOauth2":
-		return HTTPSOauth2Login{
-			Domain: options.Domain,
-			Code:   options.OAuth2Code,
-		}, nil
+		return HTTPSOauth2Login{Domain: options.Domain}, nil
 	case "auth/smsCheckCode":
-		return SMSLogin{
-			Phone:         options.Phone,
-			Domain:        options.Domain,
-			GraphCodeFile: options.GraphCodeFile,
-		}, nil
+		return SMSLogin{Phone: options.Phone, Domain: options.Domain}, nil
 	case "":
 		return nil, nil
 	default:

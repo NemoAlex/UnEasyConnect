@@ -62,10 +62,10 @@ func (s *routeServer) serveL3(conn net.Conn) {
 			u := p.Payload()
 			if p.Protocol() == zctcpip.ICMP {
 				icmp := zctcpip.ICMPPacket(u)
-				if icmp.Type() != zctcpip.ICMPTypePingRequest || zctcpip.Checksum(0, u) != [2]byte{} {
+				if icmp[0] != zctcpip.ICMPTypePingRequest || zctcpip.Checksum(0, u) != [2]byte{} {
 					continue
 				}
-				icmp.SetType(zctcpip.ICMPTypePingResponse)
+				icmp[0] = zctcpip.ICMPTypePingResponse
 				icmp.ResetChecksum()
 			} else {
 				u[0], u[1], u[2], u[3] = u[2], u[3], u[0], u[1]
@@ -298,7 +298,7 @@ func TestTUNSameSocketSharedIP(t *testing.T) {
 		}
 		p := tunSYN(443)[:29]
 		p.SetTotalLength(29)
-		p.SetProtocol(zctcpip.UDP)
+		p[9] = zctcpip.UDP
 		binary.BigEndian.PutUint16(p[24:], 9)
 		p[26], p[28] = 1, byte(i)
 		rewriteIP(p, addr, false)
@@ -343,7 +343,7 @@ func TestTUNEchoSharedIP(t *testing.T) {
 		}
 		p := tunSYN(0)[:28]
 		p.SetTotalLength(28)
-		p.SetProtocol(zctcpip.ICMP)
+		p[9] = zctcpip.ICMP
 		copy(p.Payload(), []byte{8, 0, 0, 0, 0, 23, 0, 1})
 		zctcpip.ICMPPacket(p.Payload()).ResetChecksum()
 		rewriteIP(p, ip, false)

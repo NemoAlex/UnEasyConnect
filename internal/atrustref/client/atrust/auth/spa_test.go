@@ -30,7 +30,7 @@ func TestSPAResponseRetainsGatewayIdentity(t *testing.T) {
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())
-	s := NewSessionContext(t.Context(), strings.TrimPrefix(srv.URL, "https://"), nil, d.DialContext)
+	s := NewSessionContext(t.Context(), strings.TrimPrefix(srv.URL, "https://"), d.DialContext)
 	defer s.Close()
 	s.ConfigureTLS(&tls.Config{RootCAs: roots}, nil)
 	s.EnableSPA("127.0.0.1")
@@ -166,7 +166,7 @@ func TestSPAResourceDoesNotAcknowledgeOrLogSeed(t *testing.T) {
 	defer srv.Close()
 	var events strings.Builder
 	ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(event string) { events.WriteString(event) }), "atrust")
-	s := NewSessionContext(ctx, strings.TrimPrefix(srv.URL, "https://"), nil, (&net.Dialer{}).DialContext)
+	s := NewSessionContext(ctx, strings.TrimPrefix(srv.URL, "https://"), (&net.Dialer{}).DialContext)
 	defer s.Close()
 	roots := x509.NewCertPool()
 	roots.AddCert(srv.Certificate())

@@ -4,12 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"uneasyconnect/internal/atrustref/client/authchallenge"
-	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
 )
 

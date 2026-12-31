@@ -1,24 +1,30 @@
 package auth
 
 import (
+	"context"
+	"crypto/tls"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 )
 
-func newTLSTestSession(server *httptest.Server) *Session {
-	return NewSession(strings.TrimPrefix(server.URL, "https://"), nil)
+func newTestSession(server string) *Session {
+	return NewSessionContext(context.Background(), server, nil)
 }
 
-func TestNewSessionUsesTLSKeyLogWriter(t *testing.T) {
-	writer := new(strings.Builder)
-	session := NewSession("vpn.example.com", writer)
-	transport, ok := session.client.Transport.(*http.Transport)
-	if !ok {
-		t.Fatalf("transport type = %T, want *http.Transport", session.client.Transport)
-	}
-	if transport.TLSClientConfig.KeyLogWriter != writer {
-		t.Fatal("session transport did not preserve the TLS key-log writer")
+func newTLSTestSession(server *httptest.Server) *Session {
+	return newTestSession(strings.TrimPrefix(server.URL, "https://"))
+}
+
+func TestConfigureTLSClonesCallerPolicy(t *testing.T) {
+	session := newTestSession("vpn.example.com")
+	defer session.Close()
+	policy := &tls.Config{ServerName: "vpn.example.com", MinVersion: tls.VersionTLS12}
+	session.ConfigureTLS(policy, nil)
+	policy.ServerName = "changed.invalid"
+	got := session.client.Transport.(*http.Transport).TLSClientConfig
+	if got.ServerName != "vpn.example.com" || got.MinVersion != tls.VersionTLS12 || got.InsecureSkipVerify || got.KeyLogWriter != nil {
+		t.Fatal("session did not retain an independent TLS policy with key logging disabled")
 	}
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"log"
 	"net"
@@ -105,7 +104,7 @@ func New(o protocol.Options, domain, device string) (*Client, error) {
 	return &Client{opts: o, device: device, domain: domain, host: u.Hostname(), port: port, d: &transport{Dialer: o.Dialer, config: o.GatewayTLSConfig()}}, nil
 }
 func (c *Client) newSession(ctx context.Context) *auth.Session {
-	s := auth.NewSessionContext(ctx, net.JoinHostPort(c.host, strconv.Itoa(c.port)), nil, c.d.DialContext)
+	s := auth.NewSessionContext(ctx, net.JoinHostPort(c.host, strconv.Itoa(c.port)), c.d.DialContext)
 	s.ConfigureTLS(c.d.config, c.opts.Fingerprints)
 	if c.d.SPAEnabled() {
 		s.EnableSPA(c.host)
@@ -519,10 +518,6 @@ func (c *Client) prepareTunnel(ctx context.Context) (ref.SetupOptions, error) {
 		return ref.SetupOptions{}, err
 	}
 	c.saveCookies(ctx)
-	data, err := json.Marshal(auth.ClientAuthData{DeviceID: c.device, Cookies: snapshot.Cookies})
-	if err != nil {
-		return ref.SetupOptions{}, err
-	}
 	var lookup func(context.Context, string) ([]netip.Addr, error)
 	// SOCKS resolves the advertised hostname at the proxy. Never leak it to local DNS.
 	if direct, ok := c.d.Dialer.(*net.Dialer); ok {
@@ -541,7 +536,7 @@ func (c *Client) prepareTunnel(ctx context.Context) (ref.SetupOptions, error) {
 			DeviceID: c.device, Username: c.login.Username,
 		},
 	})
-	return ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ClientData: data, ResourceData: resource,
+	return ref.SetupOptions{ServerAddress: c.host, ServerPort: c.port, ResourceData: resource,
 		GatewayPins:             c.opts.Fingerprints,
 		ConfirmNodeCertificates: c.ConfirmTunnelCertificates,
 		OnL3ResourceMiss:        func() { diagnostic.Printf(ctx, "atrust.l3 packet=drop reason=no_resource") },
@@ -563,7 +558,7 @@ func (c *Client) OpenTunnel(ctx context.Context) (tunnel *protocol.Tunnel, err e
 	apps, entries, parseErr := parseApplications(options.ResourceData)
 	diagnostic.Printf(ctx, "atrust.resources bytes=%d apps=%d parse=%s", len(options.ResourceData), len(apps), diagnostic.Result(parseErr))
 	start := time.Now()
-	_, err = c.core.SetupContext(ctx, options)
+	err = c.core.SetupContext(ctx, options)
 	diagnostic.Printf(ctx, "atrust.setup elapsed_ms=%d result=%s", time.Since(start).Milliseconds(), diagnostic.Result(err))
 	if err != nil {
 		return nil, err

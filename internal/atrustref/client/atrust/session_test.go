@@ -1,12 +1,74 @@
 package atrust
 
 import (
+	"context"
 	"errors"
+	"net"
 	"sync"
 	"testing"
 
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 )
+
+type unexpectedTunnelDialer struct{ t *testing.T }
+
+func (d unexpectedTunnelDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.t.Error("tunnel setup attempted to dial without a valid session and resources")
+	return nil, errors.New("unexpected dial")
+}
+
+func (unexpectedTunnelDialer) ExcludeIP(net.IP) {}
+
+func TestTunnelSetupRequiresAuthenticatedResources(t *testing.T) {
+	valid := SessionOptions{SID: "sid", DeviceID: "device"}
+	for _, tc := range []struct {
+		name        string
+		session     SessionOptions
+		expired     bool
+		noResources bool
+	}{
+		{name: "missing SID", session: SessionOptions{DeviceID: "device"}},
+		{name: "missing device", session: SessionOptions{SID: "sid"}},
+		{name: "expired", session: valid, expired: true},
+		{name: "missing resources", session: valid, noResources: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewClient(ClientOptions{Session: tc.session, UnderlayDialer: unexpectedTunnelDialer{t}})
+			defer c.Close()
+			if tc.expired {
+				c.InvalidateSession()
+			}
+			opts := SetupOptions{ServerAddress: "vpn.example", ServerPort: 443}
+			if !tc.noResources {
+				opts.ResourceData = []byte("{}")
+			}
+			err := c.SetupContext(t.Context(), opts)
+			if err == nil || (!tc.noResources && !errors.Is(err, auth.ErrSessionInvalid)) {
+				t.Fatalf("unexpected setup result: %v", err)
+			}
+		})
+	}
+}
+
+func TestPrepareTunnelSessionPreservesSigningKey(t *testing.T) {
+	c := &Client{SID: "sid", DeviceID: "device"}
+	if err := c.prepareTunnelSession(); err != nil {
+		t.Fatal(err)
+	}
+	key := c.SignKey
+	if len(key) != 64 {
+		t.Fatal("missing fallback signing key")
+	}
+	for _, next := range []string{"", "01"} {
+		c.UpdateSession("new", next)
+		if next != "" {
+			key = next
+		}
+		if err := c.prepareTunnelSession(); err != nil || c.SignKey != key {
+			t.Fatalf("unexpected signing key change during setup: %v", err)
+		}
+	}
+}
 
 func TestTunnelSessionRotation(t *testing.T) {
 	c := &Client{}

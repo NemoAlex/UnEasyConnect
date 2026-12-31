@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,7 +17,6 @@ import (
 	"time"
 
 	"uneasyconnect/internal/atrustref/client/authchallenge"
-	"uneasyconnect/internal/atrustref/log"
 	diag "uneasyconnect/internal/diagnostic"
 	"uneasyconnect/internal/protocol"
 )
@@ -48,7 +48,6 @@ func (s *Session) serverVersionInfo(ctx context.Context) ([]byte, error) {
 	if _, err := ParseServerVersionInfo(body); err != nil {
 		return nil, err
 	}
-	log.DebugPrintf("Received server manifest (%d bytes)", len(body))
 	return body, nil
 }
 
@@ -229,10 +228,6 @@ func (s *Session) checkAntiMITMAuthConfig(ctx context.Context, resp *http.Respon
 		return nil
 	}
 	return s.performAntiMITMRequestContext(ctx, data, csrfToken)
-}
-
-func (s *Session) performAntiMITMRequest(data antiMITMAttackData, csrfToken string) error {
-	return s.performAntiMITMRequestContext(context.Background(), data, csrfToken)
 }
 
 func (s *Session) performAntiMITMRequestContext(ctx context.Context, data antiMITMAttackData, csrfToken string) error {
@@ -560,7 +555,6 @@ func (s *Session) authSms(step authStep) error {
 		_ = Body.Close()
 	}(resp.Body)
 	body, _ := io.ReadAll(resp.Body)
-	log.DebugPrintf("Received send sms: %s", string(body))
 
 	var re struct {
 		Code    int    `json:"code"`
@@ -573,7 +567,6 @@ func (s *Session) authSms(step authStep) error {
 	if err != nil {
 		return err
 	}
-	log.DebugPrintf("Parsed send sms: %+v", re)
 
 	if re.Code != 0 && re.Code != 75500401 {
 		diag.Printf(s.ctx, "atrust.sms code=%d", re.Code)
@@ -589,35 +582,29 @@ func (s *Session) smsCheckCode(step authStep, recipient string) (authStep, error
 	log.Println("Perform POST /passport/v1/auth/sms")
 
 	challenge := authchallenge.CodeChallenge{
-		Kind:                 authchallenge.CodeSMS,
-		Recipient:            recipient,
-		Message:              "Please enter the SMS verification code:",
-		CanSkipSecondaryAuth: true,
+		Kind:      authchallenge.CodeSMS,
+		Recipient: recipient,
+		Message:   "Please enter the SMS verification code:",
 	}
 	response, err := s.challengeHandler.HandleCodeChallenge(challenge)
 	if err != nil {
 		return authStep{}, fmt.Errorf("complete secondary SMS challenge: %w", err)
 	}
-	return s.secondarySMSCheckCodeImpl(step, response.Code, response.SkipSecondaryAuth)
+	return s.secondarySMSCheckCodeImpl(step, response.Code)
 }
 
-func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSecondaryAuth bool) (authStep, error) {
+func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string) (authStep, error) {
 	u := s.baseURL + "/passport/v1/auth/sms"
 	params := WithSharedParams(url.Values{
 		"action": {"checkcode"},
 	})
-
-	skipSecondaryAuthStr := "0"
-	if skipSecondaryAuth {
-		skipSecondaryAuthStr = "1"
-	}
 
 	var req *http.Request
 	switch step.SMSMode {
 	case smsWithoutAuthID:
 		form := url.Values{
 			"code":              {code},
-			"skipSecondaryAuth": {skipSecondaryAuthStr},
+			"skipSecondaryAuth": {"0"},
 		}
 		req, _ = http.NewRequest("POST", u+"?"+params.Encode(), strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -628,7 +615,7 @@ func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSeco
 		payload := map[string]any{
 			"isPrevEffect":      step.ActionType == "prevEffect",
 			"code":              code,
-			"skipSecondaryAuth": skipSecondaryAuthStr,
+			"skipSecondaryAuth": "0",
 			"taskId":            step.TaskID,
 			"authId":            step.AuthID,
 		}
@@ -650,7 +637,6 @@ func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSeco
 		_ = Body.Close()
 	}(resp.Body)
 	body, _ := io.ReadAll(resp.Body)
-	log.DebugPrintf("Received sms check: %s", string(body))
 
 	var re struct {
 		Code    int          `json:"code"`
@@ -661,7 +647,6 @@ func (s *Session) secondarySMSCheckCodeImpl(step authStep, code string, skipSeco
 	if err != nil {
 		return authStep{}, err
 	}
-	log.DebugPrintf("Parsed sms check: %+v", re)
 
 	if re.Code != 0 {
 		diag.Printf(s.ctx, "atrust.sms_check code=%d", re.Code)

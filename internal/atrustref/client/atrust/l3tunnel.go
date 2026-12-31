@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/netip"
 	"sync"
@@ -11,7 +12,6 @@ import (
 
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
-	"uneasyconnect/internal/atrustref/log"
 )
 
 type L3Tunnel struct {
@@ -73,7 +73,6 @@ func NewL3Tunnel(aTrustClient *Client) (*L3Tunnel, error) {
 			session:      aTrustClient.tunnelSession,
 			deviceID:     aTrustClient.DeviceID,
 			connectionID: aTrustClient.ConnectionID,
-			username:     aTrustClient.Username,
 		}
 		conn, err := aTrustClient.dialNode(ctx, line)
 		if err != nil {
@@ -328,7 +327,6 @@ func (t *L3Tunnel) evictStaleConns(route *nodeRoute, next nodeLine) {
 	t.connsMu.Unlock()
 
 	for _, conn := range stale {
-		log.DebugPrintf("l3-tunnel best node changed, closing stale connection to %s", conn.line.target)
 		_ = conn.Close()
 	}
 }
@@ -340,7 +338,6 @@ func (t *L3Tunnel) forwardFromConn(nodeGroupID string, conn *l3TunnelConn) {
 			t.evictConn(nodeGroupID, conn)
 			return
 		}
-		logPacket("recv", pkt)
 		select {
 		case t.dataChan <- pkt:
 		case <-t.closeCh:
@@ -405,7 +402,6 @@ func (t *L3Tunnel) connectWithRetry(nodeGroupID string, call *l3TunnelConnectCal
 			t.finishConnect(nodeGroupID, call, nil, err)
 			return
 		}
-		log.DebugPrintf("l3-tunnel connect attempt %d failed for group %s: %v", attempt+1, nodeGroupID, err)
 	}
 }
 

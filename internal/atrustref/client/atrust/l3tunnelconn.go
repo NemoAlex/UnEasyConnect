@@ -21,7 +21,6 @@ import (
 	"uneasyconnect/internal/atrustspa"
 
 	"uneasyconnect/internal/atrustref/internal/zctcpip"
-	"uneasyconnect/internal/atrustref/log"
 )
 
 const (
@@ -62,7 +61,6 @@ type clientInfo struct {
 	session      func() (string, []byte, error)
 	deviceID     string
 	connectionID string
-	username     string
 }
 
 func (info clientInfo) currentSession() (string, []byte, error) {
@@ -240,7 +238,6 @@ func (c *l3TunnelConn) readLoop() {
 	for {
 		fr, err := c.readFrame()
 		if err != nil {
-			log.DebugPrintf("l3-tunnel read frame failed: %v", err)
 			_ = c.Close()
 			return
 		}
@@ -250,14 +247,10 @@ func (c *l3TunnelConn) readLoop() {
 			c.dataStream = append(c.dataStream, fr.payload...)
 			packets, remaining, err := splitIncomingIPPackets(c.dataStream)
 			if err != nil {
-				log.DebugPrintf("l3-tunnel parse data stream failed: %v", err)
 				_ = c.Close()
 				return
 			}
 			c.dataStream = remaining
-			if log.DebugEnabled() {
-				log.DebugPrintf("l3-tunnel recv data packets=%d payloadLen=%d buffered=%d", len(packets), len(fr.payload), len(remaining))
-			}
 			for _, pkt := range packets {
 				if pkt[0]>>4 == 4 {
 					pkt = c.fragments.assemble(pkt)
@@ -273,17 +266,12 @@ func (c *l3TunnelConn) readLoop() {
 				}
 			}
 		case cmdAuthResp:
-			log.DebugPrintf("l3-tunnel recv auth resp status=%d payloadLen=%d", fr.status, len(fr.payload))
 			c.handleAuthResp(fr.status, fr.payload)
 		case cmdSecondVipResp:
-			log.DebugPrintf("l3-tunnel recv vip update cmd=0x%02x status=%d payloadLen=%d", fr.cmd, fr.status, len(fr.payload))
 			c.handleSecondVipResp(fr.status, fr.payload)
 		case cmdHeartbeatResp:
-			log.DebugPrintf("l3-tunnel recv heartbeat")
 			atomic.StoreUint32(&c.heartbeatHasWrite, 0)
 			atomic.StoreInt32(&c.heartbeatMisses, 0)
-		default:
-			log.DebugPrintf("l3-tunnel ignore cmd 0x%02x", fr.cmd)
 		}
 	}
 }
@@ -314,7 +302,6 @@ func (c *l3TunnelConn) deliverIncoming(packet []byte) bool {
 	case <-c.closeCh:
 		return false
 	default:
-		log.DebugPrintf("l3-tunnel incoming packet queue full; dropping packet len=%d", len(packet))
 		return true
 	}
 }
@@ -340,7 +327,6 @@ func (c *l3TunnelConn) heartbeatLoop() {
 			}
 			misses := atomic.LoadInt32(&c.heartbeatMisses)
 			if misses >= missLimit {
-				log.DebugPrintf("l3-tunnel heartbeat timed out after %d missed responses", misses)
 				_ = c.Close()
 				return
 			}
@@ -356,7 +342,6 @@ func (c *l3TunnelConn) heartbeatLoop() {
 
 func (c *l3TunnelConn) sendHeartbeat() bool {
 	if err := c.writeFrame([]byte{l3Version, cmdHeartbeatReq, 0x00, 0x00}, nil); err != nil {
-		log.DebugPrintf("l3-tunnel heartbeat write failed: %v", err)
 		_ = c.Close()
 		return false
 	}
@@ -369,7 +354,6 @@ func (c *l3TunnelConn) readFrame() (frame, error) {
 		return frame{}, err
 	}
 	if header[0] != l3Version {
-		logFrame("recv unknown", header)
 		return frame{}, fmt.Errorf("unexpected L3 tunnel version 0x%02x", header[0])
 	}
 
@@ -386,25 +370,14 @@ func (c *l3TunnelConn) readFrame() (frame, error) {
 		if _, err := io.ReadFull(c.reader, payload); err != nil {
 			return frame{}, err
 		}
-		if log.DebugEnabled() {
-			raw := append(append(header, statusLen...), payload...)
-			logFrame("recv", raw)
-		}
 		return frame{cmd: cmd, status: status, payload: payload}, nil
 	case cmdDataResp, cmdHeartbeatResp:
 		payload, err := readDataRespPayload(c.reader)
 		if err != nil {
 			return frame{}, err
 		}
-		if log.DebugEnabled() {
-			lenBytes := make([]byte, 2)
-			binary.BigEndian.PutUint16(lenBytes, uint16(len(payload)))
-			raw := append(append(append([]byte{}, header...), lenBytes...), payload...)
-			logFrame("recv", raw)
-		}
 		return frame{cmd: cmd, payload: payload}, nil
 	default:
-		logFrame("recv unknown", header)
 		return frame{}, fmt.Errorf("unexpected L3 tunnel command 0x%02x", cmd)
 	}
 }
@@ -418,8 +391,8 @@ func (c *l3TunnelConn) ReadPacket() ([]byte, error) {
 	}
 }
 
-func (c *l3TunnelConn) WritePacket(meta packetMeta, appID, nodeGroupID string, pkt []byte) error {
-	ct := c.conntrackMgr.getOrCreate(meta, appID, nodeGroupID)
+func (c *l3TunnelConn) WritePacket(meta packetMeta, appID string, pkt []byte) error {
+	ct := c.conntrackMgr.getOrCreate(meta, appID)
 	if ct == nil {
 		// Never use a token belonging to another application.
 		return nil
@@ -451,7 +424,7 @@ func (c *l3TunnelConn) WritePacket(meta packetMeta, appID, nodeGroupID string, p
 		if authErr != nil {
 			return authErr
 		}
-		return c.writeAuthenticatedPacket(ct, meta, appID, nodeGroupID, token, pkt)
+		return c.writeAuthenticatedPacket(ct, token, pkt)
 	}
 
 	_, err := c.conntrackMgr.cachePacket(ct, pkt)
@@ -459,7 +432,6 @@ func (c *l3TunnelConn) WritePacket(meta packetMeta, appID, nodeGroupID string, p
 		return nil
 	}
 	if errors.Is(err, errPendingPacketCacheFull) {
-		log.DebugPrintf("l3-tunnel pending packet cache full for %s; dropping packet", ct.key)
 		return nil
 	}
 	if err != nil {
@@ -469,17 +441,13 @@ func (c *l3TunnelConn) WritePacket(meta packetMeta, appID, nodeGroupID string, p
 	return nil
 }
 
-func (c *l3TunnelConn) writeAuthenticatedPacket(ct *conntrack, meta packetMeta, appID, nodeGroupID, token string, pkt []byte) error {
+func (c *l3TunnelConn) writeAuthenticatedPacket(ct *conntrack, token string, pkt []byte) error {
 	if len(token) > 0xFF {
 		return fmt.Errorf("l3-tunnel connect token too long: %d", len(token))
 	}
 	frame := getDataPayload(token, pkt)
 	defer putDataPayload(frame)
-	payload := frame.payload
-	if log.DebugEnabled() {
-		log.DebugPrintf("l3-tunnel send data meta=%s appID=%s group=%s authID=%d tokenLen=%d pktLen=%d payloadLen=%d", formatMeta(meta), appID, nodeGroupID, ct.authID, len(token), len(pkt), len(payload))
-	}
-	return c.writeFrame(payload, ct)
+	return c.writeFrame(frame.payload, ct)
 }
 
 func (c *l3TunnelConn) notifyAuth() {
@@ -499,9 +467,7 @@ func (c *l3TunnelConn) authLoop() {
 				return
 			}
 		case now := <-ticker.C:
-			if expired := c.conntrackMgr.expireAuth(now, errL3TunnelAuthTimeout); expired > 0 {
-				log.DebugPrintf("l3-tunnel exhausted retries for %d pending authentications", expired)
-			}
+			c.conntrackMgr.expireAuth(now, errL3TunnelAuthTimeout)
 			if !c.dispatchPendingAuth() {
 				return
 			}
@@ -532,9 +498,6 @@ func (c *l3TunnelConn) sendAuthRequest(ct *conntrack, meta packetMeta) error {
 	req, err := buildAuthRequest(c.info, meta, ct)
 	if err != nil {
 		return err
-	}
-	if log.DebugEnabled() {
-		log.DebugPrintf("l3-tunnel send auth authID=%d meta=%s payloadLen=%d", ct.authID, formatMeta(meta), len(req))
 	}
 	payload := make([]byte, 0, 4+len(req))
 	payload = append(payload, l3Version, cmdAuthReq)
@@ -580,7 +543,6 @@ func (c *l3TunnelConn) handleAuthResp(status byte, payload []byte) {
 	}
 
 	token := resp.Data.ConnectToken
-	log.DebugPrintf("l3-tunnel auth resp code=%d conntrack=%d tokenLen=%d", resp.Code, resp.Data.ConntrackHash, len(token))
 	c.completeAuthentication(authID, token, nil)
 }
 
@@ -590,14 +552,12 @@ func isRetryableAuthResponse(status byte, resp authResponseIP) bool {
 
 func (c *l3TunnelConn) scheduleAuthRetry(authID uint64, delay time.Duration) {
 	if c.conntrackMgr.retryAuth(authID, delay) {
-		log.DebugPrintf("l3-tunnel auth retry scheduled authID=%d delay=%s", authID, delay)
 		c.notifyAuth()
 	}
 }
 
 func (c *l3TunnelConn) handleSecondVipResp(status byte, payload []byte) {
 	if status != 0 {
-		log.DebugPrintf("l3-tunnel second vip status %d", status)
 		return
 	}
 	c.reportVIP(extractVIPs(payload))
@@ -643,8 +603,7 @@ func (c *l3TunnelConn) completeAuthentication(authID uint64, token string, authE
 		return
 	}
 	for _, packet := range packets {
-		if err := c.writeAuthenticatedPacket(ct, ct.authMeta, ct.appID, ct.nodeGroupID, token, packet); err != nil {
-			log.DebugPrintf("l3-tunnel flush authenticated packet failed: %v", err)
+		if err := c.writeAuthenticatedPacket(ct, token, packet); err != nil {
 			_ = c.Close()
 			return
 		}
@@ -666,7 +625,6 @@ func (c *l3TunnelConn) writeFrame(data []byte, ct *conntrack) error {
 		}
 		return err
 	}
-	logFrame("send", data)
 	n, err := c.tlsConn.Write(data)
 	if err == nil && n != len(data) {
 		return io.ErrShortWrite
@@ -677,11 +635,9 @@ func (c *l3TunnelConn) writeFrame(data []byte, ct *conntrack) error {
 	return err
 }
 
-func (c *l3TunnelConn) writeRaw(label string, data []byte) error {
+func (c *l3TunnelConn) writeRaw(data []byte) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
-	log.DebugPrintf("l3-tunnel %s len=%d", label, len(data))
-	log.DebugDumpHex(data)
 	_, err := c.tlsConn.Write(data)
 	return err
 }
@@ -692,7 +648,7 @@ func buildAuthRequest(info clientInfo, meta packetMeta, ct *conntrack) ([]byte, 
 		return nil, err
 	}
 	url := fmt.Sprintf("%s:%s:%d", protoName(meta.proto), meta.dstIP.String(), meta.dstPort)
-	env := defaultEnv(info)
+	env := defaultEnv()
 
 	req := authRequestIP{
 		Domain:        meta.domain,
@@ -703,7 +659,7 @@ func buildAuthRequest(info clientInfo, meta packetMeta, ct *conntrack) ([]byte, 
 		ConnectionID:  info.connectionID,
 		Env:           env,
 		ConntrackHash: ct.authID,
-		Lang:          langFromEnv(url),
+		Lang:          langFromEnv(),
 		IP: authIP{
 			Atype:    authIPType(meta.atype),
 			Protocol: meta.proto,
@@ -725,7 +681,7 @@ func buildAuthRequest(info clientInfo, meta packetMeta, ct *conntrack) ([]byte, 
 	return json.Marshal(req)
 }
 
-func defaultEnv(info clientInfo) *trustEnv {
+func defaultEnv() *trustEnv {
 	procPath := "/usr/bin/zju-connect"
 	procName := "zju-connect"
 	fingerprint := fmt.Sprintf("%X", sha256.Sum256([]byte(procPath)))
@@ -745,28 +701,6 @@ func defaultEnv(info clientInfo) *trustEnv {
 	env.Application.Runtime.Process.SecurityEnv = "normal"
 	env.Application.Runtime.ProcessTrusted = "TRUSTED"
 	return &env
-}
-
-func encodeMeta(meta packetMeta) ([]byte, error) {
-	srcIP := meta.srcIP.To4()
-	dstIP := meta.dstIP.To4()
-	if meta.atype == 4 && (srcIP == nil || dstIP == nil) {
-		return nil, fmt.Errorf("invalid ipv4 addr")
-	}
-
-	buf := bytes.NewBuffer(nil)
-	buf.WriteByte(byte(meta.atype))
-	buf.WriteByte(byte(meta.proto))
-	if meta.atype == 4 {
-		buf.Write(srcIP)
-		buf.Write(dstIP)
-	} else {
-		buf.Write(meta.srcIP.To16())
-		buf.Write(meta.dstIP.To16())
-	}
-	_ = binary.Write(buf, binary.BigEndian, meta.srcPort)
-	_ = binary.Write(buf, binary.BigEndian, meta.dstPort)
-	return buf.Bytes(), nil
 }
 
 func getDataPayload(token string, packet []byte) *dataFrame {
@@ -795,37 +729,6 @@ func putDataPayload(frame *dataFrame) {
 }
 
 const maxPooledDataPayload = 4096
-
-func parseDataPayload(payload []byte) ([][]byte, error) {
-	if len(payload) < 4 {
-		return nil, fmt.Errorf("payload too short")
-	}
-	tokenLen := int(payload[0])
-	idx := 1 + tokenLen
-	if len(payload) < idx+3 {
-		return nil, fmt.Errorf("payload token overflow")
-	}
-	idx += 2 // reserved
-	count := int(payload[idx])
-	idx++
-
-	packets := make([][]byte, 0, count)
-	for i := 0; i < count; i++ {
-		if idx+2 > len(payload) {
-			return nil, fmt.Errorf("packet length overflow")
-		}
-		plen := int(binary.BigEndian.Uint16(payload[idx : idx+2]))
-		idx += 2
-		if idx+plen > len(payload) {
-			return nil, fmt.Errorf("packet data overflow")
-		}
-		pkt := make([]byte, plen)
-		copy(pkt, payload[idx:idx+plen])
-		idx += plen
-		packets = append(packets, pkt)
-	}
-	return packets, nil
-}
 
 func readDataRespPayload(r *bufio.Reader) ([]byte, error) {
 	var lenBytes [2]byte
@@ -871,70 +774,6 @@ func splitIncomingIPPackets(stream []byte) ([][]byte, []byte, error) {
 	return packets, nil, nil
 }
 
-func parseDataMeta(payload []byte) (packetMeta, int, error) {
-	if len(payload) < 1 {
-		return packetMeta{}, 0, fmt.Errorf("payload too short for meta")
-	}
-	metaLen := int(payload[0])
-	if metaLen == 0 {
-		return packetMeta{}, 0, fmt.Errorf("meta length is zero")
-	}
-	if len(payload) < 1+metaLen {
-		return packetMeta{}, metaLen, fmt.Errorf("payload meta overflow")
-	}
-	metaBytes := payload[1 : 1+metaLen]
-	meta, err := decodeMeta(metaBytes)
-	return meta, metaLen, err
-}
-
-func decodeMeta(metaBytes []byte) (packetMeta, error) {
-	if len(metaBytes) < 2 {
-		return packetMeta{}, fmt.Errorf("meta too short")
-	}
-	meta := packetMeta{
-		atype: int(metaBytes[0]),
-		proto: int(metaBytes[1]),
-	}
-	offset := 2
-	if meta.atype == 4 {
-		if len(metaBytes) < offset+8+4 {
-			return packetMeta{}, fmt.Errorf("meta ipv4 too short")
-		}
-		meta.srcIP = net.IPv4(metaBytes[offset], metaBytes[offset+1], metaBytes[offset+2], metaBytes[offset+3])
-		offset += 4
-		meta.dstIP = net.IPv4(metaBytes[offset], metaBytes[offset+1], metaBytes[offset+2], metaBytes[offset+3])
-		offset += 4
-	} else {
-		if len(metaBytes) < offset+32+4 {
-			return packetMeta{}, fmt.Errorf("meta ipv6 too short")
-		}
-		meta.srcIP = net.IP(metaBytes[offset : offset+16])
-		offset += 16
-		meta.dstIP = net.IP(metaBytes[offset : offset+16])
-		offset += 16
-	}
-	meta.srcPort = binary.BigEndian.Uint16(metaBytes[offset : offset+2])
-	offset += 2
-	meta.dstPort = binary.BigEndian.Uint16(metaBytes[offset : offset+2])
-	return meta, nil
-}
-
-func formatMeta(meta packetMeta) string {
-	return fmt.Sprintf("atype=%d proto=%s %s:%d -> %s:%d", meta.atype, protoName(meta.proto), meta.srcIP, meta.srcPort, meta.dstIP, meta.dstPort)
-}
-
-func logFrame(prefix string, data []byte) {
-	if !log.DebugEnabled() {
-		return
-	}
-	if len(data) >= 2 {
-		log.DebugPrintf("l3-tunnel %s frame cmd=0x%02x len=%d", prefix, data[1], len(data))
-	} else {
-		log.DebugPrintf("l3-tunnel %s frame len=%d", prefix, len(data))
-	}
-	log.DebugDumpHex(data)
-}
-
 func (c *l3TunnelConn) authTunnel() error {
 	sid, _, err := c.info.currentSession()
 	if err != nil {
@@ -946,7 +785,7 @@ func (c *l3TunnelConn) authTunnel() error {
 	}
 
 	packet := wrapAuthReqData(req, 1)
-	if err := c.writeRaw("send tunnel auth", packet); err != nil {
+	if err := c.writeRaw(packet); err != nil {
 		return lineFailure(err)
 	}
 
@@ -954,8 +793,6 @@ func (c *l3TunnelConn) authTunnel() error {
 	if _, err := io.ReadFull(c.reader, method); err != nil {
 		return lineFailure(err)
 	}
-	log.DebugPrintf("l3-tunnel recv tunnel auth method len=%d", len(method))
-	log.DebugDumpHex(method)
 	if method[0] != l3Version || method[1] != 0xD0 {
 		return lineFailure(fmt.Errorf("l3-tunnel unexpected auth method resp: %02x %02x", method[0], method[1]))
 	}
@@ -964,8 +801,6 @@ func (c *l3TunnelConn) authTunnel() error {
 	if _, err := io.ReadFull(c.reader, header); err != nil {
 		return lineFailure(err)
 	}
-	log.DebugPrintf("l3-tunnel recv tunnel auth header len=%d", len(header))
-	log.DebugDumpHex(header)
 	if header[0] != 0x53 {
 		return fmt.Errorf("l3-tunnel unexpected auth resp version: 0x%02x", header[0])
 	}
@@ -980,8 +815,6 @@ func (c *l3TunnelConn) authTunnel() error {
 			return lineFailure(err)
 		}
 	}
-	log.DebugPrintf("l3-tunnel recv tunnel auth payload len=%d status=%d", len(payload), status)
-	log.DebugDumpHex(payload)
 	if len(payload) > 0 {
 		var resp authResponseSID
 		if err := json.Unmarshal(payload, &resp); err != nil {
@@ -999,8 +832,6 @@ func (c *l3TunnelConn) authTunnel() error {
 	if _, err := io.ReadFull(c.reader, vipHeader); err != nil {
 		return lineFailure(err)
 	}
-	log.DebugPrintf("l3-tunnel recv tunnel vip header len=%d", len(vipHeader))
-	log.DebugDumpHex(vipHeader)
 	dataLen, err := parseInitialVIPHeader(vipHeader)
 	if err != nil {
 		return err
@@ -1009,8 +840,6 @@ func (c *l3TunnelConn) authTunnel() error {
 	if _, err := io.ReadFull(c.reader, vipData); err != nil {
 		return lineFailure(err)
 	}
-	log.DebugPrintf("l3-tunnel recv tunnel vip data len=%d", len(vipData))
-	log.DebugDumpHex(vipData)
 	// The route can change during authentication. Only finishConnect can
 	// accept this handshake and enable further notifications on the socket.
 	c.initialVIP = parseVirtualIPData(vipData)
@@ -1119,7 +948,7 @@ func authIPType(atype int) int {
 	}
 }
 
-func langFromEnv(_ string) string {
+func langFromEnv() string {
 	lang := firstNonEmpty(
 		os.Getenv("ZJU_CONNECT_LANG"),
 		os.Getenv("LC_ALL"),

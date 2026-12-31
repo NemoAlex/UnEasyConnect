@@ -3,6 +3,7 @@ package atrust
 import (
 	"encoding/json"
 	"errors"
+	"log"
 	"net"
 	"net/netip"
 	"slices"
@@ -13,7 +14,6 @@ import (
 	"uneasyconnect/internal/atrustref/client"
 	"uneasyconnect/internal/atrustref/client/atrust/auth"
 	"uneasyconnect/internal/atrustref/internal/ipresource"
-	"uneasyconnect/internal/atrustref/log"
 )
 
 type ClientResource struct {
@@ -218,7 +218,6 @@ func (c *Client) parseResource(resource []byte) error {
 	for _, app := range clientResource.Data.AppList.Data.AppInfo {
 		for _, appItem := range app.Apps {
 			if appItem.AccessModel != "L3VPN" {
-				log.DebugPrintf("Ignore unsupported aTrust access model %q for app %s", appItem.AccessModel, appItem.ID)
 				continue
 			}
 			if len(appItem.ExcludeAddressList) > 0 {
@@ -237,24 +236,20 @@ func (c *Client) parseResource(resource []byte) error {
 						// Handle port range
 						ports := strings.Split(portStr, "-")
 						if len(ports) != 2 {
-							log.DebugPrintf("invalid port range: %s", portStr)
 							continue
 						}
 						portMin, err = strconv.Atoi(ports[0])
 						if err != nil {
-							log.DebugPrintf("invalid port range: %s", portStr)
 							continue
 						}
 						portMax, err = strconv.Atoi(ports[1])
 						if err != nil {
-							log.DebugPrintf("invalid port range: %s", portStr)
 							continue
 						}
 					} else {
 						// Handle single port
 						portMin, err = strconv.Atoi(portStr)
 						if err != nil {
-							log.DebugPrintf("invalid port: %s", portStr)
 							continue
 						}
 						portMax = portMin // Single port means min and max are the same
@@ -286,10 +281,6 @@ func (c *Client) parseResource(resource []byte) error {
 									NodeGroupID:     appItem.NodeGroupID,
 									EnableTCPPrefL3: appItem.EnableTCPPrefL3,
 								})
-
-								log.DebugPrintf("Add CIDR: %s (%s ~ %s), Port range: %d ~ %d, [%s]", hostStr, ip4, ipMax4, portMin, portMax, address.Protocol)
-							} else {
-								log.DebugPrintf("IPv6 CIDR found: %s, skipping", hostStr)
 							}
 						} else if ipParts := strings.Split(hostStr, "-"); len(ipParts) == 2 {
 							ipMin := net.ParseIP(ipParts[0])
@@ -309,10 +300,6 @@ func (c *Client) parseResource(resource []byte) error {
 										NodeGroupID:     appItem.NodeGroupID,
 										EnableTCPPrefL3: appItem.EnableTCPPrefL3,
 									})
-
-									log.DebugPrintf("Add IP range: %s ~ %s, Port range: %d ~ %d, [%s]", ipMin, ipMax, portMin, portMax, address.Protocol)
-								} else {
-									log.DebugPrintf("IPv6 address range found: %s ~ %s, skipping", ipMin, ipMax)
 								}
 							} else {
 								isDomain = true
@@ -335,17 +322,12 @@ func (c *Client) parseResource(resource []byte) error {
 								NodeGroupID:     appItem.NodeGroupID,
 								EnableTCPPrefL3: appItem.EnableTCPPrefL3,
 							})
-
-							log.DebugPrintf("Add IP: %s, Port range: %d ~ %d, [%s]", ip, portMin, portMax, address.Protocol)
-						} else {
-							log.DebugPrintf("IPv6 address found: %s, skipping", ip)
 						}
 					}
 
 					if isDomain {
 						domain := normalizePolicyDomain(hostStr)
 						if domain == "" {
-							log.DebugPrintf("Ignore unsupported domain pattern: %s", hostStr)
 							continue
 						}
 						c.addDomainResource(domain, address, client.DomainResource{
@@ -373,25 +355,12 @@ func (c *Client) parseResource(resource []byte) error {
 			c.dnsServers = append(c.dnsServers, server)
 		}
 	}
-	if len(c.dnsServers) > 0 {
-		c.dnsServer = c.dnsServers[0]
-		log.DebugPrintf("Set DNS servers: %v", c.dnsServers)
-	} else {
-		c.dnsServer = ""
-		log.DebugPrintf("No DNS server found")
-	}
 	c.MajorNodeGroup = clientResource.Data.AppList.Data.Config.NodeGroupConf.MajorNodeGroup.ID
 	c.NodeGroups = make(map[string]NodeGroup)
 	for _, nodeGroup := range clientResource.Data.AppList.Data.Config.NodeGroupConf.NodeGroupList {
 		// Initial setup can still use other valid lines in a partial group.
 		addresses, _ := nodeGroup.lines(c.serverAddress, &ipSetBuilder)
 		c.NodeGroups[nodeGroup.ID] = addresses
-		log.DebugPrintf(
-			"Node Group ID: %s, WAN Addresses: %v, LAN Addresses: %v",
-			nodeGroup.ID,
-			addresses.WAN,
-			addresses.LAN,
-		)
 	}
 
 	if spa {

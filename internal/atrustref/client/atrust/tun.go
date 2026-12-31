@@ -147,7 +147,7 @@ func (b *TUNConn) routePacket(packet zctcpip.IPv4Packet) error {
 	}
 	if protocol == zctcpip.TCP {
 		addr := net.TCPAddr{IP: packet.DestinationIP(), Port: port}
-		if rule, ok := matchTCPIPResource(b.client.resourceIndex, &addr, false); ok {
+		if rule, ok := matchTCPIPResource(b.client.resourceIndex, &addr); ok {
 			if rule.AppID == "" || b.client.Excluded(rule.AppID, "", dest, "tcp", port) {
 				return nil
 			}

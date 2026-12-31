@@ -102,7 +102,7 @@ func TestSPAActivationExchange(t *testing.T) {
 			defer srv.Close()
 			var events strings.Builder
 			ctx := diagnostic.Start(diagnostic.WithSink(t.Context(), func(line string) { events.WriteString(line) }), "atrust")
-			s := NewSessionContext(ctx, strings.TrimPrefix(srv.URL, "https://"), nil, (&net.Dialer{}).DialContext)
+			s := NewSessionContext(ctx, strings.TrimPrefix(srv.URL, "https://"), (&net.Dialer{}).DialContext)
 			defer s.Close()
 			roots := x509.NewCertPool()
 			roots.AddCert(srv.Certificate())

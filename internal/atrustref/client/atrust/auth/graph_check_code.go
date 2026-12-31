@@ -94,7 +94,7 @@ func captchaMode(preference string, width, height int) string {
 	return "click"
 }
 
-func (s *Session) promptGraphCode(data []byte, path string) (string, error) {
+func (s *Session) promptGraphCode(data []byte) (string, error) {
 	w, h, err := decodeImageSize(data)
 	if err != nil || w > 2048 || h > 2048 {
 		return "", errors.New("aTrust 验证码图片无效或尺寸过大")
@@ -106,7 +106,7 @@ func (s *Session) promptGraphCode(data []byte, path string) (string, error) {
 		}
 		diagnostic.Printf(s.ctx, "atrust.captcha mode=%s width=%d height=%d", mode, w, h)
 		if mode == "text" {
-			ch := authchallenge.TextCaptchaChallenge{Image: data, OutputPath: path, Message: "请输入图中字符"}
+			ch := authchallenge.TextCaptchaChallenge{Image: data}
 			response, err := s.challengeHandler.HandleTextCaptcha(ch)
 			if !errors.Is(err, protocol.ErrSwitchCaptcha) {
 				if err != nil {
@@ -119,7 +119,7 @@ func (s *Session) promptGraphCode(data []byte, path string) (string, error) {
 			}
 			mode = "click"
 		} else {
-			response, err := s.challengeHandler.HandleClickCaptcha(authchallenge.ClickCaptchaChallenge{Image: data, OutputPath: path, Message: "请按图片提示依次点选"})
+			response, err := s.challengeHandler.HandleClickCaptcha(authchallenge.ClickCaptchaChallenge{Image: data})
 			if !errors.Is(err, protocol.ErrSwitchCaptcha) {
 				if err != nil {
 					return "", err

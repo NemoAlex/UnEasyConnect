@@ -116,7 +116,7 @@ func TestVIPDelayedAfterReconnect(t *testing.T) {
 			}
 			meta.key = connTrackKey(meta)
 			mgr := current.conntrackMgr
-			ct := mgr.getOrCreate(meta, "app", "g")
+			ct := mgr.getOrCreate(meta, "app")
 			if ct == nil || ct.authMeta.srcIP.String() != "192.0.2.9" {
 				t.Fatal("current VIP was not applied")
 			}
@@ -176,9 +176,16 @@ func TestVIPChangeInvalidatesPendingFrames(t *testing.T) {
 	}
 	var sent [][]byte
 	line := &l3TunnelConn{line: active, conntrackMgr: mgr, writeFrameHook: func(frame []byte) error {
-		packets, err := parseDataPayload(frame[2:])
-		sent = append(sent, packets...)
-		return err
+		// The sender puts a single IP packet in each data frame.
+		if len(frame) < 8 || frame[0] != l3Version || frame[1] != cmdDataReq {
+			t.Fatal("invalid L3 data header")
+		}
+		offset := 8 + int(frame[2])
+		if len(frame) < offset || frame[offset-3] != 1 || int(binary.BigEndian.Uint16(frame[offset-2:])) != len(frame)-offset {
+			t.Fatal("invalid L3 data length or packet count")
+		}
+		sent = append(sent, bytes.Clone(frame[offset:]))
+		return nil
 	}}
 	tunnel.conns["g"] = line
 	defer delete(tunnel.conns, "g")
@@ -192,7 +199,7 @@ func TestVIPChangeInvalidatesPendingFrames(t *testing.T) {
 	meta.key = connTrackKey(meta)
 	write := func() *conntrack {
 		t.Helper()
-		if err := line.WritePacket(meta, "long", "g", p); err != nil {
+		if err := line.WritePacket(meta, "long", p); err != nil {
 			t.Fatal(err)
 		}
 		jobs, _ := mgr.nextAuthBatch(1)
@@ -209,7 +216,7 @@ func TestVIPChangeInvalidatesPendingFrames(t *testing.T) {
 		IP: authIP{Atype: authIPType(meta.atype), Protocol: meta.proto, SrcAddr: next.authMeta.srcIP.String(), SrcPort: meta.srcPort, DestAddr: meta.dstIP.String(), DestPort: meta.dstPort},
 	}})
 	line.handleAuthResp(0, stale)
-	if err := line.writeAuthenticatedPacket(old, old.authMeta, "long", "g", "old", p); err != nil {
+	if err := line.writeAuthenticatedPacket(old, "old", p); err != nil {
 		t.Fatal(err)
 	}
 	if old.authID == next.authID || len(old.pending) != 0 || len(sent) != 0 {

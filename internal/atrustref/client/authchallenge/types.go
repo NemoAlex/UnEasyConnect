@@ -43,26 +43,22 @@ func ValidDeviceReason(reason string) bool {
 }
 
 type CodeChallenge struct {
-	WaitForQR            func(onScanned func()) error
-	CanRebindTOTP        bool
-	Image                []byte
-	Recipient            string
-	Kind                 CodeKind
-	Choices              []string
-	Required             int
-	Message              string
-	CanSkipSecondaryAuth bool
+	WaitForQR     func(onScanned func()) error
+	CanRebindTOTP bool
+	Image         []byte
+	Recipient     string
+	Kind          CodeKind
+	Choices       []string
+	Required      int
+	Message       string
 }
 
 type CodeResponse struct {
-	Code              string
-	SkipSecondaryAuth bool
+	Code string
 }
 
 type TextCaptchaChallenge struct {
-	Image      []byte
-	OutputPath string
-	Message    string
+	Image []byte
 }
 
 type TextCaptchaResponse struct {
@@ -82,9 +78,7 @@ type Point struct {
 }
 
 type ClickCaptchaChallenge struct {
-	Image      []byte
-	OutputPath string
-	Message    string
+	Image []byte
 }
 
 type ClickCaptchaResponse struct {
@@ -104,7 +98,6 @@ type ExternalLoginChallenge struct {
 	Scan     *browserlogin.Scan
 	Kind     ExternalLoginKind
 	LoginURL string
-	Message  string
 }
 
 type ExternalLoginResponse struct {

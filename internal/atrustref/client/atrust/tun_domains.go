@@ -221,7 +221,7 @@ func (b *TUNConn) shortTarget(ip netip.Addr, port int) (context.Context, *net.TC
 	addr := &net.TCPAddr{IP: net.IP(ip.AsSlice()), Port: port}
 	a, alias := b.domains.target(ip)
 	if !alias {
-		rule, ok := matchTCPIPResource(b.client.resourceIndex, addr, false)
+		rule, ok := matchTCPIPResource(b.client.resourceIndex, addr)
 		return b.ctx, addr, ok && rule.AppID != ""
 	}
 	if a.name == "" {

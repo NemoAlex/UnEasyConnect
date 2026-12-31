@@ -146,7 +146,7 @@ func TestStrategyRejectionStopsBeforeReport(t *testing.T) {
 }
 
 func TestEnvTransportErrorRedactsTicket(t *testing.T) {
-	s := NewSession("private.invalid", nil)
+	s := newTestSession("private.invalid")
 	s.envTicket = "sensitive-ticket"
 	s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Method != http.MethodGet || r.URL.Query().Get("ticket") != s.envTicket {
@@ -169,7 +169,7 @@ func TestEnvTransportErrorRedactsTicket(t *testing.T) {
 func TestStrategyHTTPFailureStopsLogin(t *testing.T) {
 	for _, status := range []int{307, 403, 404, 405, 503} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			s := NewSession("mock.invalid", nil)
+			s := newTestSession("mock.invalid")
 			s.envTicket = "test"
 			calls := 0
 			s.client.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
