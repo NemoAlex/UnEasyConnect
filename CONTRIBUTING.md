@@ -20,6 +20,12 @@ DEBUG 日志已自动脱敏。请保留首行，其中包含版本号和 VPN 协
 
 脚本检查发布工具、官网脚本和演示表单，并分别对根模块与 `desktop` 模块运行 `go vet`、普通测试和竞态测试。根模块只扫描 `cmd` 和 `internal`，避免把本地 `dist` 构建目录中的临时程序当作源码。PR 和手动发布前的检查复用同一脚本。
 
+验证码测试默认通过回环连接校验各监听地址的 Host。要验证本机能否通过指定网卡地址访问验证码页面，请将示例地址换成本机的私有 IPv4 地址。
+
+```sh
+UEC_TEST_CAPTCHA_LAN_IP=192.168.1.10 go test -count=1 -run '^TestCaptchaServerLANAccess$' ./internal/client
+```
+
 如需比较报文和路由处理的开销，在根目录运行以下微基准。
 
 ```sh

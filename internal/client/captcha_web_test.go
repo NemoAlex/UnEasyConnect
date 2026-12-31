@@ -673,7 +673,7 @@ func TestCaptchaServerAllowedHostsAndLAN(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cs.finish(false)
+	defer cs.srv.Close()
 
 	// Private IPv4 enumeration only returns private IPv4 addresses.
 	for _, ip := range detectPrivateIPv4s() {
@@ -682,16 +682,18 @@ func TestCaptchaServerAllowedHostsAndLAN(t *testing.T) {
 		}
 	}
 
-	// Every listed URL must actually serve the captcha page.
-	for _, u := range cs.URLs() {
-		resp, err := http.Get(u + "state")
-		if err != nil {
-			t.Fatalf("GET %s failed: %v", u, err)
+	// A virtual interface can bind successfully but route its own address
+	// off-machine. Check every advertised Host over the loopback listener.
+	urls := cs.URLs()
+	if len(urls) != len(cs.listeners) {
+		t.Fatalf("got %d URLs for %d listeners", len(urls), len(cs.listeners))
+	}
+	for i, ln := range cs.listeners {
+		host := ln.Addr().String()
+		if urls[i] != "http://"+host+cs.prefix {
+			t.Fatalf("URL %d does not match listener %s", i, host)
 		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			t.Fatalf("GET %s status=%d", u, resp.StatusCode)
-		}
+		checkCaptchaStateHost(t, cs.URL(), host)
 	}
 
 	// localhost:<port> is allowed (useful for SSH port forwarding); mismatched Origin rejected.
@@ -733,6 +735,46 @@ func TestCaptchaServerAllowedHostsAndLAN(t *testing.T) {
 	}
 	if out := <-done; out.err != nil || out.answer != "lan" {
 		t.Fatalf("unexpected result: %+v", out)
+	}
+}
+
+func TestCaptchaServerLANAccess(t *testing.T) {
+	ip := os.Getenv("UEC_TEST_CAPTCHA_LAN_IP")
+	if ip == "" {
+		t.Skip("set UEC_TEST_CAPTCHA_LAN_IP to a local private IPv4 address")
+	}
+	cs, err := startCaptchaServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.srv.Close()
+
+	for i, ln := range cs.listeners {
+		addr := ln.Addr().(*net.TCPAddr)
+		if addr.IP.IsPrivate() && addr.IP.String() == ip {
+			checkCaptchaStateHost(t, cs.URLs()[i], addr.String())
+			return
+		}
+	}
+	t.Fatalf("captcha server has no LAN listener on %s", ip)
+}
+
+func checkCaptchaStateHost(t *testing.T, baseURL, host string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"state", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = host
+	// Connect directly so a proxy cannot receive the temporary captcha URL.
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}, Timeout: 2 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("GET state for Host %s: %v", host, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET state for Host %s: status=%d", host, resp.StatusCode)
 	}
 }
 
