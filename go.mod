@@ -1,19 +1,19 @@
 module uneasyconnect
 
-go 1.25.0
+go 1.26.0
 
 require (
-	github.com/Microsoft/go-winio v0.6.2
 	gitee.com/Trisia/gotlcp v1.3.24
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/boombuler/barcode v1.0.1-0.20190219062509-6c824513bacc
 	github.com/ebitengine/purego v0.11.3
 	github.com/emmansun/gmsm v0.29.2
 	github.com/pquerna/otp v1.5.0
 	github.com/refraction-networking/utls v1.8.2
-	golang.org/x/crypto v0.37.0
-	golang.org/x/net v0.39.0
-	golang.org/x/sys v0.38.0
-	golang.org/x/term v0.31.0
+	golang.org/x/crypto v0.58.1-0.20261009181718-2f1f834330b2
+	golang.org/x/net v0.60.0
+	golang.org/x/sys v0.49.0
+	golang.org/x/term v0.47.0
 	golang.zx2c4.com/wintun v0.0.0-20230126152724-0fa3db229ce2
 	golang.zx2c4.com/wireguard v0.0.0-20260522210424-ecfc5a8d5446
 	gopkg.in/yaml.v3 v3.0.1
